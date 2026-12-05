@@ -164,5 +164,6 @@ live with the code: module docstrings and `--help`.
 - [PAGES.md](PAGES.md): literate pages that quote and cite documents
 - [VIEWER.md](VIEWER.md): the document viewer
 - [CONTAINER.md](CONTAINER.md): the container, sign-in, the audit log, and Anthropic's terms
+- [OPENCODE.md](OPENCODE.md): integrated agent harness option using OpenCode inside the container
 - [WINDOWS.md](WINDOWS.md): running on Windows (and macOS)
 - [SYNC.md](SYNC.md): syncing a matter across installations, peer to peer or through a hub
