@@ -2195,21 +2195,36 @@ class WebPane {
     this.roomsKnown = new Set(ids);
     const start = ids.includes(this.room) ? this.room : ids.includes(box.dataset.start) ? box.dataset.start : ids[0];
     if (start) this.showRoom(start, false);       // the same room again isn't a step
+    d.defaultView.addEventListener("resize", () => this.fitRoom());
   }
   roomSection(id) { return this.rooms?.querySelector(`section[data-room="${CSS.escape(id)}"]`) || null; }
   showRoom(id, push = true) {
     const sec = this.roomSection(id);
     if (!sec) return toast("That room isn't on the map");
     if (push && this.room && this.room !== id) this.roomBack.push(this.room);
+    if (this.room && this.room !== id) this.roomFrom = this.room;
     if (this.room !== id) { this.roomPath.push(id); if (this.roomPath.length > 200) this.roomPath.shift(); }
     this.room = id;
     this.roomsSeen.add(id);
     this.roomsNew.delete(id);
     for (const x of this.rooms.querySelectorAll("section[data-room]")) x.hidden = x !== sec;
     this.drawRoomChrome(sec);
+    this.fitRoom();
     this.cursor = -1; this.selected = [];
+    // a document's room shows the document beside the map: the map is for finding, the pane for reading
+    if (push && sec.dataset.kind === "doc" && !sec.dataset.of && paneExists(this.link)) {
+      const loc = sec.dataset.ref;
+      Promise.resolve(callPane(this.link, "seqOpen", { items: [loc], position: 0, from: this.id }, loc)).catch(() => {});
+    }
     this.doc().scrollingElement && (this.doc().scrollingElement.scrollTop = 0);
     changed();
+  }
+  // the drawing is laid out in px: scaled down to the pane's width, never up
+  fitRoom() {
+    const g = this.room && this.roomSection(this.room)?.querySelector(".gwrap");
+    if (!g) return;
+    const avail = this.doc().documentElement.clientWidth - 24, w = Number(g.dataset.w) || g.offsetWidth;
+    g.style.zoom = String(Math.min(1, avail / w));
   }
   roomBackTo() {
     const id = this.roomBack.pop();
@@ -2234,17 +2249,23 @@ class WebPane {
     }
     const back = $("[data-room-back]", sec);
     if (back) back.classList.toggle("ex-disabled", !this.roomBack.length);
+    // the room the user just left, among this one's neighbours: where they came from
+    for (const a of sec.querySelectorAll("a.gn")) {
+      const from = !!this.roomFrom && a.getAttribute("href") === "#room-" + this.roomFrom;
+      a.classList.toggle("ex-from", from);
+      if (from) a.title = "where you came from · " + a.title.replace(/^where you came from · /, "");
+    }
     const fresh = [...this.roomsNew].filter((x) => !this.roomsSeen.has(x));
     for (const a of this.rooms.querySelectorAll('a[href^="#room-"]'))
       a.classList.toggle("ex-new", fresh.includes(a.getAttribute("href").slice(6)));
     // what's new *here*: new rooms elsewhere on the map wait until the user is next to them
-    const here = new Set([...sec.querySelectorAll(".ex-group a.ex-new")].map((a) => a.getAttribute("href")));
+    const here = new Set([...sec.querySelectorAll("a.gn.ex-new")].map((a) => a.getAttribute("href")));
     const nw = $("[data-room-new]", sec);
     if (nw) nw.textContent = here.size ? `✦ ${here.size} new here` : "";
   }
   exploreState() {
     const sec = this.room && this.roomSection(this.room);
-    return { map: this.rooms.dataset.map, room: this.room,
+    return { map: this.rooms.dataset.map, room: sec?.dataset.of || this.room, ...(sec?.dataset.of ? { showing: this.room } : {}),
              title: sec?.dataset.title, kind: sec?.dataset.kind, ref: sec?.dataset.ref, explored: sec?.dataset.explored === "1",
              path: this.roomPath.slice(-30), back: this.roomBack.slice(-10),
              new: [...this.roomsNew].filter((x) => !this.roomsSeen.has(x)) };
@@ -2266,6 +2287,8 @@ class WebPane {
       // a suggestion to copy for Claude (the viewer never prompts Claude itself)
       const ask = ev.target.closest("[data-ask]");
       if (ask) { ev.preventDefault(); askClaude(ask.dataset.ask); return; }
+      const gc = this.rooms && ev.target.closest(".gc");
+      if (gc) { gc.classList.toggle("open"); return; }       // the room's whole title and note
       if (a && this.rooms && /^#(room-|back$)/.test(a.getAttribute("href"))) {
         ev.preventDefault();
         const h = a.getAttribute("href");

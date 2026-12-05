@@ -590,44 +590,66 @@ ul.rows.files-rows .row .main { white-space: normal; overflow: visible; }
 .adhoc-graph-label.kind-despite rect { stroke: var(--bad); }
 .adhoc-graph-label.kind-despite text { fill: var(--bad); font-weight: 600; }
 
-/* -- explore maps (explore.py, docs/EXPLORE.md): one room at a time ------------------------- */
-.ex { max-width: 52em; margin: 0 auto; padding: 4px 6px 24px; font-size: 14px; }
+/* -- explore maps (explore.py, docs/EXPLORE.md): one room at a time, drawn as a small graph -- */
+.ex { padding: 2px 4px 16px; font-size: 13px; --gnode: var(--head); --gedge: color-mix(in srgb, var(--muted) 70%, transparent); }
+:root[data-theme="dark"] .ex { --gnode: color-mix(in srgb, var(--pane) 82%, white); }
 .ex-room[hidden] { display: none; }
-.ex-nav { display: flex; gap: 10px; align-items: baseline; font-size: 12px; color: var(--muted); margin-bottom: 10px; min-width: 0; }
-.ex-nav a { color: var(--accent); text-decoration: none; cursor: pointer; }
-.ex-nav a.ex-disabled { color: var(--muted); pointer-events: none; opacity: .5; }
+.ex-nav { display: flex; gap: 8px; align-items: baseline; font-size: 12px; color: var(--muted); margin: 0 0 4px; min-width: 0; }
+.ex-nav a { color: var(--accent); text-decoration: none; cursor: pointer; font-size: 14px; }
+.ex-nav a.ex-disabled { color: var(--muted); pointer-events: none; opacity: .4; }
 .ex-path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1; }
+.ex-path a { font-size: 12px; }
 .ex-path b { color: var(--ink); font-weight: 600; }
 .ex-newcount { color: var(--accent); white-space: nowrap; }
-.ex-head h2 { margin: 2px 0 2px; font-size: 20px; }
-.ex-kind { font-size: 10px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--muted);
-  border: 1px solid var(--line); border-radius: 3px; padding: 0 4px; }
-.ex-head .ex-sub { margin: 0; }
-.ex-sub { color: var(--muted); font-size: 12px; }
-.ex-open a { color: var(--accent); }
-.ex-note { margin: 10px 0; padding: 8px 12px; border-left: 3px solid var(--accent); background: var(--head); border-radius: 0 6px 6px 0; line-height: 1.45; }
-.ex-by { color: var(--muted); font-size: 12px; white-space: nowrap; }
-.ex-stub { color: var(--muted); }
-.ex button[data-ask] { font: inherit; font-size: 12px; color: var(--accent); background: none; border: 1px dashed var(--accent);
-  border-radius: 14px; padding: 2px 10px; cursor: pointer; margin-left: 4px; }
+/* the graph, laid out in px by explore.py and scaled down by the viewer when the pane is narrower */
+.gwrap { position: relative; margin: 0 auto 8px; }
+.gedges { position: absolute; left: 0; top: 0; overflow: visible; }
+.gedges line { stroke: var(--gedge); stroke-linecap: square; }
+.gedges line.stub { stroke-linecap: butt; }
+.gcell { position: absolute; font-size: 10px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); font-weight: 600; white-space: nowrap; }
+.gcell.r { transform: translateX(-100%); }
+.gel { position: absolute; font-size: 10.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 13px; }
+.gel.r { text-align: right; }
+.gstub { position: absolute; font-size: 13px; font-weight: 700; line-height: 8px; height: 16px; padding: 0 5px; box-sizing: border-box;
+  color: var(--ink); border: 1px dashed var(--muted); border-radius: 8px; background: var(--pane); cursor: help; }
+.gstub.r { transform: translateX(-100%); }
+.gn { position: absolute; box-sizing: border-box; padding: 3px 9px; display: flex; flex-direction: column; justify-content: center;
+  background: var(--gnode); color: var(--ink); text-decoration: none; border: 1px solid var(--line); border-radius: 6px;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, .14); overflow: hidden; }
+a.gn:hover { border-color: var(--accent); box-shadow: 0 2px 6px rgba(0, 0, 0, .2); }
+.gn .gt { font-weight: 600; font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 1.3; }
+.gn .gs { color: var(--muted); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 1.3; }
+.gn.unexplored { border-style: dashed; box-shadow: none; }
+.gn.unexplored .gt { font-weight: 500; }
+a.gn.ex-new { border-color: var(--accent); }
+a.gn.ex-new .gt::after { content: " ✦"; color: var(--accent); }
+a.gn.ex-from { outline: 2px dotted var(--muted); outline-offset: 2px; }
+a.gn.ex-from .gt::before { content: "◀ "; color: var(--accent); }
+.gn.gmore { border-style: dashed; box-shadow: none; align-items: center; color: var(--muted); background: transparent; }
+.gn.gmore .gt { font-weight: 500; font-size: 12px; }
+/* the room the user is in: unmistakably the focus */
+.gn.gc { justify-content: flex-start; padding: 6px 11px; border: 2.5px solid var(--accent); background: var(--pane);
+  box-shadow: 0 0 0 4px var(--accent-soft), 0 4px 14px rgba(0, 0, 0, .22); cursor: pointer; z-index: 2; }
+.gn.gc .gk { font-size: 9.5px; letter-spacing: .07em; text-transform: uppercase; color: var(--accent); font-weight: 700; }
+.gn.gc .gt { font-size: 14px; white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.gn.gc .gs { display: none; }
+.gn.gc .gnote { margin-top: 2px; font-size: 11.5px; line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical; overflow: hidden; }
+.gn.gc .gnote i { color: var(--muted); font-style: normal; }
+.gn.gc .gnone { color: var(--muted); font-style: italic; }
+/* clicked: the whole of it, over the graph */
+.gn.gc.open { height: auto !important; z-index: 5; }
+.gn.gc.open .gt, .gn.gc.open .gnote { display: block; -webkit-line-clamp: unset; overflow: visible; }
+.gn.gc.open .gs { display: block; white-space: normal; margin-top: 2px; }
+/* "+N more": the whole cell, as a grid */
+.ex-gridhead { font-size: 13px; margin: 4px 0 10px; }
+.ex-gridhead span { color: var(--muted); font-weight: normal; }
+.ggrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 8px; }
+.gn.gcell { position: relative; left: auto !important; top: auto !important; width: auto !important; height: auto !important; min-height: 42px; }
+.gn .gr { font-size: 10px; color: var(--muted); }
+.gn .gr:empty { display: none; }
+.ex-foot { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; justify-content: center; font-size: 12px; }
+.ex button[data-ask] { font: inherit; color: var(--accent); background: none; border: 1px dashed var(--accent);
+  border-radius: 14px; padding: 2px 10px; cursor: pointer; }
 .ex button[data-ask]:hover { background: var(--sel); }
-.ex-ask { margin-top: 14px; }
-.ex-group { margin-top: 12px; }
-.ex-group h3 { font-size: 12px; color: var(--muted); margin: 0 0 3px; font-weight: 600; }
-.ex-count { font-weight: normal; }
-.ex ul { list-style: none; margin: 0; padding: 0; }
-.ex-exit { padding: 3px 6px; border-radius: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.ex-exit .ex-sub { margin-left: 6px; }
-.ex-exit[data-locator] { cursor: default; }
-.ex-exit:hover { background: var(--hover); }
-.ex-exit.adhoc-selected, .ex-exit.adhoc-current { background: var(--sel); }
-.ex-exit a { color: var(--ink); font-weight: 600; text-decoration: none; }
-.ex-exit a:hover { color: var(--accent); text-decoration: underline; }
-.ex-rel { color: var(--muted); font-size: 12px; }
-.ex-beyond { color: var(--muted); font-size: 11px; }
-.ex-exit a.ex-unexplored { font-weight: normal; }
-.ex a.ex-new::after { content: " ✦"; color: var(--accent); }
-.ex-more summary, .ex-elsewhere summary { cursor: pointer; color: var(--muted); font-size: 12px; padding: 2px 6px; }
-.ex-elsewhere { margin-top: 18px; border-top: 1px solid var(--line); padding-top: 6px; }
-.ex-elsewhere p { font-size: 12px; line-height: 1.7; }
-.ex-elsewhere a { color: var(--accent); text-decoration: none; }
+.ex-open { color: var(--accent); text-decoration: none; }

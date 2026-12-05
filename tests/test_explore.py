@@ -101,27 +101,41 @@ def test_explore_this_adds_rooms_where_the_user_is(m):
 def test_what_is_far_from_the_room_stays_folded(m, monkeypatch):
     ctx, senders = emails(m)
     person = max(senders, key=lambda a: len(senders[a]["sent"]) + len(senders[a]["received"]))
-    monkeypatch.setattr(explore, "EXITS_SHOWN", 1)
+    monkeypatch.setitem(explore.SIDE_MAX, "right", 1)
     explore.new(m, "t", ["person:" + person])
     _, rooms = explore.load(m, "t")
     anchor = rooms[rooms["lobby"]["exits"][0]["to"]]
+    docs = [x["to"] for x in anchor["exits"] if rooms[x["to"]]["kind"] == "doc"]
+    assert len(docs) > 2
     doc = html_of(m, "t")
     # every room is in the page, for the viewer to show one at a time
     assert 'data-rooms data-map="t" data-start="lobby"' in doc
-    assert doc.count('<section class="ex-room"') == len(rooms)
+    assert doc.count(f'data-room="{anchor["room"]}"') == 1
     here = room_html(doc, anchor["room"])
-    # its own exits: the first of each kind in full, the rest folded
-    assert "more</summary>" in here
-    # the lobby is reached by "start", not listed as an exit
-    assert 'href="#room-lobby">start</a>' in here and "Back to the start" not in here
-    # from the lobby, the anchor's exits are two steps away: only counted, then folded as elsewhere
+    nodes = re.findall(r'<a class="gn ([^"]*)" href="#room-([^"]+)"', here)
+    # its own exits as nodes, one edge each to the room, and no more of a side than fit: the rest are "+N"
+    drawn_docs = [rid for cls, rid in nodes if "k-doc" in cls]
+    assert len(drawn_docs) == 1 and "<line " in here
+    assert f'href="#room-{anchor["room"]}--right"' in here and f">+{len(docs) - 1} more<" in here
+    # "+N" opens the rest of the side, as a grid
+    rest = room_html(doc, anchor["room"] + "--right")
+    assert f'data-of="{anchor["room"]}"' in rest and rest.count(" k-doc") == len(docs)
+    # where the user came from stays a neighbour: the start is drawn like any other room
+    assert any(rid == "lobby" for _, rid in nodes)
+    # from the lobby, the anchor's exits are two steps away: only a "…" stub off the anchor
     lobby = room_html(doc, "lobby")
-    far = [x["to"] for x in anchor["exits"]]
-    shown_exits = re.findall(r'class="ex-exit"[^>]*>.*?href="#room-([^"]+)"', lobby)
-    assert shown_exits == [anchor["room"]]
-    assert f"→ {len(far)}" in lobby
-    assert "Elsewhere on the map:" in lobby and f"{len(far)} not explored yet" in lobby
-    assert lobby.index("<details class=\"ex-elsewhere\"") > lobby.index("ex-group")
+    assert re.findall(r'<a class="gn [^"]*" href="#room-([^"]+)"', lobby) == [anchor["room"]]
+    assert f'title="{len(anchor["exits"])} more rooms beyond this one">…<' in lobby
+    assert "elsewhere" not in lobby
+
+
+def test_node_labels_are_short(m):
+    r = {"kind": "doc", "title": "RE: Re: INV-2026/0347 past due", "sub": "email · 2026-03-09 · from Zoë · muller-z"}
+    assert explore._label(r) == "INV-2026/0347 past due" and explore._short(r) == "Mar 9, 2026"
+    assert explore._label({**r, "title": "FW: the demand"}) == "the demand"
+    # a relation reads the right way from either end
+    assert explore.inverse("sent") == "from" and explore.inverse("reply") == "replied to"
+    assert explore.inverse("names it ×3") == "named ×3"
 
 
 def test_where_the_user_is_tells_claude_what_this_is(m):

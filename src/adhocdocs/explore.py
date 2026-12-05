@@ -39,10 +39,6 @@ from .matter import Matter
 
 KINDS = ("lobby", "entity", "person", "doc", "issue", "search", "list", "question")
 EXITS_FILLED = 24       # exits taken from the matter for one room; Claude can add more
-EXITS_SHOWN = 5         # exits shown in full per group; the rest are folded
-GROUPS = [("doc", "Documents"), ("person", "People"), ("entity", "People, firms and things"), ("issue", "Issues"),
-          ("search", "Searches and lists"), ("list", "Searches and lists"), ("question", "Open questions"),
-          ("lobby", "Back to the start")]
 
 
 class ExploreError(ValueError):
@@ -266,8 +262,10 @@ def neighbours(ctx: Ctx, room: dict, rooms: dict | None = None) -> list[tuple[st
             g.node(ref, type="doc", doc=d, label="", loc=ref)
             graph.add_doc_links(m, g, hops=1)
             for e in g.incident(ref):
-                out.append((g.other(e, ref), {"family": "attachment or parent", "reply": "reply",
-                                              "quotes": "quotes or quoted"}.get(e["kind"], e["kind"])))
+                mine = e["from"] == ref            # family: parent → attachment; reply, quotes: the later → the earlier
+                rel = {"family": ("attachment", "attached to"), "reply": ("replied to", "reply"),
+                       "quotes": ("quoted", "quotes it")}.get(e["kind"], (e["kind"], e["kind"]))
+                out.append((g.other(e, ref), rel[0] if mine else rel[1]))
         except Exception:          # no near-duplicate index yet
             pass
     elif kind == "person":
@@ -337,6 +335,11 @@ def find(rooms: dict, key: str) -> dict | None:
     if key in rooms:
         return rooms[key]
     k = key.strip()
+    if re.fullmatch(r"(doc:)?(sha256:)?[0-9a-f]{8,64}", k):           # a document by its hash or a prefix of it
+        h = k.removeprefix("doc:").removeprefix("sha256:")
+        hits = [r for r in rooms.values() if r["ref"].startswith("doc:sha256:" + h)]
+        if len(hits) == 1:
+            return hits[0]
     return next((r for r in rooms.values() if r["ref"] in (k, "doc:" + k.removeprefix("doc:"), "person:" + k.lower())), None)
 
 
@@ -435,15 +438,34 @@ def join(m: Matter, name: str, a: str, b: str, rel: str | None = None, by: str =
 
 # -- reading it --------------------------------------------------------------------------------
 
+# a relation read from the other end: what the person "sent" is, from the email's room, "from" them
+INVERSE = {"sent": "from", "from": "sent", "received": "to", "to": "received", "cc": "cc'd", "reply": "replied to",
+           "replied to": "reply", "attachment": "attached to", "attached to": "attachment", "quoted": "quotes it",
+           "quotes it": "quoted", "found": "found by", "evidence": "rests on it", "rests on this": "evidence",
+           "filed under": "filed here", "filed here": "filed under", "email address": "is", "is": "email address"}
+
+
+def inverse(rel: str | None) -> str | None:
+    if rel is None:
+        return None
+    if rel.startswith("names it"):
+        return rel.replace("names it", "named", 1)
+    if rel.startswith("named ×"):
+        return rel.replace("named", "names it", 1)
+    if rel.endswith(" (them)"):
+        return rel[:-7]
+    return INVERSE.get(rel, rel)
+
+
 def adjacency(rooms: dict) -> dict[str, list[tuple[str, str | None, bool]]]:
-    """Each room's exits both ways: (other room, relation, whether it is the
-    other room's exit to this one)."""
+    """Each room's exits both ways: (other room, relation as read from this
+    room, whether it is the other room's exit to this one)."""
     adj: dict[str, list] = {r: [] for r in rooms}
     for r in rooms.values():
         for x in r["exits"]:
             if x["to"] in rooms:
                 adj[r["room"]].append((x["to"], x.get("rel"), False))
-                adj[x["to"]].append((r["room"], x.get("rel"), True))
+                adj[x["to"]].append((r["room"], inverse(x.get("rel")) if x.get("by") == "matter" else x.get("rel"), True))
     return adj
 
 
@@ -465,74 +487,236 @@ def summary(header: dict, rooms: dict, here: dict | None = None) -> dict:
 
 # -- showing it --------------------------------------------------------------------------------
 
-def _group(rooms: dict, rid: str) -> str:
-    k = rooms[rid]["kind"]
-    return next((g for kk, g in GROUPS if kk == k), "Other")
+# A room is drawn as a small graph on a grid of cells: the room in the middle,
+# people to its left, documents to its right, topics and searches above,
+# questions below, each cell labelled, so the place says what a node is and its
+# words can be few. Each node is joined to the room and to nothing else, by
+# right-angled edges: out of the room to a trunk, along it, and into the node,
+# with the relation written where the edge meets the node. A node with more
+# beyond it has a dashed stub leading off ("+7 more"); a cell with more nodes
+# than fit ends in a "+N more" node that opens the whole cell.
+SIDE = {"person": "left", "entity": "left", "doc": "right", "search": "top", "list": "top", "issue": "top",
+        "lobby": "top", "question": "bottom"}
+SIDE_MAX = {"left": 4, "right": 4, "top": 2, "bottom": 2}      # nodes drawn per cell; more are one "+N more" node
+CELL = {"left": "People", "right": "Documents", "top": "Topics and searches", "bottom": "Questions"}
+W, H, GAP = 158, 42, 8          # a node; the space between nodes in a cell
+WT, WM = 150, 72                # a node above or below; a "+N more" node
+CW, CH = 212, 104               # the room
+GX, GY = 74, 50                 # between the room's column and a side's, between rows
+PAD, LBL, TRUNK = 34, 17, 16    # outside (for the "…" stubs), a cell's label, the trunk's distance from the room
+MONTHS = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()
 
 
-def _exit_html(rooms, adj, here, o, rel, back) -> str:
+def _date(r: dict) -> str:
+    m = re.search(r"(\d{4})-(\d{2})-(\d{2})", r.get("sub") or "")
+    return f"{MONTHS[int(m.group(2)) - 1]} {int(m.group(3))}, {m.group(1)}" if m else ""
+
+
+REPLY = re.compile(r"^\s*((?:re|aw|sv)\s*:\s*)+", re.I)
+FORWARD = re.compile(r"^\s*((?:fwd?|wg)\s*:\s*)+", re.I)
+
+
+def _label(r: dict) -> str:
+    """A node's title, without the RE:/FW: that would take its little room
+    (the edge says "reply")."""
+    t = r["title"]
+    return FORWARD.sub("", REPLY.sub("", t)) if r["kind"] == "doc" else t
+
+
+def _short(r: dict, rel: str | None = None) -> str:
+    """The one line under a node's title: what is needed to choose it."""
+    if r["kind"] == "doc":
+        return _date(r) or (r.get("sub") or "").split(" · ")[0]
+    if r["kind"] == "person":
+        return (r.get("sub") or "").split(" · ")[0] if "@" in (r.get("sub") or "") and r["title"] != r["ref"][7:] else ""
+    return ""
+
+
+def _weight(rel: str | None) -> float:
+    m = re.search(r"×(\d+)", rel or "")
+    return round(min(1.8 + int(m.group(1)) / 4, 4.5), 1) if m else 1.8
+
+
+def _box(cls, x, y, w, h, inner, href=None, tip="") -> str:
+    tag = "a" if href else "div"
+    ref = f' href="{href}"' if href else ""
+    t = f' title="{html.escape(tip)}"' if tip else ""
+    return f'<{tag} class="{cls}"{ref}{t} style="left:{x}px;top:{y}px;width:{w}px;height:{h}px">{inner}</{tag}>'
+
+
+def _node(rooms, adj, here, o, rel, x, y, w, extra_short="") -> tuple[str, int]:
     r = rooms[o]
-    beyond = len([x for x in adj[o] if x[0] != here])
-    tail = f'<span class="ex-beyond" title="{beyond} rooms beyond it">→ {beyond}</span>' if r["explored"] and beyond else ""
-    rel_html = f'<span class="ex-rel">{html.escape(rel)}</span> ' if rel else ""
-    loc = f' data-locator="{html.escape(r["ref"])}"' if r["kind"] == "doc" else ""
-    cls = "" if r["explored"] else ' class="ex-unexplored" title="not explored yet"'
-    sub = f' <span class="ex-sub">{html.escape(r["sub"])}</span>' if r.get("sub") else ""
-    # one line each, however long: the details are cut off rather than wrapped
-    return f'<li class="ex-exit"{loc}>{rel_html}<a href="#room-{r["room"]}"{cls}>{html.escape(r["title"])}</a> {tail}{sub}</li>'
+    beyond = len([e for e in adj[o] if e[0] != here])
+    tip = " · ".join(e for e in (rel, r["title"], r.get("sub"), "not explored yet" if not r["explored"] else "") if e)
+    short = " · ".join(e for e in (_short(r, rel), extra_short) if e)
+    cls = f'gn k-{r["kind"]}' + ("" if r["explored"] else " unexplored")
+    inner = (f'<span class="gt">{html.escape(_label(r))}</span>'
+             + (f'<span class="gs">{html.escape(short)}</span>' if short else ""))
+    return _box(cls, x, y, w, H, inner, f'#room-{r["room"]}', tip), (beyond if r["explored"] else 0)
+
+
+def _graph(rooms, adj, rid, exits):
+    r = rooms[rid]
+    sides: dict[str, list] = {k: [] for k in SIDE_MAX}
+    for e in exits:
+        sides[SIDE.get(rooms[e[0]]["kind"], "top")].append(e)
+    for xs in sides.values():
+        # explored and described first, then what the matter suggested (already ranked)
+        xs.sort(key=lambda e: (not rooms[e[0]]["explored"], not rooms[e[0]].get("note")))
+    shown = {k: xs if len(xs) <= SIDE_MAX[k] + 1 else xs[:SIDE_MAX[k]] for k, xs in sides.items()}
+    more = {k: len(sides[k]) - len(shown[k]) for k in sides}
+    # two nodes that would read the same (copies of one email in two mailboxes): say whose
+    seen: dict = {}
+    for xs in shown.values():
+        for o, rel, _ in xs:
+            seen.setdefault((_label(rooms[o]), _short(rooms[o])), []).append(o)
+    whose = {o: (rooms[o].get("sub") or "").split(" · ")[-1] for os_ in seen.values() if len(os_) > 1 for o in os_}
+
+    n = {k: len(shown[k]) + (1 if more[k] else 0) for k in sides}
+    stack = lambda k: n[k] * H + max(n[k] - 1, 0) * GAP
+    row_w = lambda k: len(shown[k]) * WT + (WM if more[k] else 0) + max(n[k] - 1, 0) * GAP
+    mid_h = max(CH, stack("left"), stack("right"))
+    col_w = max(CW, row_w("top"), row_w("bottom"))
+    x = PAD
+    left_x = x if n["left"] else None
+    x += (W + GX) if n["left"] else 0
+    center_col = x
+    x += col_w
+    right_x = x + GX if n["right"] else None
+    width = (right_x + W if n["right"] else x) + PAD
+    y = PAD // 2
+    top_y = y + LBL + 8 if n["top"] else None
+    y = (top_y + H + GY) if n["top"] else y
+    mid_y = y + LBL
+    y = mid_y + mid_h
+    bottom_y = y + GY if n["bottom"] else None
+    height = (bottom_y + H + LBL + 8 if n["bottom"] else y) + PAD // 2
+    cx, cy = center_col + (col_w - CW) // 2, mid_y + (mid_h - CH) // 2
+    cmx, cmy = cx + CW // 2, cy + CH // 2
+
+    boxes, lines, labels = [], [], []
+
+    def line(x1, y1, x2, y2, w=1.8, dash=False):
+        lines.append(f'<line x1="{x1}" y1="{y1}" x2="{x2}" y2="{y2}" stroke-width="{w}"'
+                     + (' stroke-dasharray="3 3" class="stub"' if dash else "") + "/>")
+
+    def label(text, x, y, w, align):
+        labels.append(f'<span class="gel {align}" style="left:{x}px;top:{y}px;width:{w}px" title="{html.escape(text)}">'
+                      f'{html.escape(text)}</span>')
+
+    def stub(n_beyond, x1, y1, x2, y2, tx, ty, align):
+        if n_beyond:
+            line(x1, y1, x2, y2, 1.4, True)
+            labels.append(f'<span class="gstub {align}" style="left:{tx}px;top:{ty}px" '
+                          f'title="{n_beyond} more room{"s" * (n_beyond != 1)} beyond this one">…</span>')
+
+    def more_node(side, x, y, w):
+        boxes.append(_box("gn gmore", x, y, w, H, f'<span class="gt">+{more[side]} more</span>',
+                          f"#room-{rid}--{side}", f"{more[side]} more: show them all"))
+
+    for side in ("left", "right"):
+        if not n[side]:
+            continue
+        nx = left_x if side == "left" else right_x
+        y0 = mid_y + (mid_h - stack(side)) // 2
+        boxes.append(f'<span class="gcell" style="left:{nx}px;top:{y0 - LBL}px">{CELL[side]}</span>')
+        trunk = cx - TRUNK if side == "left" else cx + CW + TRUNK
+        ends = [cmy]
+        for i, (o, rel, _) in enumerate(shown[side]):
+            ny = y0 + i * (H + GAP)
+            box, beyond = _node(rooms, adj, rid, o, rel, nx, ny, W, whose.get(o, ""))
+            boxes.append(box)
+            ey = ny + H // 2
+            ends.append(ey)
+            near = nx + W if side == "left" else nx
+            line(near, ey, trunk, ey, _weight(rel))
+            if rel:
+                label(rel, near + 3 if side == "left" else trunk + 3, ey - 15, abs(trunk - near) - 6,
+                      "l" if side == "left" else "r")
+            if side == "left":
+                stub(beyond, nx, ey, nx - 10, ey, nx - 10, ey - 8, "r")
+            else:
+                stub(beyond, nx + W, ey, nx + W + 10, ey, nx + W + 10, ey - 8, "l")
+        if more[side]:
+            my = y0 + len(shown[side]) * (H + GAP)
+            more_node(side, nx, my, W)
+            ends.append(my + H // 2)
+            line(nx + W if side == "left" else nx, my + H // 2, trunk, my + H // 2, 1.4)
+        line(cx if side == "left" else cx + CW, cmy, trunk, cmy, 2.2)
+        line(trunk, min(ends), trunk, max(ends), 2.2)
+    for side in ("top", "bottom"):
+        if not n[side]:
+            continue
+        ny = top_y if side == "top" else bottom_y
+        x0 = center_col + (col_w - row_w(side)) // 2
+        # the label beside the row, not above it: above and below are for the "…" stubs
+        boxes.append(f'<span class="gcell r" style="left:{x0 - 10}px;top:{ny + H // 2 - 7}px">{CELL[side]}</span>')
+        trunk = cy - TRUNK if side == "top" else cy + CH + TRUNK
+        ends = [cmx]
+        for i, (o, rel, _) in enumerate(shown[side]):
+            nx = x0 + i * (WT + GAP)
+            box, beyond = _node(rooms, adj, rid, o, rel, nx, ny, WT, whose.get(o, ""))
+            boxes.append(box)
+            ex = nx + WT // 2
+            ends.append(ex)
+            near = ny + H if side == "top" else ny
+            line(ex, near, ex, trunk, _weight(rel))
+            if rel:
+                label(rel, ex + 5, (near + trunk) // 2 - 8, WT // 2 - 8, "l")
+            sx = nx + WT * 3 // 4
+            if side == "top":
+                stub(beyond, sx, ny, sx, ny - 8, sx - 11, ny - 8 - 16, "l")
+            else:
+                stub(beyond, sx, ny + H, sx, ny + H + 8, sx - 11, ny + H + 8, "l")
+        if more[side]:
+            mx = x0 + len(shown[side]) * (WT + GAP)
+            more_node(side, mx, ny, WM)
+            ends.append(mx + WM // 2)
+            line(mx + WM // 2, ny + H if side == "top" else ny, mx + WM // 2, trunk, 1.4)
+        line(cmx, cy if side == "top" else cy + CH, cmx, trunk, 2.2)
+        line(min(ends), trunk, max(ends), trunk, 2.2)
+
+    kind = {"lobby": "map", "doc": "document"}.get(r["kind"], r["kind"])
+    note = r.get("note") or ""
+    who = "" if not note else (" — Claude" if r.get("by", "claude") == "claude" else " — " + str(r["by"]).removeprefix("user:"))
+    inner = (f'<span class="gk">{kind}</span><span class="gt">{html.escape(r["title"])}</span>'
+             + (f'<span class="gs">{html.escape(r["sub"])}</span>' if r.get("sub") else "")
+             + (f'<span class="gnote">{html.escape(note)}<i>{html.escape(who)}</i></span>' if note else
+                '<span class="gnote gnone">not explored yet</span>' if not r["explored"] else ""))
+    center = (f'<div class="gn gc k-{r["kind"]}" tabindex="0" title="Click to read it all" '
+              f'style="left:{cx}px;top:{cy}px;width:{CW}px;min-height:{CH}px;height:{CH}px">{inner}</div>')
+    svg = f'<svg class="gedges" width="{width}" height="{height}" viewBox="0 0 {width} {height}">{"".join(lines)}</svg>'
+    return (f'<div class="gwrap" data-w="{width}" style="width:{width}px;height:{height}px">'
+            f'{svg}{"".join(boxes)}{"".join(labels)}{center}</div>'), sides, shown
 
 
 def _room_html(header, rooms, adj, rid) -> str:
     r = rooms[rid]
-    parts = [f'<nav class="ex-nav"><a href="#back" data-room-back>◀ back</a><a href="#room-lobby">start</a>'
-             f'<span class="ex-path" data-room-path></span><span class="ex-newcount" data-room-new></span></nav>']
-    kind = {"lobby": "map", "entity": "entity", "person": "person", "doc": "document", "issue": "issue",
-            "search": "search", "list": "list", "question": "question"}[r["kind"]]
-    parts.append(f'<header class="ex-head"><span class="ex-kind">{kind}</span><h2>{html.escape(r["title"])}</h2>'
-                 + (f'<p class="ex-sub">{html.escape(r["sub"])}</p>' if r.get("sub") else "") + "</header>")
+    nav = ('<nav class="ex-nav"><a href="#back" data-room-back title="back">◀</a>'
+           '<span class="ex-path" data-room-path></span><span class="ex-newcount" data-room-new></span></nav>')
+    exits = adj[rid]
+    graph, sides, shown = _graph(rooms, adj, rid, exits)
+    ask = ("Explore this: " if not r["explored"] else "Explore this further: ") + r["title"]
+    foot = [f'<button type="button" data-ask="{html.escape(ask)}">'
+            f'{"Ask Claude to explore this" if not r["explored"] else "Ask Claude to look further"}</button>']
     if r["kind"] == "doc":
-        parts.append(f'<p class="ex-open"><a href="loc:{html.escape(r["ref"])}">Open the document ▸</a></p>')
-    if r.get("note"):
-        who = "Claude" if r.get("by", "claude") == "claude" else str(r["by"]).removeprefix("user:")
-        parts.append(f'<div class="ex-note">{html.escape(r["note"])}<span class="ex-by"> — {html.escape(who)}</span></div>')
-    # the way to the lobby is the nav's "start", not an exit
-    exits = [x for x in adj[rid] if x[0] != "lobby" or rid == "lobby"]
-    if not r["explored"]:
-        parts.append('<p class="ex-stub">Not explored yet: what is next to it hasn\'t been looked at. '
-                     f'<button type="button" data-ask="Explore this: {html.escape(r["title"])}">Ask Claude to explore this</button></p>')
-    groups: dict[str, list] = {}
-    for o, rel, back in exits:
-        groups.setdefault(_group(rooms, o), []).append((o, rel, back))
-    order = [g for _, g in GROUPS] + ["Other"]
-    for g in sorted(groups, key=lambda g: order.index(g) if g in order else 99):
-        xs = groups[g]
-        # explored rooms and Claude's own exits first, then what the matter suggested
-        xs.sort(key=lambda x: (not rooms[x[0]]["explored"], not rooms[x[0]].get("note")))
-        shown, folded = xs[:EXITS_SHOWN], xs[EXITS_SHOWN:]
-        body = "".join(_exit_html(rooms, adj, rid, *x) for x in shown)
-        more = (f'<details class="ex-more"><summary>{len(folded)} more</summary><ul>'
-                + "".join(_exit_html(rooms, adj, rid, *x) for x in folded) + "</ul></details>") if folded else ""
-        parts.append(f'<section class="ex-group"><h3>{html.escape(g)} <span class="ex-count">{len(xs)}</span></h3>'
-                     f'<ul>{body}</ul>{more}</section>')
-    if r["explored"] and not exits:
-        parts.append('<p class="ex-stub">No exits recorded.</p>')
-    if r["explored"] and r["kind"] != "lobby":
-        parts.append(f'<p class="ex-ask"><button type="button" data-ask="Explore this further: {html.escape(r["title"])}">'
-                     'Ask Claude to look further from here</button></p>')
-    # the rest of the map: one folded line, so it never crowds the room
-    near = {rid, *(o for o, _, _ in exits)}
-    far = [x for x in rooms.values() if x["room"] not in near and x["explored"]]
-    unexplored = sum(1 for x in rooms.values() if x["room"] not in near and not x["explored"])
-    far = [x for x in far if x["room"] != "lobby"]
-    if far or unexplored:
-        links = " · ".join(f'<a href="#room-{x["room"]}">{html.escape(x["title"])}</a>' for x in far)
-        what = [f"{len(far)} explored room{'s' * (len(far) != 1)}" if far else "",
-                f"{unexplored} not explored yet" if unexplored else ""]
-        parts.append(f'<details class="ex-elsewhere"><summary>Elsewhere on the map: {", ".join(x for x in what if x)}</summary>'
-                     f'<p>{links or "Nothing else explored yet."}</p></details>')
+        foot.append(f'<a class="ex-open" href="loc:{html.escape(r["ref"])}">open beside ▸</a>')
     attrs = " ".join(f'data-{k}="{html.escape(str(r[k]))}"' for k in ("kind", "ref", "title"))
-    return (f'<section class="ex-room" data-room="{rid}" id="room-{rid}" {attrs} data-explored="{int(r["explored"])}">'
-            + "".join(parts) + "</section>")
+    out = [f'<section class="ex-room" data-room="{rid}" id="room-{rid}" {attrs} data-explored="{int(r["explored"])}">'
+           f'{nav}{graph}<div class="ex-foot">{"".join(foot)}</div></section>']
+    # what didn't fit in a cell: its own view, every node of the cell as a grid, reached from "+N more"
+    for side, xs in sides.items():
+        if len(xs) == len(shown[side]):
+            continue
+        cells = "".join(_node(rooms, adj, rid, o, rel, 0, 0, W)[0].replace('class="gn', 'class="gn gcell', 1)
+                        .replace("<span class=\"gt\">", f'<span class="gr">{html.escape(rel or "")}</span><span class="gt">', 1)
+                        for o, rel, _ in xs)
+        out.append(f'<section class="ex-room" data-room="{rid}--{side}" id="room-{rid}--{side}" data-of="{rid}" '
+                   f'data-kind="{r["kind"]}" data-ref="{html.escape(r["ref"])}" '
+                   f'data-title="{html.escape(r["title"])}: {CELL[side].lower()}" data-explored="{int(r["explored"])}">'
+                   f'{nav}<h3 class="ex-gridhead">{CELL[side]} <span>{len(xs)}</span> · {html.escape(r["title"])}</h3>'
+                   f'<div class="ggrid">{cells}</div></section>')
+    return "".join(out)
 
 
 def render(header: dict, rooms: dict) -> dict:

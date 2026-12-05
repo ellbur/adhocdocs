@@ -40,58 +40,55 @@ advance, and the user doesn't have to know what to ask for.
 
 ## What the user sees
 
+Each room is drawn as a small graph on a grid of labelled cells:
+
 ```
-◀ back  start   The missing pallet › Dana Okafor › Zoë Müller         ✦ 3 new here
-PERSON
-Zoë Müller
-zoe.muller@bellwethermarine.example · 22 sent, 47 received
-│ Bellwether's accounts-payable lead. She first wrote that the pallet was
-│ never received (Mar 9), and kept saying so.                      — Claude
-Documents 16
-  sent RE: Proof of delivery — PRO 0047-2219-6 / INV-2026/0347   email · 2026-03-17 · …
-  sent RE: INV-2026/0347 past due                                email · 2026-03-09 · …
-  ▸ 11 more
-People 8
-  emailed ×7 Dana Okafor → 24                                    dana.okafor@… · 19 sent
-  emailed ×7 Ivy Castellano ✦                                    icastellano@… · 7 sent
-  ▸ 3 more
-Open questions 1
-  she never says Who at Bellwether signed for the pallet? ✦
-(Ask Claude to look further from here)
-▸ Elsewhere on the map: 2 explored rooms, 32 not explored yet
+                     TOPICS AND SEARCHES [◀ The missing pallet] [Search: "never received"]…
+                                                  │                        │ found by
+                                                  └───────────┬────────────┘
+  PEOPLE                                                      │                    DOCUMENTS
+…[Zoë Müller        ] to ─┐                     ┌──────────────────────┐   ┌─ attachment [pod-TCF-889104.pdf]
+                          ├─────────────────────┤ DOCUMENT             ├───┼─ quoted     [INV-2026/0347 past due]…
+ [Dana Okafor       ] from┘                     │ Proof of delivery —  │   ├─ reply      [Proof of delivery — …]
+                                                │ Harrowgate's proof … │   └─ replied to [INV-2026/0347 past due]
+                                                └──────────────────────┘
+                       (Ask Claude to look further)   open beside ▸
 ```
 
-- **One room at a time.** Moving replaces the room. Back, *start* and a
-  breadcrumb keep the path, so the user can't get lost.
-- **Exits are grouped by kind**, the first five of each shown, one line
-  each. A document exit opens the document beside the pane when its row is
-  selected (the pane is a list with a linked preview), and moves into the
-  document's room when its title is clicked.
-- **Explored and unexplored.** A room whose exits haven't been filled can
-  still be entered: it shows what it is and what the map already joins it
-  to, marked *not explored yet*, with a button that copies "Explore this:
-  …" for Claude. That is exactly the place to say "explore this".
-- **What's new** after Claude adds rooms is marked ✦ until visited, and
-  the nav counts what is new *here*, so the answer to "explore this" is
-  visible where the user is standing.
+- **The room is the focus**, in the middle with a thick accent border. Click
+  it for its whole title and Claude's note.
+- **Its neighbours sit in cells by kind**: people left, documents right,
+  topics and searches (and the map's start) above, questions below. The cell
+  says what a node is, so a node needs only its title and one short line (a
+  document's date, a person's address). Details are in the tooltip.
+- **Edges are right-angled** and only join a neighbour to the room. The
+  relation is written where the edge meets the node, read from this room:
+  in an email's room the sender is "from"; in the sender's room the email
+  is "sent". Replies and attachments are spelled out, not shown as "RE:".
+- **Where the user came from** stays visible as a neighbour, marked ◀ with
+  a dotted outline. Two steps on, it is out of sight like anything else.
+- **A dashed node** hasn't been explored yet. Entering it shows what it is
+  and a button that copies "Explore this: …" for Claude.
+- **A document's room** opens the document in the pane beside the map.
+- **What's new** after Claude adds rooms is marked ✦ until visited, and the
+  nav counts what is new *here*.
+- The drawing is laid out at a fixed size and scaled down to the pane.
 
 ## Keeping it uncrowded
 
-A map grows with every "explore this", so what the user sees has to depend
-on where they stand, not on how big the map is:
+A map grows with every "explore this", so what the user sees depends on
+where they stand, not on how big the map is:
 
-- **The room's own exits** are shown, five of each kind. The rest are
-  folded behind "N more". Each exit is one line: its details are cut off,
-  not wrapped.
-- **Rooms two steps away** aren't listed. Each exit only says how many
-  rooms lie beyond it (→ 24).
-- **Everything further** is one folded line at the bottom, "Elsewhere on
-  the map: 2 explored rooms, 32 not explored yet", which opens to the
-  explored ones by name (the unexplored ones are only counted).
+- **Only the room's own neighbours** are nodes, at most four on each side
+  and two above and below. More become one "+N more" node that opens the
+  whole cell as a grid.
+- **Rooms two steps away** are not drawn. A neighbour with more beyond it
+  has a short dashed stub ending in "…" (its tooltip gives the count).
+- **No edges between neighbours**, and nothing about the rest of the map:
+  the stubs are what say the graph goes on.
 - **The path** shows the last four steps, with the earlier ones as "…".
 - **Order:** rooms Claude explored or described come first, then exits
-  that touch the map already (an email between two people on it before one
-  about the coffee machine), then the matter's own order.
+  that touch the map already, then the matter's own order.
 
 ## Rooms aren't only graph nodes
 
@@ -150,9 +147,9 @@ The pieces:
   search's or list's documents. Each change is shown again in the pane
   already showing the map.
 - **The rendering** is static HTML: one `<section data-room="ID">` per
-  room, every room rendered around itself as described above. Exits are
-  `<a href="#room-ID">`, documents are rows with a `data-locator`, and
-  copy-for-Claude buttons carry `data-ask`.
+  room, every room drawn around itself as described above: positioned
+  `<a class="gn" href="#room-ID">` nodes over an SVG of edges, laid out in
+  `explore.py`. Copy-for-Claude buttons carry `data-ask`.
 - **The viewer** shows only the current room of a pane with `data-rooms`.
   A link to another room switches to it with history instead of scrolling.
   When the content is replaced (Claude added rooms) the pane **keeps the
@@ -178,5 +175,9 @@ The pieces:
 - **Several maps in one lobby.** Maps are cheap files (`view explore ls`),
   but the viewer opens one at a time.
 - **A screenshot scenario** for the docs.
+- **The room's own page in the side pane.** Clicking the centre expands it
+  in place. An issue or a question could instead show its whole text in
+  the pane beside the map, as a document's room shows the document.
+- **Resizing nodes** by dragging.
 - **The relationship diagram** (`view graph`): "show this room as a
   diagram" could link them.
