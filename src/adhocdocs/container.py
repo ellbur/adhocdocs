@@ -1,11 +1,14 @@
 """The container: one matter, one session, run with rootless Podman.
 
 ``adhoc open <matter>`` (on the host) is the connect operation of Principle
-2. It starts the matter's allowlist proxy, annotation API and viewer on the
-host, each on a Unix socket, and the session container, which has no
-network at all (loopback only) and reaches those three through the sockets. The user's terminal is attached
-straight to the unmodified ``claude`` inside, as with ``podman run -it``;
-nothing here reads or relays what passes through it.
+2. It starts the matter's host services (allowlist proxy or, for OpenCode,
+the LLM gateway; annotation API; viewer), each on a Unix socket, and the
+session container, which has no network at all (loopback only) and reaches
+those services through the sockets. The user's terminal is attached straight
+to the unmodified ``claude`` inside, as with ``podman run -it``; nothing here
+reads or relays what passes through it. With ``--agent opencode`` the session
+instead runs ``opencode serve`` and the viewer shows its chat pane; the
+Anthropic key stays on the host and is added by :mod:`adhocdocs.llm_gateway`.
 
 Inside the session:
 
@@ -17,6 +20,9 @@ Inside the session:
 /matter/workspace     read-write          pages, lists, indexes
 /home/adhoc/.claude   read-write          the matter's own Claude Code config and
                                           sign-in (``<matter>/claude-home``)
+/home/adhoc/opencode-home
+                      read-write          OpenCode's sessions/config, when chosen
+                                          (``<matter>/opencode-home``)
 /run/adhoc            sockets             the proxy, viewer, annotation and sign-in APIs,
                                           and the sockets of services Claude runs
 /run/adhoc-audit      read-only           the audit API's socket, alone: connecting
@@ -35,6 +41,7 @@ import hashlib
 import json
 import os
 import re
+import secrets as host_secrets
 import shutil
 import socket
 import subprocess
@@ -42,7 +49,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import endpoint, proxy
+from . import endpoint, keys, proxy
 from .audit import AuditLog, audit_dir
 from .matter import Matter, new_event_id
 from .portable import runtime_dir, spawn, stop
@@ -52,6 +59,7 @@ REPO = Path(__file__).resolve().parents[2]
 CONTAINERFILE = REPO / "container" / "Containerfile"
 IMAGE_UID = 1000
 PROXY_PORT = 3128
+OPENCODE_PORT = 4096          # opencode serve, loopback inside the session
 BRIDGE_PORT = 7100
 
 # The container setup's version, shown by the launcher beside each matter. Bump
@@ -60,7 +68,7 @@ BRIDGE_PORT = 7100
 # image is labelled with it at build time. A source fingerprint is labelled
 # too, so an image built before a change is still recognisably out of date if
 # the number wasn't bumped.
-SETUP_VERSION = 1
+SETUP_VERSION = 2
 SETUP_LABEL = "org.adhocdocs.setup-version"
 FINGERPRINT_LABEL = "org.adhocdocs.setup-fingerprint"
 SETUP_RECORD = "container.json"          # <matter>/run: what the matter last ran
@@ -255,20 +263,48 @@ def _bind(src: Path, dst: str, ro=False, bridged=False) -> list[str]:
 
 
 def session_args(m: Matter, name: str, sockets: Path, command=(), volumes: tuple[str, str] | None = None,
-                 tty: bool | None = None, api_socket: Path | None = None) -> list[str]:
+                 tty: bool | None = None, api_socket: Path | None = None, agent: str = "claude") -> list[str]:
     """The `podman run` arguments for a session. Pure, so it can be tested.
     With ``volumes`` (on Windows and macOS: :mod:`adhocdocs.bridge`), the
     socket directories are those two Podman volumes, shared with the bridge,
     instead of host directories. With ``api_socket``, Claude Code talks to the
     Claude API through that socket on the host (recording or replaying a
-    session for screenshots) instead of through the proxy."""
+    session for screenshots) instead of through the proxy.
+
+    ``agent`` is ``claude`` (the unmodified Claude Code terminal) or
+    ``opencode`` (the optional integrated harness). An OpenCode session has
+    no general proxy: its only way out is the host LLM gateway on
+    ``/run/adhoc/llm.sock``, and its state is in ``opencode-home`` instead of
+    ``claude-home``. Its server password is passed by name, never in these
+    arguments (which are audited); the launching process supplies the value.
+    """
+    if agent not in ("claude", "opencode"):
+        raise ContainerError(f"unknown agent {agent!r}")
     root = m.root
     bridged = volumes is not None
-    env = {**SESSION_ENV, "HTTPS_PROXY": f"http://127.0.0.1:{PROXY_PORT}", "https_proxy": f"http://127.0.0.1:{PROXY_PORT}",
-           "ADHOC_ALLOWLIST": ",".join(proxy.CLAUDE_CODE_HOSTS), "ADHOC_MATTER_NAME": root.name,
-           "ADHOC_MATTER_ID": m.id or "", "ADHOC_POOL_FOUNDER": m.config.get("founder", "")}
+    env = {**SESSION_ENV, "ADHOC_AGENT": agent,
+           "ADHOC_MATTER_NAME": root.name, "ADHOC_MATTER_ID": m.id or "",
+           "ADHOC_POOL_FOUNDER": m.config.get("founder", "")}
+    if agent == "claude":
+        env.update(HTTPS_PROXY=f"http://127.0.0.1:{PROXY_PORT}",
+                   https_proxy=f"http://127.0.0.1:{PROXY_PORT}",
+                   ADHOC_ALLOWLIST=",".join(proxy.CLAUDE_CODE_HOSTS))
+    else:
+        env.update({
+            "ANTHROPIC_API_KEY": API_KEY_PLACEHOLDER,
+            "OPENCODE_DISABLE_MODELS_FETCH": "1",
+            "OPENCODE_DISABLE_LSP_DOWNLOAD": "1",
+            "OPENCODE_DISABLE_AUTOUPDATE": "1",
+            "XDG_DATA_HOME": "/home/adhoc/opencode-home/data",
+            "XDG_CONFIG_HOME": "/home/adhoc/opencode-home/config",
+            "XDG_STATE_HOME": "/home/adhoc/opencode-home/state",
+            "XDG_CACHE_HOME": "/home/adhoc/opencode-home/cache",
+            "ADHOC_OPENCODE_PORT": str(OPENCODE_PORT),
+        })
     if tty is None:
         tty = sys.stdin.isatty()
+    home = (root / "claude-home", "/home/adhoc/.claude") if agent == "claude" \
+        else (root / "opencode-home", "/home/adhoc/opencode-home")
     args = ["run", "--rm", *(["-it"] if tty else ["-i"]), "--name", name, "--hostname", "adhoc",
             "--network", "none",          # loopback only: no route out, no DNS
             f"--userns=keep-id:uid={IMAGE_UID},gid={IMAGE_UID}",
@@ -278,7 +314,7 @@ def session_args(m: Matter, name: str, sockets: Path, command=(), volumes: tuple
             *_bind(root / "work", "/matter/work", ro=True, bridged=bridged),
             *_bind(root / "pool", "/matter/pool", ro=True, bridged=bridged),
             *_bind(root / "workspace", "/matter/workspace", bridged=bridged),
-            *_bind(root / "claude-home", "/home/adhoc/.claude", bridged=bridged)]
+            *_bind(home[0], home[1], bridged=bridged)]
     if bridged:
         args += ["-v", f"{volumes[0]}:/run/adhoc", "-v", f"{volumes[1]}:/run/adhoc-audit:ro"]
     else:
@@ -290,9 +326,14 @@ def session_args(m: Matter, name: str, sockets: Path, command=(), volumes: tuple
         env.update(API_ENV)
     for k, v in env.items():
         args += ["-e", f"{k}={v}"]
-    for k in PASS_THROUGH:
-        if os.environ.get(k) and not api_socket:
-            args += ["-e", k]          # podman copies the value from our environment
+    if agent == "claude":
+        for k in PASS_THROUGH:
+            if os.environ.get(k) and not api_socket:
+                args += ["-e", k]          # podman copies the value from our environment
+    else:
+        # Values come from the launching process's environment, which is not
+        # the audit log: podman copies them by name.
+        args += ["-e", "OPENCODE_PASSWORD", "-e", "OPENCODE_SERVER_PASSWORD"]
     return args + [IMAGE, *(["--", *command] if command else [])]
 
 
@@ -300,6 +341,7 @@ def session_args(m: Matter, name: str, sockets: Path, command=(), volumes: tuple
 # and where the host service is, relative to the session's run directory.
 BRIDGED = {
     "proxy": ("/run/adhoc/proxy.sock", "proxy.sock"),
+    "llm": ("/run/adhoc/llm.sock", "llm.sock"),
     "annotations": ("/run/adhoc/annotations.sock", "annotations.sock"),
     "viewer": ("/run/adhoc/viewer.sock", "viewer.sock"),
     "audit": ("/run/adhoc-audit/audit.sock", "audit/audit.sock"),
@@ -372,14 +414,29 @@ def _end_on_hangup():
 
 
 def open_session(m: Matter, user: str, viewer=True, command=(), terminal="here",
-                 api_socket: Path | None = None, test_hooks=False) -> int:
+                 api_socket: Path | None = None, test_hooks=False, agent: str = "claude") -> int:
     """Run a session to its end. ``terminal``: ``here``, Claude Code in this
     process's terminal; ``beside`` or ``window``, in the viewer's own
     terminal (adhocdocs.gui), beside the documents or in a window of its own.
     ``api_socket`` and ``test_hooks`` are for scripted screenshots
     (tools/screenshots): the Claude API on a socket on the host, and a viewer
-    that says where things are on screen."""
+    that says where things are on screen.
+
+    ``agent`` is ``claude`` or ``opencode``. OpenCode sessions always run in
+    the viewer (its chat pane) and need an Anthropic key on the host; their
+    API traffic goes through the host gateway, never a general proxy.
+    """
+    if agent not in ("claude", "opencode"):
+        raise ContainerError(f"unknown agent {agent!r}")
     in_viewer = terminal in ("beside", "window")
+    if agent == "opencode":
+        if not viewer or terminal == "here":
+            raise ContainerError("OpenCode sessions open in the viewer: use --terminal beside or --terminal window")
+        if not in_viewer:
+            raise ContainerError("OpenCode sessions need the viewer: use --terminal beside or --terminal window")
+        if not keys.get("anthropic"):
+            raise ContainerError("no Anthropic API key is configured: run `adhoc key set anthropic`, "
+                                 "or set one in the launcher")
     if in_viewer and not viewer:
         raise ContainerError("the viewer runs Claude Code's terminal here: leave out --no-viewer, or use --terminal here")
     if not image_exists():
@@ -400,6 +457,8 @@ def open_session(m: Matter, user: str, viewer=True, command=(), terminal="here",
             why = "its container image was built from different source than this checkout"
         setup_note = f"Note: {why}. Run `adhoc image build` to update it; some features may not work."
     (m.root / "claude-home").mkdir(mode=0o700, exist_ok=True)
+    if agent == "opencode":
+        (m.root / "opencode-home").mkdir(mode=0o700, exist_ok=True)
     (m.root / "work").mkdir(exist_ok=True)
     (m.root / "pool").mkdir(exist_ok=True)
     from . import annotations, purge
@@ -415,7 +474,7 @@ def open_session(m: Matter, user: str, viewer=True, command=(), terminal="here",
                  f"{'…' if len(n['workspace_files']) > 8 else ''}." if n["workspace_files"] else "")
               + f" {n['steps']} When done: adhoc purges --ack {n['purge']} --user <you>")
     (m.root / "run").mkdir(exist_ok=True)
-    first = not any((m.root / "claude-home").iterdir())
+    first = agent == "claude" and not any((m.root / "claude-home").iterdir())
     base = slug(m)
     n = 1
     while subprocess.run(["podman", "container", "exists", f"{base}-{n}"]).returncode == 0:
@@ -432,22 +491,37 @@ def open_session(m: Matter, user: str, viewer=True, command=(), terminal="here",
     bridge = None
     session = "ses_" + new_event_id().removeprefix("ev_")
     audit = AuditLog(audit_dir(m))
+    # Never written to disk or the audit log: passed to the container and the
+    # viewer by name/value through their environment only.
+    opencode_password = host_secrets.token_hex(32) if agent == "opencode" else None
+    session_env = {k: v for k, v in os.environ.items() if k != "ANTHROPIC_API_KEY"}
+    if opencode_password:
+        session_env["OPENCODE_PASSWORD"] = opencode_password
+        session_env["OPENCODE_SERVER_PASSWORD"] = opencode_password
 
     started = []
     code = None
     _end_on_hangup()
     try:
         # Everything the session can reach, on sockets in one directory.
-        started.append(spawn(py + ["adhocdocs.proxy", "--unix", str(sockets / "proxy.sock"),
-                                      "--audit", str(audit.root), "--session", session], m.root / "run" / "proxy.log"))
+        if agent == "claude":
+            started.append(spawn(py + ["adhocdocs.proxy", "--unix", str(sockets / "proxy.sock"),
+                                          "--audit", str(audit.root), "--session", session], m.root / "run" / "proxy.log"))
         started.append(spawn(py + ["adhocdocs.cli", "adhoc", "--matter", str(m.root), "ann-api",
                                       "--socket", str(sockets / "annotations.sock")], m.root / "run" / "ann-api.log"))
         started.append(spawn(py + ["adhocdocs.cli", "adhoc", "--matter", str(m.root), "audit-api",
                                       "--socket", str(sockets / "audit" / "audit.sock"), "--session", session],
                                 m.root / "run" / "audit-api.log"))
-        started.append(spawn(py + ["adhocdocs.signin", "serve", "--socket", str(sockets / "signin.sock"),
-                                      "--sessions", str(sockets), "--audit", str(audit.root), "--session", session],
-                                m.root / "run" / "signin.log"))
+        if agent == "claude":
+            started.append(spawn(py + ["adhocdocs.signin", "serve", "--socket", str(sockets / "signin.sock"),
+                                          "--sessions", str(sockets), "--audit", str(audit.root), "--session", session],
+                                  m.root / "run" / "signin.log"))
+        else:
+            # The only way out: HTTP to the host gateway, which adds the key
+            # and forwards over TLS to Anthropic.
+            started.append(spawn(py + ["adhocdocs.llm_gateway", "--unix", str(sockets / "llm.sock"),
+                                          "--audit", str(audit.root), "--session", session],
+                                  m.root / "run" / "llm-gateway.log"))
         from . import pool as poolmod
         if poolmod.founded(m) and not os.environ.get("ADHOC_NO_SYNC"):
             # keep in step with the matter's other installations while working (adhocdocs.watch);
@@ -458,34 +532,44 @@ def open_session(m: Matter, user: str, viewer=True, command=(), terminal="here",
         viewer_cmd = [viewer_binary(), "--matter", str(m.root), "--user", user,
                       "--socket", str(sockets / "viewer.sock"), "--annotate", annotate_command(),
                       *(["--test-hooks"] if test_hooks else [])] if viewer else []
+        if agent == "opencode":
+            viewer_cmd += ["--agent", "opencode"]
         if viewer and not in_viewer:
-            started.append(spawn(viewer_cmd, m.root / "run" / "viewer.log"))
-        for sock in ("proxy.sock", "annotations.sock", "audit/audit.sock", "signin.sock"):
+            started.append(spawn(viewer_cmd, m.root / "run" / "viewer.log",
+                                 **({"env": session_env} if agent == "opencode" else {})))
+        wait_socks = (("proxy.sock", "annotations.sock", "audit/audit.sock", "signin.sock")
+                      if agent == "claude" else ("llm.sock", "annotations.sock", "audit/audit.sock"))
+        for sock in wait_socks:
             if not wait_for(sockets / sock):
                 raise ContainerError(f"{sock} did not start; see {m.root / 'run'}")
         if bridged:
             bridge = _start_bridge(name, sockets, volumes, started, m.root / "run" / "link.log")
         if first:
             notices.append(ACCOUNT_NOTICE)
-        args = session_args(m, name, sockets, command, volumes, tty=True if in_viewer else None, api_socket=api_socket)
+        args = session_args(m, name, sockets, command, volumes,
+                            tty=(False if agent == "opencode" else (True if in_viewer else None)),
+                            api_socket=api_socket, agent=agent)
         audit.append(session=session, source="launcher", kind="session-start", user=user, container=name,
+                     agent=agent,
                      image=IMAGE, image_id=image_id(), container_version=setup["version"] if setup else None,
                      command=list(command) or None, viewer=viewer,
-                     allowlist=list(proxy.CLAUDE_CODE_HOSTS), podman_args=args,
+                     allowlist=list(proxy.CLAUDE_CODE_HOSTS) if agent == "claude" else [],
+                     podman_args=args,
                      **({"api_socket": str(api_socket)} if api_socket else {}),
                      **({"bridge_args": bridge} if bridged else {}))
         if in_viewer:
-            # The viewer is the terminal: it runs podman on a pseudo-terminal of its own,
-            # and exits with podman's exit code.
+            # The viewer runs the session's command and shows the harness: a
+            # terminal for Claude Code, the chat pane for OpenCode.
             run = [*viewer_cmd, "--dock", terminal, "--banner", "\n".join(notices), "--run", "podman", *args]
-            viewer_proc = spawn(run, m.root / "run" / "viewer.log")
+            viewer_proc = spawn(run, m.root / "run" / "viewer.log",
+                                **({"env": session_env} if agent == "opencode" else {}))
             started.append(viewer_proc)
             code = viewer_proc.wait()
             return code
         for text in notices:
             print(text, file=sys.stderr)
         # The terminal goes straight to the container: no relay in between.
-        code = subprocess.call(["podman", *args])
+        code = subprocess.call(["podman", *args], env=session_env if agent == "opencode" else None)
         return code
     finally:
         audit.append(session=session, source="launcher", kind="session-end", exit=code)
@@ -543,6 +627,7 @@ def status() -> dict:
         return {"in_session": False, "note": "not inside an adhocdocs session container"}
     return {
         "in_session": True,
+        "agent": os.environ.get("ADHOC_AGENT", "claude"),
         "matter": os.environ.get("ADHOC_MATTER_NAME"),
         "mounts": _mounts(),
         "network": {"proxy": os.environ.get("HTTPS_PROXY"),

@@ -17,6 +17,7 @@ relay only cuts the session off.
 import argparse
 import asyncio
 import json
+import os
 import sys
 import time
 
@@ -148,11 +149,51 @@ async def relay(listen: str, target: str):
         await server.serve_forever()
 
 
+async def relay_unix(listen: str, target: str):
+    """The other way: listen on a Unix socket and forward to TCP ``target``.
+
+    Used for the viewer's connection to ``opencode serve``, which listens on
+    loopback inside the session. The socket is in ``/run/adhoc`` (shared with
+    the bridge on Windows and macOS), so the host reaches it directly or as
+    ``svc-<name>.sock`` through ``bridge.py``.
+    """
+    from pathlib import Path
+    path = Path(listen)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.unlink(missing_ok=True)
+    host, _, port = target.rpartition(":")
+
+    async def forward(r, w):
+        try:
+            ur, uw = await asyncio.open_connection(host or "127.0.0.1", int(port))
+        except OSError:
+            w.close()
+            return
+        await asyncio.gather(pipe(r, uw), pipe(ur, w))
+
+    server = await asyncio.start_unix_server(forward, str(path))
+    try:
+        os.chmod(path, 0o600)
+    except OSError:
+        pass
+    try:
+        async with server:
+            await server.serve_forever()
+    finally:
+        path.unlink(missing_ok=True)
+
+
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     if argv[:1] == ["relay"]:
         try:
             asyncio.run(relay(argv[1], argv[2]))
+        except KeyboardInterrupt:
+            pass
+        return
+    if argv[:1] == ["relay-unix"]:
+        try:
+            asyncio.run(relay_unix(argv[1], argv[2]))
         except KeyboardInterrupt:
             pass
         return

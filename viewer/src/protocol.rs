@@ -37,6 +37,7 @@ pub fn common_file(name: &str) -> Option<(&'static str, &'static [u8])> {
     Some(match name {
         "shell.css" => ("text/css", SHELL_CSS.as_bytes()),
         "term.js" => ("text/javascript", include_bytes!("../shell/term.js")),
+        "chat.js" => ("text/javascript", include_bytes!("../shell/chat.js")),
         "vendor/xterm.js" => ("text/javascript", include_bytes!("../shell/vendor/xterm.js")),
         "vendor/addon-fit.js" => ("text/javascript", include_bytes!("../shell/vendor/addon-fit.js")),
         "vendor/xterm.css" => ("text/css", include_bytes!("../shell/vendor/xterm.css")),

@@ -5,7 +5,7 @@ FROM docker.io/library/python:3.14-slim
 
 RUN apt-get update \
  && apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-eng curl ca-certificates \
-      git ripgrep jq less procps \
+      git ripgrep jq less procps tar \
  && rm -rf /var/lib/apt/lists/*
 
 COPY pyproject.toml uv.lock /opt/adhocdocs/src/
@@ -27,6 +27,11 @@ COPY container/managed-settings.json /etc/claude-code/managed-settings.json
 COPY container/CLAUDE.md /etc/claude-code/CLAUDE.md
 # subagents the session instructions name (the reader): installed into Claude Code's config at session start
 COPY container/agents /etc/adhocdocs/agents
+# OpenCode's managed configuration: root-owned, read-only, highest precedence.
+# The audit plugin is the only plugin allowed to load; the model is reached
+# only through the host's LLM gateway.
+COPY container/opencode /etc/opencode
+COPY container/CLAUDE.md /etc/opencode/CLAUDE.md
 COPY container/adhoc-session /usr/local/bin/adhoc-session
 COPY container/audit-hook /usr/local/bin/adhoc-audit-hook
 COPY container/adhoc-browser /usr/local/bin/adhoc-browser
@@ -34,11 +39,20 @@ COPY container/adhoc-browser /usr/local/bin/adhoc-browser
 # The launcher maps the host user to this user (--userns=keep-id:uid=1000).
 RUN useradd --create-home --uid 1000 --shell /bin/bash adhoc
 USER adhoc
-ENV HOME=/home/adhoc PATH=/home/adhoc/.local/bin:$PATH
+ENV HOME=/home/adhoc PATH=/home/adhoc/.local/bin:/home/adhoc/.opencode/bin:$PATH
 # A version, to pin one (recorded sessions replay against the version that recorded them);
 # empty for the latest.
 ARG CLAUDE_CODE_VERSION=
 RUN curl -fsSL https://claude.ai/install.sh | bash -s ${CLAUDE_CODE_VERSION}
+# OpenCode (V2), the optional integrated harness, beside Claude Code.
+ARG OPENCODE_VERSION=
+RUN curl -fsSL https://opencode.ai/v2/install -o /tmp/install-opencode.sh \
+ && if [ -n "${OPENCODE_VERSION}" ]; then \
+      bash /tmp/install-opencode.sh --version "${OPENCODE_VERSION}"; \
+    else \
+      bash /tmp/install-opencode.sh; \
+    fi \
+ && rm -f /tmp/install-opencode.sh
 
 WORKDIR /matter/workspace
 ENTRYPOINT ["/usr/local/bin/adhoc-session"]
