@@ -43,7 +43,7 @@ advance, and the user doesn't have to know what to ask for.
 Each room is drawn as a small graph on a grid of labelled cells:
 
 ```
-                     TOPICS AND SEARCHES [◀ The missing pallet] [Search: "never received"]…
+                                  TOPICS [◀ The missing pallet] [Search: "never received"]…
                                                   │                        │ found by
                                                   └───────────┬────────────┘
   PEOPLE                                                      │                    DOCUMENTS
@@ -58,7 +58,7 @@ Each room is drawn as a small graph on a grid of labelled cells:
 - **The room is the focus**, in the middle with a thick accent border. Click
   it for its whole title and Claude's note.
 - **Its neighbours sit in cells by kind**: people left, documents right,
-  topics and searches (and the map's start) above, questions below. The cell
+  topics (searches, issues, lists, the map's start) above, questions below. The cell
   says what a node is, so a node needs only its title and one short line (a
   document's date, a person's address). Details are in the tooltip.
 - **Edges are right-angled** and only join a neighbour to the room. The

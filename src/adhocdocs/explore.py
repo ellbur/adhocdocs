@@ -498,7 +498,7 @@ def summary(header: dict, rooms: dict, here: dict | None = None) -> dict:
 SIDE = {"person": "left", "entity": "left", "doc": "right", "search": "top", "list": "top", "issue": "top",
         "lobby": "top", "question": "bottom"}
 SIDE_MAX = {"left": 4, "right": 4, "top": 2, "bottom": 2}      # nodes drawn per cell; more are one "+N more" node
-CELL = {"left": "People", "right": "Documents", "top": "Topics and searches", "bottom": "Questions"}
+CELL = {"left": "People", "right": "Documents", "top": "Topics", "bottom": "Questions"}
 W, H, GAP = 158, 42, 13         # a node; the space between nodes in a cell (room for a relation's tag)
 WT, WM = 150, 72                # a node above or below; a "+N more" node
 CW, CH = 212, 104               # the room
@@ -653,8 +653,9 @@ def _graph(rooms, adj, rid, exits):
             continue
         ny = top_y if side == "top" else bottom_y
         x0 = center_col + (col_w - row_w(side)) // 2
-        # the label beside the row, not above it: above and below are for the "…" stubs
-        boxes.append(f'<span class="gcell r" style="left:{x0 - 10}px;top:{ny + H // 2 - 7}px">{CELL[side]}</span>')
+        # the label on the row's outer side, at its left; the "…" stubs keep to the right of each node
+        boxes.append(f'<span class="gcell" style="left:{x0}px;top:{ny - LBL + 4 if side == "top" else ny + H + 6}px">'
+                     f'{CELL[side]}</span>')
         trunk = cy - TRUNK if side == "top" else cy + CH + TRUNK
         ends = [cmx]
         for i, (o, rel, _) in enumerate(shown[side]):
@@ -667,7 +668,7 @@ def _graph(rooms, adj, rid, exits):
             line(ex, near, ex, trunk, _weight(rel))
             if rel:
                 label(rel, ex, near - 7, "c")
-            sx = nx + WT * 3 // 4
+            sx = nx + WT - 16
             if side == "top":
                 stub(beyond, sx, ny, sx, ny - 8, sx - 11, ny - 8 - 16, "l")
             else:
