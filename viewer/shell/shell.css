@@ -589,3 +589,45 @@ ul.rows.files-rows .row .main { white-space: normal; overflow: visible; }
 .adhoc-graph-edge.kind-despite { stroke: var(--bad); stroke-width: 1.8; opacity: 1; }
 .adhoc-graph-label.kind-despite rect { stroke: var(--bad); }
 .adhoc-graph-label.kind-despite text { fill: var(--bad); font-weight: 600; }
+
+/* -- explore maps (explore.py, docs/EXPLORE.md): one room at a time ------------------------- */
+.ex { max-width: 52em; margin: 0 auto; padding: 4px 6px 24px; font-size: 14px; }
+.ex-room[hidden] { display: none; }
+.ex-nav { display: flex; gap: 10px; align-items: baseline; font-size: 12px; color: var(--muted); margin-bottom: 10px; min-width: 0; }
+.ex-nav a { color: var(--accent); text-decoration: none; cursor: pointer; }
+.ex-nav a.ex-disabled { color: var(--muted); pointer-events: none; opacity: .5; }
+.ex-path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1; }
+.ex-path b { color: var(--ink); font-weight: 600; }
+.ex-newcount { color: var(--accent); white-space: nowrap; }
+.ex-head h2 { margin: 2px 0 2px; font-size: 20px; }
+.ex-kind { font-size: 10px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--muted);
+  border: 1px solid var(--line); border-radius: 3px; padding: 0 4px; }
+.ex-head .ex-sub { margin: 0; }
+.ex-sub { color: var(--muted); font-size: 12px; }
+.ex-open a { color: var(--accent); }
+.ex-note { margin: 10px 0; padding: 8px 12px; border-left: 3px solid var(--accent); background: var(--head); border-radius: 0 6px 6px 0; line-height: 1.45; }
+.ex-by { color: var(--muted); font-size: 12px; white-space: nowrap; }
+.ex-stub { color: var(--muted); }
+.ex button[data-ask] { font: inherit; font-size: 12px; color: var(--accent); background: none; border: 1px dashed var(--accent);
+  border-radius: 14px; padding: 2px 10px; cursor: pointer; margin-left: 4px; }
+.ex button[data-ask]:hover { background: var(--sel); }
+.ex-ask { margin-top: 14px; }
+.ex-group { margin-top: 12px; }
+.ex-group h3 { font-size: 12px; color: var(--muted); margin: 0 0 3px; font-weight: 600; }
+.ex-count { font-weight: normal; }
+.ex ul { list-style: none; margin: 0; padding: 0; }
+.ex-exit { padding: 3px 6px; border-radius: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ex-exit .ex-sub { margin-left: 6px; }
+.ex-exit[data-locator] { cursor: default; }
+.ex-exit:hover { background: var(--hover); }
+.ex-exit.adhoc-selected, .ex-exit.adhoc-current { background: var(--sel); }
+.ex-exit a { color: var(--ink); font-weight: 600; text-decoration: none; }
+.ex-exit a:hover { color: var(--accent); text-decoration: underline; }
+.ex-rel { color: var(--muted); font-size: 12px; }
+.ex-beyond { color: var(--muted); font-size: 11px; }
+.ex-exit a.ex-unexplored { font-weight: normal; }
+.ex a.ex-new::after { content: " ✦"; color: var(--accent); }
+.ex-more summary, .ex-elsewhere summary { cursor: pointer; color: var(--muted); font-size: 12px; padding: 2px 6px; }
+.ex-elsewhere { margin-top: 18px; border-top: 1px solid var(--line); padding-top: 6px; }
+.ex-elsewhere p { font-size: 12px; line-height: 1.7; }
+.ex-elsewhere a { color: var(--accent); text-decoration: none; }

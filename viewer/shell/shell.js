@@ -2156,6 +2156,10 @@ class WebPane {
   constructor(id, kind, content, title) {
     this.id = id; this.kind = kind; this.content = content; this._title = title; this.link = null;
     this.selected = []; this.form = {}; this.sequence = null; this.cursor = -1;
+    // an explore map (data-rooms, docs/EXPLORE.md): the room shown, the way back, every step taken,
+    // the rooms seen, and the rooms that came with the last update and haven't been visited
+    this.rooms = null; this.room = null; this.roomBack = []; this.roomPath = []; this.roomsSeen = new Set();
+    this.roomsKnown = null; this.roomsNew = new Set();
     this.root = el("section", { class: "pane", "data-pane": id });
     this.head = el("div", { class: "pane-head" }, el("span", { class: "pane-title" }, title || kind), el("span", { class: "status" }));
     this.frame = el("iframe", { class: "web" });
@@ -2168,10 +2172,83 @@ class WebPane {
   state() {
     return { id: this.id, kind: this.kind, title: this._title, link: this.link,
       selection: this.selected.map((s) => parseLoc(s)), position: this.cursor >= 0 ? this.cursor + 1 : null,
-      length: this.items().length, form: this.form, sequence: this.sequence ? { length: this.sequence.length } : null };
+      length: this.items().length, form: this.form, sequence: this.sequence ? { length: this.sequence.length } : null,
+      ...(this.rooms ? { explore: this.exploreState() } : {}) };
   }
   doc() { return this.frame.contentDocument; }
-  items() { return this.doc() ? [...this.doc().querySelectorAll("[data-locator]")] : []; }
+  // the rows to move through: in a map, only the room shown
+  items() {
+    if (!this.doc()) return [];
+    const all = [...this.doc().querySelectorAll("[data-locator]")];
+    return this.rooms ? all.filter((x) => !x.closest("section[data-room]")?.hidden) : all;
+  }
+
+  // -- explore maps: one room at a time ---------------------------------------------------------
+  // The map's HTML holds every room; this shows the current one, moves on #room-ID links,
+  // and keeps the room and the path when Claude adds rooms (the content is replaced).
+  wireRooms(d) {
+    const box = d.querySelector("[data-rooms]");
+    this.rooms = box;
+    if (!box) return;
+    const ids = [...box.querySelectorAll("section[data-room]")].map((x) => x.dataset.room);
+    if (this.roomsKnown) for (const i of ids) if (!this.roomsKnown.has(i)) this.roomsNew.add(i);
+    this.roomsKnown = new Set(ids);
+    const start = ids.includes(this.room) ? this.room : ids.includes(box.dataset.start) ? box.dataset.start : ids[0];
+    if (start) this.showRoom(start, false);       // the same room again isn't a step
+  }
+  roomSection(id) { return this.rooms?.querySelector(`section[data-room="${CSS.escape(id)}"]`) || null; }
+  showRoom(id, push = true) {
+    const sec = this.roomSection(id);
+    if (!sec) return toast("That room isn't on the map");
+    if (push && this.room && this.room !== id) this.roomBack.push(this.room);
+    if (this.room !== id) { this.roomPath.push(id); if (this.roomPath.length > 200) this.roomPath.shift(); }
+    this.room = id;
+    this.roomsSeen.add(id);
+    this.roomsNew.delete(id);
+    for (const x of this.rooms.querySelectorAll("section[data-room]")) x.hidden = x !== sec;
+    this.drawRoomChrome(sec);
+    this.cursor = -1; this.selected = [];
+    this.doc().scrollingElement && (this.doc().scrollingElement.scrollTop = 0);
+    changed();
+  }
+  roomBackTo() {
+    const id = this.roomBack.pop();
+    if (id) this.showRoom(id, false);
+    else toast("This is where you started");
+  }
+  // the parts that depend on the walk, not the map: the path (only the last few steps, so it
+  // never crowds the room), what's new since Claude last added rooms, and the back link
+  drawRoomChrome(sec) {
+    const d = this.doc(), title = (id) => this.roomSection(id)?.dataset.title || id;
+    const link = (id) => { const a = d.createElement("a"); a.href = "#room-" + id; a.textContent = title(id); return a; };
+    const trail = [...this.roomBack, this.room];
+    const path = $("[data-room-path]", sec);
+    if (path) {
+      const shown = trail.slice(-4), parts = [];
+      if (trail.length > shown.length) { const s = d.createElement("span"); s.textContent = "…"; s.title = `${trail.length - shown.length} earlier`; parts.push(s); }
+      shown.forEach((id, i) => {
+        if (i === shown.length - 1) { const b = d.createElement("b"); b.textContent = title(id); parts.push(b); }
+        else parts.push(link(id));
+      });
+      path.replaceChildren(...parts.flatMap((x, i) => i ? [d.createTextNode(" › "), x] : [x]));
+    }
+    const back = $("[data-room-back]", sec);
+    if (back) back.classList.toggle("ex-disabled", !this.roomBack.length);
+    const fresh = [...this.roomsNew].filter((x) => !this.roomsSeen.has(x));
+    for (const a of this.rooms.querySelectorAll('a[href^="#room-"]'))
+      a.classList.toggle("ex-new", fresh.includes(a.getAttribute("href").slice(6)));
+    // what's new *here*: new rooms elsewhere on the map wait until the user is next to them
+    const here = new Set([...sec.querySelectorAll(".ex-group a.ex-new")].map((a) => a.getAttribute("href")));
+    const nw = $("[data-room-new]", sec);
+    if (nw) nw.textContent = here.size ? `✦ ${here.size} new here` : "";
+  }
+  exploreState() {
+    const sec = this.room && this.roomSection(this.room);
+    return { map: this.rooms.dataset.map, room: this.room,
+             title: sec?.dataset.title, kind: sec?.dataset.kind, ref: sec?.dataset.ref, explored: sec?.dataset.explored === "1",
+             path: this.roomPath.slice(-30), back: this.roomBack.slice(-10),
+             new: [...this.roomsNew].filter((x) => !this.roomsSeen.has(x)) };
+  }
 
   wire() {
     themeFrame(this.frame);
@@ -2184,6 +2261,15 @@ class WebPane {
       if (a && a.getAttribute("href").startsWith("loc:")) {
         ev.preventDefault();
         openFromPane(this, a.getAttribute("href").slice(4), true, false, a.dataset.mode);
+        return;
+      }
+      // a suggestion to copy for Claude (the viewer never prompts Claude itself)
+      const ask = ev.target.closest("[data-ask]");
+      if (ask) { ev.preventDefault(); askClaude(ask.dataset.ask); return; }
+      if (a && this.rooms && /^#(room-|back$)/.test(a.getAttribute("href"))) {
+        ev.preventDefault();
+        const h = a.getAttribute("href");
+        if (h === "#back") this.roomBackTo(); else this.showRoom(decodeURIComponent(h.slice(6)));
         return;
       }
       if (a && a.getAttribute("href").startsWith("#")) {
@@ -2228,6 +2314,7 @@ class WebPane {
     d.addEventListener("input", record);
     const seq = d.querySelector("[data-sequence]");
     if (seq && !this.sequence) this.sequence = [...seq.querySelectorAll("[data-locator]")].map((x) => x.dataset.locator);
+    this.wireRooms(d);
     fillAttributes(d);
     this.markVisited();
     changed();
@@ -3448,6 +3535,15 @@ const commands = {
     entityCard.pin(p, { ...x, claude: true }, r ? [r.left, r.bottom - 14] : [innerWidth / 2, innerHeight / 3]);
     return { pane: p.id, ...(x.isDate ? { date: x.resolved } : { entity: c.entity || x.entities?.[0] || null }),
              mention: { doc: p.info.doc, layer: e.layer, select: { char: [x.start, x.end] } }, text: e.cps.slice(x.start, x.end).join("") };
+  },
+  // take the user to a room of an explore map (when they ask to be taken there)
+  async "explore-go"(c) {
+    const p = pane(c.pane);
+    if (!p?.rooms) throw new Error("no explore map in pane " + c.pane);
+    if (!p.roomSection(c.room)) throw new Error("no room " + c.room + " in the map shown");
+    reveal(p.id);
+    p.showRoom(c.room);
+    return { pane: p.id, ...p.exploreState() };
   },
   async "clear-highlights"(c) {
     for (const p of c.pane ? [pane(c.pane)] : adhoc.panes) if (p?.kind === "document") p.clearHighlights();
