@@ -608,8 +608,10 @@ ul.rows.files-rows .row .main { white-space: normal; overflow: visible; }
 .gedges line.stub { stroke-linecap: butt; }
 .gcell { position: absolute; font-size: 10px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); font-weight: 600; white-space: nowrap; }
 .gcell.r { transform: translateX(-100%); }
-.gel { position: absolute; font-size: 10.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 13px; }
-.gel.r { text-align: right; }
+.gel { position: absolute; z-index: 3; font-size: 10px; line-height: 12px; padding: 0 4px; color: var(--muted); background: var(--pane);
+  border-radius: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; box-sizing: border-box; }
+.gel.r { transform: translateX(-100%); }
+.gel.c { transform: translateX(-50%); }
 .gstub { position: absolute; font-size: 13px; font-weight: 700; line-height: 8px; height: 16px; padding: 0 5px; box-sizing: border-box;
   color: var(--ink); border: 1px dashed var(--muted); border-radius: 8px; background: var(--pane); cursor: help; }
 .gstub.r { transform: translateX(-100%); }

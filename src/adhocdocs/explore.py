@@ -499,11 +499,11 @@ SIDE = {"person": "left", "entity": "left", "doc": "right", "search": "top", "li
         "lobby": "top", "question": "bottom"}
 SIDE_MAX = {"left": 4, "right": 4, "top": 2, "bottom": 2}      # nodes drawn per cell; more are one "+N more" node
 CELL = {"left": "People", "right": "Documents", "top": "Topics and searches", "bottom": "Questions"}
-W, H, GAP = 158, 42, 8          # a node; the space between nodes in a cell
+W, H, GAP = 158, 42, 13         # a node; the space between nodes in a cell (room for a relation's tag)
 WT, WM = 150, 72                # a node above or below; a "+N more" node
 CW, CH = 212, 104               # the room
-GX, GY = 74, 34                 # between the room's column and a side's, between rows
-PAD, LBL, TRUNK = 26, 17, 8     # outside (for the "…" stubs), a cell's label, the trunk's distance from the room
+GX, GY = 40, 34                 # between the room's column and a side's, between rows
+PAD, LBL, TRUNK = 26, 24, 20    # outside (for the "…" stubs), a cell's label, the trunk's distance from the room
 MONTHS = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()
 
 
@@ -604,9 +604,10 @@ def _graph(rooms, adj, rid, exits):
         lines.append(f'<line x1="{x1}" y1="{y1}" x2="{x2}" y2="{y2}" stroke-width="{w}"'
                      + (' stroke-dasharray="3 3" class="stub"' if dash else "") + "/>")
 
-    def label(text, x, y, w, align):
-        labels.append(f'<span class="gel {align}" style="left:{x}px;top:{y}px;width:{w}px" title="{html.escape(text)}">'
-                      f'{html.escape(text)}</span>')
+    def label(text, x, y, align):
+        # the relation as a tag on the node's border, so the edge needn't be long enough to carry it
+        labels.append(f'<span class="gel {align}" style="left:{x}px;top:{y}px;max-width:{W - 24}px" '
+                      f'title="{html.escape(text)}">{html.escape(text)}</span>')
 
     def stub(n_beyond, x1, y1, x2, y2, tx, ty, align):
         if n_beyond:
@@ -635,8 +636,7 @@ def _graph(rooms, adj, rid, exits):
             near = nx + W if side == "left" else nx
             line(near, ey, trunk, ey, _weight(rel))
             if rel:
-                label(rel, near + 3 if side == "left" else trunk + 3, ey - 15, abs(trunk - near) - 6,
-                      "l" if side == "left" else "r")
+                label(rel, nx + W - 8 if side == "left" else nx + 8, ny - 7, "r" if side == "left" else "l")
             if side == "left":
                 stub(beyond, nx, ey, nx - 10, ey, nx - 10, ey - 8, "r")
             else:
@@ -666,7 +666,7 @@ def _graph(rooms, adj, rid, exits):
             near = ny + H if side == "top" else ny
             line(ex, near, ex, trunk, _weight(rel))
             if rel:
-                label(rel, ex + 5, (near + trunk) // 2 - 8, WT // 2 - 8, "l")
+                label(rel, ex, near - 7, "c")
             sx = nx + WT * 3 // 4
             if side == "top":
                 stub(beyond, sx, ny, sx, ny - 8, sx - 11, ny - 8 - 16, "l")

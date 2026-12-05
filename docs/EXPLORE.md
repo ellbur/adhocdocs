@@ -62,7 +62,7 @@ Each room is drawn as a small graph on a grid of labelled cells:
   says what a node is, so a node needs only its title and one short line (a
   document's date, a person's address). Details are in the tooltip.
 - **Edges are right-angled** and only join a neighbour to the room. The
-  relation is written where the edge meets the node, read from this room:
+  relation is a small tag on the node's border, read from this room:
   in an email's room the sender is "from"; in the sender's room the email
   is "sent". Replies and attachments are spelled out, not shown as "RE:".
 - **Where the user came from** stays visible as a neighbour, marked ◀ with
