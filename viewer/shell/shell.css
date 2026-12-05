@@ -340,6 +340,9 @@ body.adhoc-presentation { max-width: 52em; padding: 4px 0 24px; }
 :root[data-theme="dark"] body.adhoc-pane .adhoc-check-open, :root[data-theme="dark"] body.adhoc-pane .adhoc-ocr-check, :root[data-theme="dark"] body.adhoc-pane .adhoc-unread, :root[data-theme="dark"] body.adhoc-pane .adhoc-check-badge.adhoc-check-pending { color: var(--warn-ink); border-color: var(--warn-line); }
 :root[data-theme="dark"] body.adhoc-pane .adhoc-read { color: var(--ent); }
 :root[data-theme="dark"] body.adhoc-pane .adhoc-list-badge { color: var(--accent); border-color: rgba(122, 162, 255, .4); }
+:root[data-theme="dark"] body.adhoc-pane .adhoc-cluster { border-color: var(--line); }
+:root[data-theme="dark"] body.adhoc-pane details.adhoc-cluster-docs { color: var(--muted); }
+:root[data-theme="dark"] body.adhoc-pane details.adhoc-cluster-docs summary { color: var(--accent); }
 :root[data-theme="dark"] body.adhoc-pane figure.adhoc-interp, :root[data-theme="dark"] body.adhoc-pane span.adhoc-interp { background: var(--warn-bg); border-color: var(--warn-line); }
 :root[data-theme="dark"] body.adhoc-pane figure.adhoc-interp figcaption { color: var(--warn-ink); }
 :root[data-theme="dark"] body.adhoc-pane figure.adhoc-interp td, :root[data-theme="dark"] body.adhoc-pane figure.adhoc-interp th, :root[data-theme="dark"] body.adhoc-pane figure.adhoc-cells td, :root[data-theme="dark"] body.adhoc-pane figure.adhoc-image img { border-color: var(--line); }

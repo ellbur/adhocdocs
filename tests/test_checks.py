@@ -120,6 +120,48 @@ def test_the_documents_behind_a_point(m, tmp_path):
     assert html_doc.count('class="adhoc-check adhoc-list"') == 2
 
 
+def test_clusters_group_documents_for_an_overview(m, tmp_path):
+    """A cluster (#94): a card with a title, Claude's own description, and the
+    documents folded behind their count; clusters in a row share a grid."""
+    cand = tmp_path / "c.list.jsonl"
+    lists.write(cand, *lists.new("c", ["doc:" + d for d in m.state.live_documents()]))
+    ks = m.workspace / "lists" / "k.set.list.jsonl"
+    ks.parent.mkdir(parents=True, exist_ok=True)
+    header, items, _ = sets.condense(m, [(str(cand), *lists.read(cand))], "Key", "What happened?", 0.9, 0.9)
+    sets.set_point(header, "denied", "Bellwether denied receipt")
+    sets.set_fields(items, lists.doc_of(items[0]), {"why": "the first denial", "points": "denied"}, header)
+    lists.write(ks, header, items)
+    p = page_with(tmp_path, "What the documents are about.\n\n"
+                            ':::cluster{#den}\nThe customer says the pallet never came, quoted as :q{#q}.\n:::\n\n'
+                            ':::cluster{#all title="Everything about the invoice and the pallet"}\n'
+                            "The rest, *briefly*.\n\nA second paragraph.\n:::\n\nAfter the clusters.")
+    pages.add_list_ref(m, p, "den", str(ks), point="denied")
+    pages.add_list_ref(m, p, "all", str(ks))
+    pages.add_ref(m, p, "q", [hit(m, "never received")])         # a quotation in a description
+    html_doc, results = pages.render(pages.Page(m, p))
+    assert not [x for x in results if x.get("lint") in ("cluster-not-closed", "stray-cluster-end", "unused-ref", "missing-ref")]
+    assert {x["id"]: x["status"] for x in results if x.get("id") in ("den", "all")} == {"den": "exact", "all": "exact"}
+    assert html_doc.count('<div class="adhoc-clusters">') == 1 and html_doc.count('<section class="adhoc-cluster"') == 2
+    den = html_doc[html_doc.index('id="adhoc-cluster-den"'):]
+    den = den[:den.index("</section>")]
+    assert "Bellwether denied receipt</h3>" in den                     # the point's text when there is no title
+    assert "The customer says the pallet never came" in den and "<summary>1 document</summary>" in den
+    assert "the first denial" in den and "data-sequence" in den
+    assert "Everything about the invoice and the pallet</h3>" in html_doc and "<em>briefly</em>" in html_doc
+    assert ":::" not in html_doc and html_doc.index("</div>", html_doc.index("adhoc-clusters")) < html_doc.index("After the clusters")
+    # a cluster must show a list, and must be closed
+    p.write_text(p.read_text().replace(":::cluster{#all", ":::cluster{#q").replace("A second paragraph.\n:::", "A second paragraph."))
+    res = pages.Page(m, p).check()
+    assert any(x.get("lint") == "cluster-not-closed" for x in res)
+    assert next(x for x in res if x.get("id") == "q")["status"] == "broken"
+    # Word: the title and count as a heading
+    p.write_text(p.read_text().replace(":::cluster{#q", ":::cluster{#all").replace("A second paragraph.", "A second paragraph.\n:::"))
+    pages.export(pages.Page(m, p), "docx", tmp_path / "o.docx")
+    import docx
+    heads = [x.text for x in docx.Document(tmp_path / "o.docx").paragraphs if x.style.name.startswith("Heading")]
+    assert "Bellwether denied receipt [1 document]" in heads
+
+
 def test_list_items_by_locator_or_position(m, tmp_path):
     a, b = hit(m, "never received"), hit(m, "may have been sitting in Q-3")
     f = tmp_path / "t.list.jsonl"
