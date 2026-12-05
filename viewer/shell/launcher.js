@@ -48,7 +48,7 @@ const L = {
   pick: (opts) => L.request({ type: "pick", ...opts }).then((r) => r.paths || []),
   done(id, result) { L.streams.delete(id); L.waiting.get(id)?.(result); L.waiting.delete(id); },
   progress(id, line) { L.streams.get(id)?.(line); },
-  termDone(code) { L.checkSetup(); if (!code) toast("Set up."); },
+  termDone(code) { L.checkSetup(); L.refresh(); if (!code) toast("Set up."); },
 
   async refresh() {
     const r = await L.run(["matters"]);
@@ -58,7 +58,8 @@ const L = {
   async checkSetup() {
     const r = await L.run(["setup", "--check"]);
     const info = r.code ? r.err || {} : r.out || {};
-    L.setup = { missing: info.missing || [], image: info.image ?? null, error: r.code && !info.missing ? errText(r) : "" };
+    L.setup = { missing: info.missing || [], image: info.image ?? null,
+               container: info.container || null, error: r.code && !info.missing ? errText(r) : "" };
     renderSetup();
   },
 };
@@ -166,7 +167,27 @@ function runSetup() {
 
 // -- drawing -----------------------------------------------------------------------------------
 
+function containerStatus() {
+  const base = L.data.container || {};
+  return Object.keys(base).length || L.setup?.container ? { ...base, ...(L.setup?.container || {}) } : null;
+}
+function versionText(v) { return v == null ? "not built" : `v${v}`; }
+
+// The image's setup version and the latest, always shown: an old image can
+// be missing features (the browser sign-in, say) without looking different.
+function renderContainerVersion() {
+  const box = $("#container-version"), c = containerStatus();
+  if (!c) { box.hidden = true; return; }
+  box.hidden = false;
+  box.classList.toggle("old", !!c.outdated);
+  box.textContent = `Container setup: image ${c.image === undefined
+    ? (L.setup?.error || L.setup?.missing?.length ? "unknown" : "checking…") : versionText(c.image)} · latest v${c.latest}`
+    + (c.outdated && c.image === c.latest ? " · built from different source" : "");
+  box.title = c.outdated ? "This image was built from an older setup. Set up again to rebuild it." : "";
+}
+
 function render() {
+  renderContainerVersion();
   const ms = L.data.matters || [];
   const list = $("#list");
   if (!ms.length) {
@@ -188,6 +209,14 @@ function row(m) {
   const session = L.sessions.get(m.path), adding = L.adding?.matter === m.path ? L.adding : null;
   const facts = [m.exists ? (m.documents == null ? "" : plural(m.documents, "document")) : "folder not found",
                  m.opened ? `opened ${ago(m.opened)}` : m.added ? `added ${ago(m.added)}` : ""].filter(Boolean).join(" · ");
+  const latest = containerStatus()?.latest;
+  const version = m.container_version == null ? null : el("span", {
+    class: "l-version" + (m.container_outdated ? " old" : ""),
+    title: m.container_outdated
+      ? `This matter last ran container setup v${m.container_version}; the latest is v${latest}. Rebuild, then open it again.`
+      : `Container setup v${m.container_version}`,
+  }, `container v${m.container_version}` + (m.container_outdated && latest != null
+       ? (m.container_version === latest ? " · source changed" : ` · latest v${latest}`) : ""));
   const more = el("button", { class: "icon-btn", "aria-label": "More for " + m.name, onclick: (ev) => menu(ev.currentTarget, [
     { label: "View documents only", hint: "no Claude", onclick: () => viewOnly(m), disabled: !m.exists },
     { label: "Show the folder", onclick: () => post({ type: "reveal", path: m.path }), disabled: !m.exists },
@@ -197,7 +226,8 @@ function row(m) {
   ]) }, "⋯");
   return el("li", { class: "l-matter" + (m.exists ? "" : " gone") },
     el("div", { class: "l-row" },
-      el("div", { class: "l-name" }, el("strong", {}, m.name), el("span", { class: "l-path" }, m.path), el("span", { class: "l-facts" }, facts)),
+      el("div", { class: "l-name" }, el("strong", {}, m.name), el("span", { class: "l-path" }, m.path),
+                                    el("span", { class: "l-facts" }, facts), version),
       el("div", { class: "l-buttons" },
         session ? el("span", { class: "l-badge" }, session.mode === "app" ? "Session starting…" : "Session open")
                 : el("button", { class: "primary", disabled: !m.exists || !!whyNoSession(), title: whyNoSession() || null,
@@ -239,7 +269,8 @@ function renderJob(j) { const t = $(".l-job-text"); if (t) t.textContent = jobTe
 
 function renderSetup() {
   const box = $("#setup"), s = L.setup;
-  if (!s || (!s.missing.length && !s.error && s.image)) { box.hidden = true; render(); return; }
+  const stale = s?.container?.outdated;
+  if (!s || (!s.missing.length && !s.error && s.image && !stale)) { box.hidden = true; render(); return; }
   box.hidden = false;
   if (s.missing.length) {
     box.replaceChildren(el("h2", {}, "Some things are missing"),
@@ -249,10 +280,20 @@ function renderSetup() {
   } else if (s.error) {
     box.replaceChildren(el("h2", {}, "Couldn't check the setup"), el("pre", {}, s.error),
       el("div", { class: "row" }, el("button", { onclick: () => L.checkSetup() }, "Check again")));
-  } else {
+  } else if (!s.image) {
     box.replaceChildren(el("h2", {}, "One more step"),
       el("p", {}, "The session container isn't built yet. Setting up builds it: a few minutes the first time."),
       el("div", { class: "row" }, el("button", { class: "primary", onclick: runSetup }, "Set up")));
+  } else {
+    const c = s.container;
+    const why = c.image === c.latest
+      ? `The image is container setup v${c.image}, the same number as the latest, but it was built from different source.`
+      : `The image is container setup v${c.image ?? 0}; the latest is v${c.latest}.`;
+    box.replaceChildren(el("h2", {}, "The session container is out of date"),
+      el("p", {}, `${why} Some features may not work until it is rebuilt.`),
+      el("div", { class: "row" },
+        el("button", { class: "primary", onclick: runSetup }, "Set up"),
+        el("button", { onclick: () => L.checkSetup() }, "Check again")));
   }
   render();
 }

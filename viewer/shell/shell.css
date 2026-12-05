@@ -442,6 +442,10 @@ body.launcher #docs { overflow-y: auto; }
 .l-name strong { font-size: 14.5px; font-weight: 600; }
 .l-path { color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .l-facts { color: var(--muted); font-size: 12px; }
+.l-version { color: var(--muted); font-size: 12px; justify-self: start; }
+.l-version.old { color: var(--warn-ink); background: var(--warn-bg); border: 1px dashed var(--warn-line); border-radius: 4px; padding: 1px 5px; }
+.l-container-version { margin-top: 12px; color: var(--muted); font-size: 12px; }
+.l-container-version.old { color: var(--warn-ink); background: var(--warn-bg); border: 1px dashed var(--warn-line); border-radius: 6px; padding: 6px 10px; }
 .l-buttons { display: flex; gap: 6px; align-items: center; flex: none; }
 .l-badge { color: var(--ent); background: var(--ent-bg); border: 1px solid var(--ent); border-radius: 12px; padding: 3px 10px; font-size: 12px; }
 .l-add { border-top: 1px dashed var(--line); padding: 4px 16px 10px 16px; background: var(--head); }

@@ -133,3 +133,47 @@ def test_bridge_args(monkeypatch):
     for name in ("proxy", "annotations", "viewer", "audit"):
         assert f"--socket {name}=" in joined
     assert args[args.index("--entrypoint") + 2] == container.IMAGE
+
+
+def test_image_build_labels_the_setup_version(monkeypatch):
+    calls = []
+    monkeypatch.setattr(container, "podman", lambda *a, **k: calls.append((a, k)))
+    monkeypatch.setattr(container, "setup_fingerprint", lambda: "abc123")
+    container.build_image()
+    args = calls[0][0]
+    assert f"{container.SETUP_LABEL}={container.SETUP_VERSION}" in args
+    assert f"{container.FINGERPRINT_LABEL}=abc123" in args
+
+
+def test_image_from_before_versioning_is_version_zero(monkeypatch):
+    monkeypatch.setattr(container, "image_exists", lambda: True)
+    class Result:
+        returncode = 0
+        stdout = '{"org.adhocdocs.setup-version": "2", "org.adhocdocs.setup-fingerprint": "abc"}'
+    monkeypatch.setattr(container.subprocess, "run", lambda *a, **k: Result())
+    assert container.image_setup() == {"version": 2, "fingerprint": "abc"}
+    Result.stdout = "{}"
+    assert container.image_setup() == {"version": 0, "fingerprint": ""}
+    Result.stdout = "not json"
+    assert container.image_setup() == {"version": 0, "fingerprint": ""}
+
+
+def test_setup_status_marks_older_and_differently_built(monkeypatch):
+    monkeypatch.setattr(container, "SETUP_VERSION", 3)
+    monkeypatch.setattr(container, "setup_fingerprint", lambda: "new")
+    monkeypatch.setattr(container, "image_setup", lambda: {"version": 2, "fingerprint": "new"})
+    assert container.setup_status()["outdated"]
+    monkeypatch.setattr(container, "image_setup", lambda: {"version": 3, "fingerprint": "old"})
+    assert container.setup_status()["outdated"]             # same number, source changed since the build
+    monkeypatch.setattr(container, "image_setup", lambda: {"version": 3, "fingerprint": "new"})
+    assert not container.setup_status()["outdated"]
+    monkeypatch.setattr(container, "image_setup", lambda: None)
+    assert container.setup_status()["image"] is None and not container.setup_status()["outdated"]
+
+
+def test_a_matter_remembers_the_container_setup_it_ran(tmp_path):
+    m = Matter.create(tmp_path / "m")
+    assert container.setup_record(m) is None
+    container.record_setup(m, {"version": 2, "fingerprint": "abc"})
+    record = container.setup_record(m.root)
+    assert record["version"] == 2 and record["fingerprint"] == "abc" and record["at"]

@@ -206,6 +206,7 @@ def setup(check_only=False, viewer=True, image=True, no_cache=False) -> dict:
         except (container.ContainerError, subprocess.CalledProcessError) as e:
             raise SetupError(f"the image build failed: {e}") from e
         summary["image"] = container.IMAGE
+        summary["container"] = container.setup_status()
     from . import gui
     entry = gui.install_desktop_entry() if viewer else None
     if entry:
@@ -227,8 +228,8 @@ class SetupError(Exception):
 
 
 def built() -> dict:
-    """What is built already: the viewer and the session image (the launcher
-    offers to build what isn't)."""
+    """What is built already: the viewer, the session image and its setup
+    version (the launcher offers to build what isn't)."""
     from . import container
     from .view import NotRunning, viewer_binary
     out = {}
@@ -240,4 +241,8 @@ def built() -> dict:
         out["image"] = container.IMAGE if container.image_exists() else None
     except (container.ContainerError, OSError):
         out["image"] = None
+    try:
+        out["container"] = container.setup_status()
+    except (container.ContainerError, OSError):
+        out["container"] = None
     return out

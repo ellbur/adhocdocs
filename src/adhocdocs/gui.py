@@ -93,17 +93,31 @@ def documents(root: Path) -> int | None:
 
 def matters() -> dict:
     """The list, most recently used first, with what the launcher shows."""
+    from . import container
+    latest, latest_fp = container.SETUP_VERSION, container.setup_fingerprint()
     rows = []
     for path, e in _read().get("matters", {}).items():
         p = Path(path)
         ok = (p / "store").is_dir()
+        record = container.setup_record(p)
+        if record is None:
+            # opened before setup versions were recorded: it can only be
+            # an old (pre-versioning) container, which is what we want to show
+            version = 0 if e.get("opened") else None
+            old = version is not None and version < latest
+        else:
+            version = record.get("version")
+            old = ((version or 0) < latest
+                   or (version == latest and bool(latest_fp) and record.get("fingerprint") != latest_fp))
         rows.append({"path": path, "name": p.name, "exists": ok, "documents": documents(p) if ok else None,
-                     "opened": e.get("opened"), "added": e.get("added")})
+                     "opened": e.get("opened"), "added": e.get("added"),
+                     "container_version": version, "container_outdated": old})
     rows.sort(key=lambda r: -(r["opened"] or r["added"] or 0))
     sample = REPO / "corpus" / "manifest.toml"
     app = terminal_app()
     return {"matters": rows, "sample": str(sample) if sample.exists() else None,
-            "terminal_app": app[0] if app else None, "home": str(Path.home())}
+            "terminal_app": app[0] if app else None, "home": str(Path.home()),
+            "container": {"latest": latest, "latest_fingerprint": latest_fp}}
 
 
 # -- terminals -----------------------------------------------------------------------------------

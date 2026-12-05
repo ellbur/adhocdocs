@@ -53,6 +53,17 @@ CONTAINERFILE = REPO / "container" / "Containerfile"
 IMAGE_UID = 1000
 PROXY_PORT = 3128
 BRIDGE_PORT = 7100
+
+# The container setup's version, shown by the launcher beside each matter. Bump
+# it when what the image contains changes in a way a user could notice (the
+# Containerfile, container/, the tools installed in src/, dependencies). The
+# image is labelled with it at build time. A source fingerprint is labelled
+# too, so an image built before a change is still recognisably out of date if
+# the number wasn't bumped.
+SETUP_VERSION = 1
+SETUP_LABEL = "org.adhocdocs.setup-version"
+FINGERPRINT_LABEL = "org.adhocdocs.setup-fingerprint"
+SETUP_RECORD = "container.json"          # <matter>/run: what the matter last ran
 SESSION_ENV = {
     "ADHOC_MATTER": "/matter",
     "ADHOC_VIEW_SOCKET": "/run/adhoc/viewer.sock",
@@ -136,10 +147,99 @@ def image_exists() -> bool:
     return subprocess.run(["podman", "image", "exists", IMAGE]).returncode == 0
 
 
+def setup_fingerprint() -> str:
+    """A short hash of everything the image is built from, so an image
+    built before a source change is recognisably out of date even if
+    SETUP_VERSION wasn't bumped. Empty when the source tree isn't here
+    (an installed copy without the Containerfile)."""
+    roots = [REPO / "container", REPO / "src", REPO / "pyproject.toml", REPO / "uv.lock"]
+    if not (REPO / "container").is_dir():
+        return ""
+    h = hashlib.sha256()
+    for root in roots:
+        paths = [root] if root.is_file() else sorted(p for p in root.rglob("*") if p.is_file())
+        for p in paths:
+            if "__pycache__" in p.parts or p.suffix == ".pyc" or any(part.endswith(".egg-info") for part in p.parts):
+                continue
+            try:
+                data = p.read_bytes()
+            except OSError:
+                continue
+            h.update(str(p.relative_to(REPO)).encode() + b"\0" + data + b"\0")
+    return h.hexdigest()[:16]
+
+
+def image_setup() -> dict | None:
+    """The setup version and source fingerprint the built image was
+    labelled with. ``None`` if there is no image. An image from before
+    versioning has version 0 and an empty fingerprint."""
+    if not image_exists():
+        return None
+    r = subprocess.run(["podman", "image", "inspect", "--format", "{{json .Labels}}", IMAGE],
+                       capture_output=True, text=True, encoding="utf-8")
+    if r.returncode:
+        return {"version": 0, "fingerprint": ""}
+    try:
+        labels = json.loads(r.stdout or "null") or {}
+    except ValueError:
+        labels = {}
+    try:
+        version = int(labels.get(SETUP_LABEL, 0))
+    except (TypeError, ValueError):
+        version = 0
+    return {"version": version, "fingerprint": labels.get(FINGERPRINT_LABEL) or ""}
+
+
+def setup_status() -> dict:
+    """What the launcher shows: the latest setup, and the image's.
+    ``image`` is None when it isn't built, 0 when it predates versioning.
+    ``outdated`` means it was built from an older setup (or different
+    source), so features may be missing."""
+    latest = SETUP_VERSION
+    fingerprint = setup_fingerprint()
+    try:
+        image = image_setup()
+    except (ContainerError, OSError):
+        image = None
+    outdated = image is not None and (
+        image["version"] < latest
+        or (image["version"] == latest and bool(fingerprint) and image["fingerprint"] != fingerprint))
+    return {"latest": latest, "latest_fingerprint": fingerprint,
+            "image": image["version"] if image else None,
+            "image_fingerprint": image["fingerprint"] if image else None,
+            "outdated": outdated}
+
+
+def setup_record(root) -> dict | None:
+    """What container setup this matter last ran, as :func:`record_setup`
+    wrote it; None if it hasn't run since setup versions were recorded.
+    ``root`` is the matter's folder (or a :class:`Matter`)."""
+    root = root if isinstance(root, (str, os.PathLike)) else root.root
+    try:
+        return json.loads((Path(root) / "run" / SETUP_RECORD).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def record_setup(m: Matter, setup: dict | None) -> None:
+    """Remember what this matter's container was, for the launcher. Host
+    only: ``run/`` is not mounted into the session or synced."""
+    if not setup:
+        return
+    p = m.root / "run" / SETUP_RECORD
+    p.parent.mkdir(exist_ok=True)
+    tmp = p.with_suffix(".tmp")
+    tmp.write_text(json.dumps({"version": setup["version"], "fingerprint": setup["fingerprint"],
+                               "at": time.strftime("%Y-%m-%dT%H:%M:%S")}), encoding="utf-8", newline="\n")
+    os.replace(tmp, p)
+
+
 def build_image(no_cache=False):
     """Build the image on this machine. Claude Code comes from Anthropic's
     official installer during the build."""
-    args = ["build", "-f", str(CONTAINERFILE), "-t", IMAGE]
+    args = ["build", "-f", str(CONTAINERFILE), "-t", IMAGE,
+            "--label", f"{SETUP_LABEL}={SETUP_VERSION}",
+            "--label", f"{FINGERPRINT_LABEL}={setup_fingerprint()}"]
     if no_cache:
         args.append("--no-cache")
     podman(*args, str(REPO), capture=False)
@@ -287,6 +387,18 @@ def open_session(m: Matter, user: str, viewer=True, command=(), terminal="here",
             raise ContainerError("the session image isn't built yet: run setup first (`adhoc setup`, or Set up in the launcher)")
         print("Building the session image (first run; this takes a few minutes)…", file=sys.stderr)
         build_image()
+    setup = image_setup()
+    record_setup(m, setup)
+    latest_fingerprint = setup_fingerprint()
+    setup_note = None
+    if setup and (setup["version"] < SETUP_VERSION
+                  or (setup["version"] == SETUP_VERSION and bool(latest_fingerprint)
+                      and setup["fingerprint"] != latest_fingerprint)):
+        if setup["version"] < SETUP_VERSION:
+            why = f"its container setup is v{setup['version']}, and the latest is v{SETUP_VERSION}"
+        else:
+            why = "its container image was built from different source than this checkout"
+        setup_note = f"Note: {why}. Run `adhoc image build` to update it; some features may not work."
     (m.root / "claude-home").mkdir(mode=0o700, exist_ok=True)
     (m.root / "work").mkdir(exist_ok=True)
     (m.root / "pool").mkdir(exist_ok=True)
@@ -294,6 +406,8 @@ def open_session(m: Matter, user: str, viewer=True, command=(), terminal="here",
     annotations.hotkeys(m)          # this installation's own, written before the session can only read them
     purge.enforce(m)
     notices = []        # said before Claude Code starts, in whichever terminal it has
+    if setup_note:
+        notices.append(setup_note)
     for n in purge.pending(m):
         notices.append(f"Documents were purged from this matter ({n['reason']}, by {n['by']}, {n['at'][:10]}): "
               f"{len(n['documents'])} document(s)."
@@ -355,7 +469,8 @@ def open_session(m: Matter, user: str, viewer=True, command=(), terminal="here",
             notices.append(ACCOUNT_NOTICE)
         args = session_args(m, name, sockets, command, volumes, tty=True if in_viewer else None, api_socket=api_socket)
         audit.append(session=session, source="launcher", kind="session-start", user=user, container=name,
-                     image=IMAGE, image_id=image_id(), command=list(command) or None, viewer=viewer,
+                     image=IMAGE, image_id=image_id(), container_version=setup["version"] if setup else None,
+                     command=list(command) or None, viewer=viewer,
                      allowlist=list(proxy.CLAUDE_CODE_HOSTS), podman_args=args,
                      **({"api_socket": str(api_socket)} if api_socket else {}),
                      **({"bridge_args": bridge} if bridged else {}))

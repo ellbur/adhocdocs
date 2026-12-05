@@ -162,6 +162,17 @@ removed or hidden. It relies on Claude Code using `$BROWSER` and a localhost
 callback, which its documentation doesn't promise; if that changes, sign-in
 falls back to pasting the code.
 
+**Container setup versions.** `container.py` has `SETUP_VERSION`, and `adhoc
+image build` labels the image with it and with a fingerprint of the source it
+was built from. The launcher shows the image's version and the latest, and
+the setup each matter last ran; an older or differently built one is
+highlighted. `adhoc open` says so too. A matter's last run is recorded in
+`<matter>/run/container.json`, host only and never synced. Bump
+`SETUP_VERSION` when the image's contents change in a way a user could
+notice; the fingerprint catches an unbuilt change even if the number wasn't
+bumped. There is no migration: opening a matter again with the rebuilt image
+is what updates its recorded version.
+
 **What Claude Code keeps:** adhocdocs never reads, copies or sends what
 Claude Code writes in `claude-home/`. It only provides the
 directory, as any computer provides a home. That also keeps transcripts

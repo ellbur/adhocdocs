@@ -127,3 +127,23 @@ def test_setup_check_says_what_is_built(monkeypatch):
         setup.setup(check_only=True)
     assert e.value.missing == [{"name": "podman", "needed_for": "sessions", "fix": "install it", "detail": ""}]
     assert "image" in e.value.summary
+    assert s["container"]["image"] is None and s["container"]["latest"] == container.SETUP_VERSION
+
+
+def test_launcher_lists_container_setup_versions(tmp_path, monkeypatch):
+    m = Matter.create(tmp_path / "m")
+    gui.remember(m.root, opened=True)
+    monkeypatch.setattr(container, "SETUP_VERSION", 4)
+    monkeypatch.setattr(container, "setup_fingerprint", lambda: "current")
+    # opened before setup versions were recorded: shown as an old container
+    row = gui.matters()["matters"][0]
+    assert row["container_version"] == 0 and row["container_outdated"] is True
+    container.record_setup(m, {"version": 3, "fingerprint": "current"})
+    row = gui.matters()["matters"][0]
+    assert row["container_version"] == 3 and row["container_outdated"] is True
+    assert gui.matters()["container"]["latest"] == 4
+    container.record_setup(m, {"version": 4, "fingerprint": "current"})
+    assert gui.matters()["matters"][0]["container_outdated"] is False
+    # same version number, but the image was built from different source
+    container.record_setup(m, {"version": 4, "fingerprint": "older-source"})
+    assert gui.matters()["matters"][0]["container_outdated"] is True
