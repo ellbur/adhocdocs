@@ -154,6 +154,7 @@ live with the code: module docstrings and `--help`.
 - [ANNOTATIONS.md](ANNOTATIONS.md): tags and notes
 - [ENTITIES.md](ENTITIES.md): the entity layer: hover a name to see who or what it is
 - [GRAPH.md](GRAPH.md): links between entities and their evidence, the graph, diagrams, and issues (facets)
+- [EXPLORE.md](EXPLORE.md): exploring a matter room by room from a few anchors (design only)
 - [CHATS.md](CHATS.md): chat messages: Slack, WhatsApp and RSMF, a document per conversation per day
 - [DATA.md](DATA.md): files of unknown format: bytes, hex and interpretations
 - [TRACE.md](TRACE.md): tracing a fact: where it appears, how it travelled, who knew it when, and the gaps
