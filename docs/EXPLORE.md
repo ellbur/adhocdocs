@@ -4,136 +4,169 @@
 
 Asked for an overview, Claude today gives one of two things: a long list
 (every hit of a search) or a summary that is either too detailed or leaves
-things out. Both put the whole matter in front of a new user at once.
-[Clusters](PAGES.md) (#94) help by grouping a list. This document goes
-further: start from a few **anchors** and let the user move outward one
-step at a time, seeing only what is next to where they stand.
+things out. Either way Claude has to decide everything up front, and the
+user gets the whole matter at once. [Clusters](PAGES.md) (#94) help by
+grouping a list. This document goes further: Claude starts with a few
+**anchors**, and the matter is opened up one step at a time, *where the user
+asks to go*.
 
-The model is a room-based adventure game. A document, an entity, an issue or
-a date is a **room**. Standing in one, the user sees its **exits**: the
-rooms directly connected to it. Clicking an exit moves there. Nothing
-further away is shown until the user goes toward it. Unlike a game, the user
-starts with several rooms to choose from, not one.
+The model is a room-based adventure game. A document, an entity, an issue, a
+date, or anything else Claude finds worth standing in is a **room**. Standing
+in one, the user sees its **exits**: the rooms next to it. Nothing further
+away is shown. Unlike a game, the map isn't drawn in advance. It grows as the
+user points somewhere and says "explore this", and Claude adds rooms there.
+
+## The idea in one exchange
+
+1. The user asks for an overview. Claude opens an **explore pane** with a
+   lobby of three or four anchors, each a line on why to start there. Little
+   work up front.
+2. The user walks in: clicks an anchor, looks at its exits, clicks one.
+3. Somewhere interesting they type "explore this" in Claude's prompt (or
+   "what else is near here?", "who was this person dealing with?").
+4. Claude reads `view state`, which says what *this* is: the room the user
+   is in, the exit they selected, and the path that led there.
+5. Claude decides what would be useful next, which may take a search, a
+   read or a graph query, and **adds rooms to the same map**: a description
+   of where the user is, new exits, new rooms behind them. The pane updates
+   in place, and the user carries on from where they were.
+
+The user decides where to go, and Claude decides what is worth showing there.
+Neither has to do the other's work: Claude doesn't map the matter in
+advance, and the user doesn't have to know what to ask for.
 
 ## What the user sees
 
-An **explore pane** shows one room at a time:
-
 ```
-◀ back   Rita Ames · person                              (room 3 of the 9 visited)
+◀ back   Lobby › Delivery receipt › Rita Ames                            ✦ 2 new
 ───────────────────────────────────────────────────────────────────────────────
-Dock supervisor at Bellwether. Signed the delivery receipt on Mar 2.   — Claude
+Rita Ames · person
+Dock supervisor at Bellwether. Signed the delivery receipt on Mar 2.  — Claude
 
 Documents (4)     Delivery receipt BMS-26-0112 · Email: "pallet in quarantine" · +2
 Issues            delivery · notice
-People and firms  Bellwether (works for) · Thomas Kettering (emailed, 9 times)
-Dates             Mar 2, 2026: signed for the pallet · Mar 9: past-due reply
+People and firms  Bellwether (works for) · ✦ Thomas Kettering (emailed, 9 times)
+Dates             Mar 2, 2026: signed for the pallet · ✦ Mar 9: past-due reply
+Not explored yet  Harrowgate Logistics · "forklift"
 
-             [Copy: "Tell me more about Rita Ames"]
+             Ask Claude to "explore this", or pick an exit first.
 ```
 
-- **The first room is a lobby:** the anchors Claude picked, each with a
-  line on why to start there. Documents make good anchors because seeing
-  that a document is in the matter takes no analysis.
-- **Exits are grouped by kind** (documents, issues, people and firms,
-  dates), with only the first few of each shown and a count for the rest.
-- **Moving** replaces the room. Back goes to the previous room, and a
-  breadcrumb of visited rooms stays at the top, so the user can't get lost.
-- **A document room** opens the document beside the pane (the explore pane
-  acts as a list with a linked preview), and its exits are the entities,
-  issues and dates it supports.
-- **The frontier.** Rooms Claude hasn't prepared yet are shown as exits
-  but are marked as unexplored. Entering one shows its exits from the graph
-  alone (no description) and a suggestion to copy: "Let's explore
-  Bellwether".
+- **One room at a time.** Moving replaces the room. Back and a breadcrumb
+  keep the path, so the user can't get lost.
+- **Exits are grouped by kind**, with the first few of each shown and a count
+  for the rest. A document exit opens the document beside the pane (the pane
+  acts as a list with a linked preview).
+- **Explored and unexplored.** An exit Claude has made into a room shows
+  its description when entered. One it hasn't is still enterable: the room
+  shows its name and what the graph knows of it (its links, the documents
+  naming it), marked *not explored yet*. That is exactly the place to say
+  "explore this".
+- **What's new** after Claude adds rooms is marked ✦ until visited, so the
+  answer to "explore this" is visible where the user is standing.
 
-## Where the rooms come from
+## Rooms aren't only graph nodes
 
-Everything needed is already recorded ([GRAPH.md](GRAPH.md)):
+Many rooms are things the graph already has ([GRAPH.md](GRAPH.md)):
+entities, documents, issues (facets) and dated events, with exits from
+links, `see` evidence, filings and mentions. Derived exits (mentions,
+co-mentions) stay marked "a lead, not a relation". But Claude can add any
+room that helps:
 
-| Room | Its exits |
-|---|---|
-| entity | its links (each other entity and the link's date), its `see` documents, the facets it is filed under, the documents that mention it (derived, marked as such) |
-| document | the entities and links whose `see` rests on it (`graph evidence`), its dates (DATES.md), its thread and family (METADOCS.md) |
-| issue (facet) | the entities, links, notes and tags filed under it |
-| date or event | events of kind `event`, and dated links, on that day; the documents dated then |
+- **a search**: "Emails that mention the forklift", whose exits are its
+  documents (folded, like a cluster);
+- **a cluster** of documents with Claude's description (#94);
+- **a question or a gap**: "Who authorised the return? Nothing says",
+  with exits to the documents that come closest;
+- **a page** Claude wrote, with exits to what it cites.
 
-So a room needs no new data model. It is `graph show REF` with the edges
-grouped by the kind of the node at the other end. Derived edges
-(mentions, co-mentions) stay dashed and labelled "a lead, not a relation",
-as in the diagram.
+Every room says who made it and from what, like everything else Claude
+records. Its documents are locators, so every exit opens real words.
 
 ## How it is built
 
-Two constraints shape this:
+Constraints:
 
-1. **Claude's panes are static HTML with no scripts** (VIEWER.md,
-   "No content scripts"). Interactivity is the viewer's own code acting on
+1. **Claude's panes are static HTML with no scripts** (VIEWER.md, "No
+   content scripts"). Interactivity is the viewer's own code acting on
    declarative attributes.
 2. **The viewer can't send prompts to Claude Code**
-   ([OPENCODE.md](OPENCODE.md)). So "Let's explore this" is a suggestion
-   the user copies and pastes, as on the overview, not a button that asks
-   Claude. Claude learns where the user is from `view state`.
+   ([OPENCODE.md](OPENCODE.md)). The user types "explore this", and the
+   viewer's part is to make *this* unambiguous through `view state`.
 
-The proposal:
+The pieces:
 
-- **`view explore ANCHOR… [--depth 2] [--note REF "…"]`** writes a static
-  bundle. It has one `<section data-room="ID">` per room within `--depth`
-  steps of the anchors, plus a lobby. Each room holds its exits as
-  `<a href="#room-ID">` and its documents as `loc:` links. `--note` attaches
-  Claude's description of a room, attributed to Claude. The anchors and
-  notes can also come from a JSON file, for many at once.
-- **One new viewer behaviour:** in a pane whose body has `data-rooms`, only
-  the section matching the current room is shown. An in-page link to
-  another room switches to it and pushes it onto the pane's own history,
-  instead of scrolling. That is a few lines in the web pane's click
-  handler (shell.js), beside the existing `#` handling.
-- **`view state`** reports the pane's `room` and `visited`, so when the
-  user pastes "tell me more about this", Claude knows which room is meant.
-  Claude can then run `view explore` again from that room with a deeper
-  `--depth` and new notes, and the pane keeps its history.
-- **Rooms past the depth** are written as stubs: the room's name and its
-  exits from the graph (one more step, without descriptions), marked
-  unexplored, with the suggestion to copy.
+- **A map file** in the workspace, `explore/NAME.map.jsonl`: one line per
+  room (its id, kind, what it refers to: an entity, a locator, a query, a
+  list), Claude's description, its exits, who added it and when. The file
+  is what makes it *the same display* across turns: Claude can read it,
+  add to it, and show it again. It is versioned and synced like a list.
+  The map can be edited without the viewer, and a closed pane can be
+  reopened.
+- **`explore` commands for Claude:**
 
-Precomputing a depth-2 neighbourhood keeps moving instant without a round
-trip to the container. It also stays small, because each room shows only
-the first few exits of each kind.
+  ```
+  explore new NAME ANCHOR… [--note ANCHOR "…"]   a map with a lobby; opens it
+  explore add NAME ROOM [--from ROOM] [--note "…"] [--query Q | --list F]
+                                                  a room (and the exit to it)
+  explore exits NAME ROOM [--graph]               fill a room's exits from the graph
+  explore show NAME [--pane P]                    render it into the pane again
+  explore state NAME                              rooms, what's new, the user's path
+  ```
+
+  `add` and `exits` re-render into the pane already showing the map, so the
+  update appears in place. Claude doesn't pass `--pane` each time.
+- **The rendering** is static HTML: one `<section data-room="ID">` per room
+  Claude has made, and a stub for every unexplored exit with its graph
+  facts. Exits are `<a href="#room-ID">`, and documents are `loc:` links.
+- **One new viewer behaviour.** In a pane whose body has `data-rooms`, only
+  the current room is shown. A link to another room switches to it and
+  pushes it onto the pane's history instead of scrolling. When the pane's
+  content is replaced (Claude added rooms), it **keeps the current room and
+  history**, so an update never throws the user back to the lobby. A small
+  addition to the web pane's click handler and content replacement
+  (shell.js).
+- **`view state`** reports the pane's `map`, `room`, the exit selected (if
+  any), and `path`, the rooms visited in order. That is how Claude knows what
+  "this" means: the selected exit if there is one, else the room the user
+  is in.
 
 ## Cooperation
 
-What makes it cooperative rather than a graph browser:
-
-- **Claude chooses the anchors and writes the descriptions.** The graph
-  supplies the exits and the user chooses the path.
-- **The user's path is a signal.** `view state` gives Claude the visited
-  rooms in order, so "summarize what I've looked at" or "what did I miss
-  near here?" has an answer.
-- **Rooms can be kept.** "Save this as a page" turns the visited rooms into
-  a literate page (PAGES.md), one section per room, with clusters (#94) for
-  each room's documents. Claude's descriptions become prose that can quote.
+- **The path is a signal.** Claude sees where the user went, not only where
+  they are, so "summarize what I've looked at" or "what did I miss near
+  here?" has an answer.
+- **Claude can suggest without taking over.** Adding rooms never moves the
+  user. Claude can mark one as worth a look (✦), and the user decides
+  whether to go.
+- **A walk can be kept.** "Save this as a page" turns the visited rooms
+  into a literate page (PAGES.md), one section per room, with clusters for
+  each room's documents, and Claude's descriptions become prose that can
+  quote.
 
 ## Open questions
 
-- **Dates as rooms.** A day is a natural room for a chronology, but most
-  days have nothing on them. Perhaps only days with an event entity or a
-  dated link become rooms, and documents dated then are their exits.
+- **How much Claude adds per "explore this".** One room with a good
+  description, or that room plus a first ring of rooms behind its exits?
+  Probably the room and its exits ranked, with descriptions only where
+  Claude had something to say.
+- **Dates as rooms.** Most days have nothing on them. Perhaps only days
+  with an event entity or a dated link become rooms.
 - **Ranking exits.** Which three documents to show first in a room with
-  forty: by how many links rest on them, by date, or by Claude's choice
-  (`--note` order)?
-- **Building it into the viewer instead.** A built-in pane fed by a host
-  endpoint (like the overview, `overview.rs`) would let any room be entered
-  without Claude preparing it. But the graph is built in Python
-  (`graph.py`), and duplicating it in Rust is a lot of code. The static
-  bundle reuses `graph.py` as is, so start there.
-- **Relation to the relationship diagram** (`view graph`). The diagram
-  shows everything at once and the explore pane shows one room. A
-  "show this room as a diagram" link could connect them.
+  forty: Claude's order where it chose, else by how much rests on them.
+- **Several maps.** One per question ("the delivery", "damages"), or one
+  per matter that keeps growing? Files make several cheap, and the lobby
+  could list them.
+- **Relation to the relationship diagram** (`view graph`): "show this room
+  as a diagram" could link them.
 
 ## First steps
 
-1. The `data-rooms` behaviour in the web pane, and `room` in `view state`.
-2. `view explore` writing rooms from `graph.load` with entity and document
-   rooms only (issues and dates after).
-3. A screenshot scenario: Claude picks three anchors in the sample matter,
-   and the user walks from a delivery receipt to Rita Ames to Bellwether.
+1. The `data-rooms` behaviour in the web pane (room switching, history kept
+   across content replacement), and `room`/`path` in `view state`.
+2. The map file, `explore new`, `add` and `show`, with entity and document
+   rooms and their graph exits.
+3. Search and cluster rooms.
+4. A screenshot scenario: Claude opens a lobby on the sample matter. The
+   user walks from a delivery receipt to Rita Ames, says "explore this",
+   and Bellwether and two emails appear as new exits.
