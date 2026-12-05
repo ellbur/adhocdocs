@@ -142,15 +142,16 @@ body.drag-h { cursor: row-resize; }
 .pane-links a { color: var(--accent); cursor: pointer; }
 .pane-links a:hover { text-decoration: underline; }
 /* stepping: the sequence and the highlights, with buttons (] and [ do the same) */
-.pane-nav { display: flex; align-items: center; gap: 14px; padding: 3px 8px; border-bottom: 1px solid var(--line); flex: none; min-width: 0; }
+/* first in the pane, above everything whose height changes between documents, so the buttons stay put */
+.pane-nav { display: flex; align-items: center; gap: 14px; padding: 3px 8px; border-bottom: 1px solid var(--line); flex: none; min-width: 0; background: var(--head); }
 .pane-nav[hidden] { display: none; }
-.pane-nav .nav-group { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
-.pane-nav .nav-group + .nav-group { flex: 1; }
+.pane-nav .nav-group { display: inline-flex; align-items: center; gap: 6px; min-width: 0; flex: none; }
+.pane-nav .nav-group:last-child { flex: 1 1 auto; }
 .pane-nav .nav-kind { color: var(--muted); }
 .pane-nav button { border: 1px solid var(--line); background: var(--pane); color: var(--ink); border-radius: 4px; padding: 1px 8px; font: inherit; cursor: pointer; }
 .pane-nav button:hover { border-color: var(--accent); color: var(--accent); }
 /* a fixed width, so the buttons stay put while clicking through */
-.pane-nav .nav-pos { font-variant-numeric: tabular-nums; white-space: nowrap; min-width: 5.5em; text-align: center; }
+.pane-nav .nav-pos { font-variant-numeric: tabular-nums; white-space: nowrap; min-width: 7em; text-align: center; }
 .pane-nav .nav-label { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .pane-nav .nav-hint { color: var(--muted); white-space: nowrap; }
 .pane-side .ann.hl-item { border-left: 4px solid var(--hl-cur); }

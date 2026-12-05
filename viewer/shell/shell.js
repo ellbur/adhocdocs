@@ -645,7 +645,9 @@ class DocumentPane {
     this.nav = el("div", { class: "pane-nav", hidden: "" });
     this.body = el("div", { class: "pane-body", tabindex: "0" });
     this.side = el("div", { class: "pane-side" });
-    this.root.append(this.head, this.strip, this.links, this.nav, el("div", { class: "pane-split" }, this.body, this.side));
+    // the stepping bar goes first: everything under it (head, dates, links) changes height from one
+    // document to the next, and the Prev/Next buttons must stay put while clicking through
+    this.root.append(this.nav, this.head, this.strip, this.links, el("div", { class: "pane-split" }, this.body, this.side));
     this.body.addEventListener("scroll", () => this.onScroll());
     this.watchHover(document, this.body);
     // pages are laid out to the pane's width: lay them out again when it changes
@@ -1775,7 +1777,7 @@ class DocumentPane {
     return under.sort((a, b) => (a.range[1] - a.range[0]) - (b.range[1] - b.range[0]))[0] || null;
   }
   renderHighlights() { this.renderNav(); this.renderAnnotations(); }
-  // the bar under the head: buttons to step through the sequence and the highlights, and the
+  // the bar at the top of the pane: buttons to step through the sequence and the highlights, and the
   // current highlight's label, so neither depends on knowing the ] and [ keys
   renderNav() {
     const s = this.sequence, hs = this.hlList(), parts = [];
@@ -1789,7 +1791,7 @@ class DocumentPane {
       const i = hs.indexOf(this.hlCur), key = (k) => s ? "" : ` · shortcut: ${k}`;
       const label = i < 0 ? "" : hs[i].label || "";
       parts.push(el("span", { class: "nav-group" },
-        el("span", { class: "nav-kind" }, hs.length === 1 ? "Highlight" : "Highlights"),
+        el("span", { class: "nav-kind" }, "Highlights"),
         btn("‹ Prev", "Previous highlight" + key("["), () => this.stepHighlight(-1)),
         el("span", { class: "nav-pos" }, `${i < 0 ? "–" : i + 1} of ${hs.length}`),
         btn("Next ›", "Next highlight" + key("]"), () => this.stepHighlight(1)),
