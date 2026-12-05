@@ -95,10 +95,13 @@ what can be done with it, and how far along it is:
   the matter (`work/`, [SYNC.md](SYNC.md)), and whether any are forked.
 - **Tags** with how often each is used and by whom, and the latest notes.
 
-Each section that is empty says what it would hold and offers a request
-to make of Claude ("Write a chronology of the key events, quoting the
-documents"); filled sections offer follow-ups, and the top invites
-questions about the documents in general. Clicking a suggestion copies it
+It is a first look, kept short so a new matter isn't intimidating: each
+card shows at most five rows, and Claude gives the rest on asking. A
+section with nothing in it yet gets no card of its own but one line in a
+**Not started yet** card, saying what it would hold; clicking the line
+copies a request to make of Claude ("Write a chronology of the key events,
+quoting the documents"). Filled sections offer follow-ups, and the top
+invites questions about the documents in general. Clicking a suggestion copies it
 for pasting into Claude's prompt: the viewer still starts nothing.
 Documents can't be added by Claude, so an empty matter points to `adhoc
 ingest` instead. The data comes from `/api/overview` (built in

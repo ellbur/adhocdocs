@@ -413,6 +413,10 @@ ul.rows .row .side { color: var(--muted); white-space: nowrap; flex: none; font-
 ul.rows.ent-rows .row { flex-direction: column; gap: 0; }
 ul.rows.ent-rows .row .side { white-space: normal; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2;
   -webkit-box-orient: vertical; line-height: 1.35; }
+/* "Not started yet": a section's name, then what it would hold */
+.card.later .row { justify-content: flex-start; }
+.card.later .row .main { flex: none; width: 6.5em; }
+.card.later .row .side { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .more { font-size: 12px; color: var(--muted); }
 .more a { color: var(--accent); cursor: pointer; }
 .swatch { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: var(--muted); margin-right: 6px; }
