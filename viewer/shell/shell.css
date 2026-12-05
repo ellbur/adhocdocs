@@ -619,6 +619,13 @@ ul.rows.files-rows .row .main { white-space: normal; overflow: visible; }
 a.gn:hover { border-color: var(--accent); box-shadow: 0 2px 6px rgba(0, 0, 0, .2); }
 .gn .gt { font-weight: 600; font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 1.3; }
 .gn .gs { color: var(--muted); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 1.3; }
+/* the kind, by colour: a tinted node and border */
+.gn.k-doc { --k: var(--accent); }
+.gn.k-person, .gn.k-entity { --k: var(--ent); }
+.gn.k-search, .gn.k-list, .gn.k-issue, .gn.k-lobby { --k: var(--date); }
+.gn.k-question { --k: #a45cc7; }
+.gn[class*=" k-"]:not(.gc) { background: color-mix(in srgb, var(--k) 14%, var(--gnode)); border-color: color-mix(in srgb, var(--k) 60%, var(--line)); }
+.gn.gc .gk { color: var(--k, var(--accent)); }
 .gn.unexplored { border-style: dashed; box-shadow: none; }
 .gn.unexplored .gt { font-weight: 500; }
 a.gn.ex-new { border-color: var(--accent); }

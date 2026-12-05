@@ -502,8 +502,8 @@ CELL = {"left": "People", "right": "Documents", "top": "Topics and searches", "b
 W, H, GAP = 158, 42, 8          # a node; the space between nodes in a cell
 WT, WM = 150, 72                # a node above or below; a "+N more" node
 CW, CH = 212, 104               # the room
-GX, GY = 74, 50                 # between the room's column and a side's, between rows
-PAD, LBL, TRUNK = 34, 17, 16    # outside (for the "…" stubs), a cell's label, the trunk's distance from the room
+GX, GY = 74, 34                 # between the room's column and a side's, between rows
+PAD, LBL, TRUNK = 26, 17, 8     # outside (for the "…" stubs), a cell's label, the trunk's distance from the room
 MONTHS = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()
 
 
@@ -576,14 +576,18 @@ def _graph(rooms, adj, rid, exits):
     stack = lambda k: n[k] * H + max(n[k] - 1, 0) * GAP
     row_w = lambda k: len(shown[k]) * WT + (WM if more[k] else 0) + max(n[k] - 1, 0) * GAP
     mid_h = max(CH, stack("left"), stack("right"))
-    col_w = max(CW, row_w("top"), row_w("bottom"))
+    # the rows above and below may reach over the side columns: only the room sets the middle column's width
+    col_w = CW
+    wide = max(row_w("top"), row_w("bottom"))
     x = PAD
     left_x = x if n["left"] else None
     x += (W + GX) if n["left"] else 0
-    center_col = x
-    x += col_w
+    center_col = max(x, PAD + (wide - CW) // 2)
+    if left_x is not None:
+        left_x = center_col - GX - W
+    x = center_col + col_w
     right_x = x + GX if n["right"] else None
-    width = (right_x + W if n["right"] else x) + PAD
+    width = max(right_x + W if n["right"] else x, center_col + (CW + wide) // 2) + PAD
     y = PAD // 2
     top_y = y + LBL + 8 if n["top"] else None
     y = (top_y + H + GY) if n["top"] else y
