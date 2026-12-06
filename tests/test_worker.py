@@ -64,11 +64,11 @@ def results(messages):
     return [json.loads(b["content"]) for b in messages[-1]["content"] if b.get("type") == "tool_result"]
 
 
-def run(m, monkeypatch, script):
+def run(m, monkeypatch, script, room=None, task="mentions", **kw):
     import anthropic
     monkeypatch.setattr(anthropic, "Anthropic", script)
-    room = explore.find(explore.load(m, "t")[1], DANA)["room"]
-    return room, worker.run(m, "mentions", "t", room, ["The missing pallet"])
+    room = room or explore.find(explore.load(m, "t")[1], DANA)["room"]
+    return room, worker.run(m, task, "t", room, ["The missing pallet"], **kw)
 
 
 def first_id(messages):
@@ -403,3 +403,68 @@ def test_a_persons_room_draws_its_clusters_as_groups(m, monkeypatch):
     job2.context()
     filed = {job.docs[i].doc for i in ids}
     assert filed <= job2.known
+
+
+def dock_doc(m):
+    return doc_named(m, '"Dock 4 check"', "2026-03-10_RE_dock-4-check-PO-BMS-26-0112.eml")
+
+
+def dock_room(m):
+    dock = dock_doc(m)
+    explore.add(m, "t", dock, frm=DANA)
+    return explore.find(explore.load(m, "t")[1], dock)["room"]
+
+
+def test_the_documents_near_a_date(m):
+    from datetime import date
+    near = worker.near_docs(m, date(2026, 2, 21), date(2026, 2, 27))
+    dock = dock_doc(m).removeprefix("doc:")
+    # dated in March, but it says "on 2/24": a day without a year, read against its own date
+    assert dock in near and any(x["form"] == "2/24" for x in near[dock])
+    assert not worker.near_docs(m, date(2025, 6, 1), date(2025, 6, 3))
+    # an undated document's "3/9" is read in the window's year
+    notes = doc_named(m, "Zoe", "call-notes-bellwether-2026-03.txt").removeprefix("doc:")
+    assert "3/9" in [x["form"] for x in worker.near_docs(m, date(2026, 3, 8), date(2026, 3, 10))[notes]]
+
+
+def test_a_date_on_a_timeline_is_offered_to_a_worker(m):
+    room = dock_room(m)
+    header, rooms = explore.load(m, "t")
+    html = base64.b64decode(explore.render(header, rooms)["index.html"]).decode()
+    sec = html[html.index(f'id="room-{room}"'):]
+    sec = sec[:sec.index("</section>")]
+    assert 'class="gtick' in sec and 'data-worker="near"' in sec and 'data-until="' in sec
+    # its Documents "…" is still for the documents about the same events
+    assert 'data-worker="related"' in sec
+
+
+def test_what_happened_around_a_date(m, monkeypatch):
+    room = dock_room(m)
+    script = Script([[call("search", 1, query="")],
+                     lambda msgs: [call("found", 2, id=first_id(msgs), how="the dock's own account", cluster="f1")],
+                     [call("done", 3, summary="-")]])
+    room, w = run(m, monkeypatch, script, room=room, task="near", date="2026-03-09")
+    first = script.requests[0]
+    intro = first["messages"][0]["content"]
+    assert "The date: Mar 9, 2026" in intro and "f1: RE: Dock 4 check" in intro and "whose timeline" in intro
+    assert "other: none of these: what else happened then" in intro
+    # the listing: only documents from around the date, each saying where it mentions it
+    listed = json.loads(script.requests[1]["messages"][2]["content"][0]["content"])
+    assert listed["results"] and all(x.get("mentions") or "2026-03-06" <= x["date"] <= "2026-03-12"
+                                     for x in listed["results"])
+    header, rooms = explore.load(m, "t")
+    r = rooms[room]
+    w = r["work"]["near:2026-03-09"]          # each day its own record, so days can be looked at at once (#136)
+    assert w["date"] == "2026-03-09" and w["found"] == 1
+    assert "An agent found 1 document near Mar 9, 2026" in explore._work_line(r)
+    assert explore.summary(header, rooms)["work"][0]["what"] == "documents near Mar 9, 2026"
+    (c,) = explore.clusters_of(rooms, r)
+    assert c["when"] == "2026-03-09" and c["focus"] == room and "near Mar 9, 2026 · this" in c["title"]
+    html = base64.b64decode(explore.render(header, rooms)["index.html"]).decode()
+    sec = html[html.index(f'id="room-{room}"'):]
+    assert ">Mar 9 · This document <span>1</span>" in sec[:sec.index("</section>")]
+
+
+def test_near_needs_a_date(m):
+    with pytest.raises(ValueError):
+        worker.run(m, "near", "t", DANA)

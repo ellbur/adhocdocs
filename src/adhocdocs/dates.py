@@ -55,7 +55,7 @@ import calendar
 import re
 from datetime import date, timedelta
 
-VERSION = 3
+VERSION = 4
 
 MONTHS = {m.lower(): i for i, m in enumerate(calendar.month_name) if m}
 MONTHS.update({m.lower(): i for i, m in enumerate(calendar.month_abbr) if m})
@@ -101,6 +101,12 @@ PATTERNS = [
     ("noyear", re.compile(_B + _WD + _MON + r"\s+" + _DAY + r"(?!\w|,?\s*(?:1[89]|20)\d\d)", re.I)),
     # due 3/7 · by 12/31 (a bare M/D only after a word that takes a date, so 1/2 is still a half)
     ("noyear-numeric", re.compile(r"\b(?:on|due|by|until|till|through|thru|since|before|after|from|to|dated|of)\s+"
+                                  r"(?P<d>(?P<a>[01]?\d)/(?P<b>[0-3]?\d))(?![\w/]|\.\d)", re.I)),
+    # 2/24 2:47pm · 2/24 at 3pm · Tue 2/24 (a bare M/D with a time after it or a weekday before it)
+    ("noyear-numeric", re.compile(r"(?:(?<![\w/.-])(?-i:Mon|Tue|Tues|Wed|Thu|Thur|Thurs|Fri|Sat|Sun)[a-z]*\.?,?\s+)?"
+                                  r"(?<![\w/.:-])(?P<d>(?P<a>[01]?\d)/(?P<b>[0-3]?\d))(?![\w/]|\.\d)"
+                                  r"(?=,?\s+(?:at\s+|@\s*)?\d{1,2}(?::[0-5]\d\s*(?:[ap]\.?m\b\.?)?|\s*[ap]\.?m\b))", re.I)),
+    ("noyear-numeric", re.compile(r"(?<![\w/.-])(?-i:Mon|Tue|Tues|Wed|Thu|Thur|Thurs|Fri|Sat|Sun)[a-z]*\.?,?\s+"
                                   r"(?P<d>(?P<a>[01]?\d)/(?P<b>[0-3]?\d))(?![\w/]|\.\d)", re.I)),
     # yesterday · last Friday · next Tuesday · this Monday
     ("relative", re.compile(_B + r"(?P<rel>yesterday|tomorrow|(?P<dir>last|next|this|coming|past)\s+(?P<wd>(?:mon|tues?|wed(?:nes)?|thu(?:rs?)?|fri|sat(?:ur)?|sun)(?:day)?))" + r"(?!\w)", re.I)),

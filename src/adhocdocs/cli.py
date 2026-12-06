@@ -203,10 +203,13 @@ def adhoc(argv=None):
     s.add_argument("--user", required=True)
     s = sub.add_parser("worker", help="run a worker on an explore map (the viewer starts these): "
                                       "Claude Haiku looking for documents that mention a person, "
-                                      "are about the same events as a document, or bear on a question")
-    s.add_argument("task", choices=["mentions", "related", "bears"])
+                                      "are about the same events as a document, bear on a question, "
+                                      "or are from around a date on a room's timeline")
+    s.add_argument("task", choices=["mentions", "related", "bears", "near"])
     s.add_argument("map")
     s.add_argument("room")
+    s.add_argument("--date", help="near: the day, YYYY-MM-DD")
+    s.add_argument("--until", help="near: the last day of a range")
     s.add_argument("--path", nargs="*", default=[], help="titles of the rooms the user came through")
     s = sub.add_parser("open-pane", help=argparse.SUPPRESS)      # the overview's rows: what they name, for a pane
     s.add_argument("what")
@@ -438,7 +441,7 @@ def adhoc(argv=None):
     elif a.cmd == "worker":
         # Started by the viewer, on the host: progress as JSON lines on stdout (worker.py).
         from . import worker
-        worker.run(m, a.task, a.map, a.room, a.path)
+        worker.run(m, a.task, a.map, a.room, a.path, a.date, a.until)
     elif a.cmd == "open-pane":
         # The viewer's overview opens what a row names, without Claude (#111): host only.
         try:
@@ -3229,13 +3232,17 @@ The user can also hand a room's Documents "…" to a worker (Claude Haiku,
 in the viewer), which joins what it finds to the room, by worker:haiku: in
 a person's room the documents that mention them, in a document's the
 documents about the same events ("same events"), in a question's or an
-issue's the documents that bear on it ("bears on it").
+issue's the documents that bear on it ("bears on it"); and a date on a
+document's or an issue's timeline, for the documents from around it.
 `state` lists the workers' jobs: don't redo one that is done or running.
 A person's finds are filed in clusters: rooms of kind cluster, one for
 each issue, question, search or list next to them ("about" it) and one
 "other" (their broader role), joined to the person ("mention them") and
-to their documents ("in it"). Asked to explore a cluster, split it: add
-topic rooms --from it and join its documents to them.
+to their documents ("in it"). A date's finds are clusters too, joined to
+the room whose timeline holds it ("near it"), one for that room, one for
+each issue or question next to it, and one other. Asked to explore a
+cluster, split it: add topic rooms --from it and join its documents to
+them.
 
 Each change shows again in the pane already showing the map, keeping the
 user's place; new exits are marked for them. Answer "explore this" in the

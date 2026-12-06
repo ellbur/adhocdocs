@@ -629,7 +629,7 @@ INVERSE = {"sent": "from", "from": "sent", "received": "to", "to": "received", "
            "filed under": "filed here", "filed here": "filed under", "email address": "is", "is": "email address",
            "names them": "named", "named": "names them", "bears on it": "bears on", "bears on": "bears on it",
            "mention them": "mentioned", "mentioned": "mention them", "in it": "in", "in": "in it",
-           "about": "about it", "about it": "about"}
+           "about": "about it", "about it": "about", "near it": "near", "near": "near it"}
 
 
 def inverse(rel: str | None) -> str | None:
@@ -677,8 +677,23 @@ TASKS = {
     "bears": {"kinds": ("question", "issue"), "rel": "bears on it",
               "short": ("document that bears on it", "documents that bear on it"),
               "long": ("document that bears on “{t}”", "documents that bear on “{t}”")},
+    # started from a date on the room's timeline, not its Documents "…"; {t} is the day ("Feb 24, 2026")
+    "near": {"kinds": DATED, "rel": "near it", "from": "dates",
+             "short": ("document near the date", "documents near the date"),
+             "long": ("document near {t}", "documents near {t}")},
 }
 WORK = {t: x["short"][1] for t, x in TASKS.items()}
+
+
+def work_key(task: str, date: str | None = None) -> str:
+    """Where a room keeps a job's record: its task, or for a date's job (task "near") the task and the
+    day, "near:2026-02-24", so several days of one timeline can be looked at at once (#136)."""
+    return f"{task}:{date}" if date else task
+
+
+def work_task(key: str) -> str:
+    """The task of a record's key (work_key)."""
+    return key.split(":", 1)[0]
 WORK_KINDS = {t: x["kinds"] for t, x in TASKS.items()}
 
 
@@ -752,40 +767,70 @@ def focus_rooms(rooms: dict, room: dict, most: int = 3) -> list[dict]:
 
 
 def clusters_of(rooms: dict, room: dict) -> list[dict]:
-    """A room's clusters: focus ones in the order made, "other" last."""
+    """A room's clusters: a person's, then those for each date (in order), focus ones in the order
+    made, "other" last."""
     xs = [rooms[x["to"]] for x in room["exits"] if x["to"] in rooms and rooms[x["to"]]["kind"] == "cluster"
           and rooms[x["to"]].get("of") == room["room"]]
-    return sorted(xs, key=lambda c: c.get("focus") is None)
+    return sorted(xs, key=lambda c: (c.get("when") or "", c.get("focus") is None))
 
 
 def cluster_docs(rooms: dict, c: dict) -> list[str]:
     return [x["to"] for x in c["exits"] if x["to"] in rooms and rooms[x["to"]]["kind"] == "doc"]
 
 
-def cluster_room(rooms: dict, owner: dict, focus: dict | None, by: str) -> dict:
+def cluster_room(rooms: dict, owner: dict, focus: dict | None, by: str, when: str | None = None) -> dict:
     """The cluster of ``owner``'s documents that bear on ``focus`` (None: the others), made if the map
-    hasn't it, and joined to its owner and its focus."""
+    hasn't it, and joined to its owner and its focus. ``when``: a date's cluster (the documents near
+    a day on the owner's timeline), not a person's; its focus may be the owner itself."""
     key = focus["room"] if focus else "other"
-    rid = f"c-{owner['room']}-{key}"
+    rid = f"c-{owner['room']}-{when + '-' if when else ''}{key}"
     if rid not in rooms:
-        about = (focus["title"] if focus else "other")
-        rooms[rid] = {"room": rid, "kind": "cluster", "ref": f"cluster:{owner['room']}/{key}",
-                      "title": f"{owner['title']} · {about}", "sub": "", "of": owner["room"],
-                      "focus": focus["room"] if focus else None, "explored": True, "exits": [], "by": by,
-                      "note": (f"Documents that mention {owner['title']} and bear on {focus['title']}" if focus else
-                               f"Documents that mention {owner['title']}, about other things: who they are, "
-                               "what else they do. Ask Claude to explore this to split it by topic")}
-        _join(owner, rooms[rid], "mention them", by)
-        if focus and focus["kind"] != "lobby":      # the map's subject: the lobby isn't cluttered with every cluster
+        if when:
+            day = day_words(when)
+            about = "other" if not focus else "this" if focus is owner else focus["title"]
+            title = f"{owner['title']} · near {day} · {about}"
+            note = (f"Documents dated near {day}, or that mention a day near it, about other things"
+                    if not focus else f"Documents dated near {day}, or that mention a day near it, that bear on "
+                    + ("it" if focus is owner else focus["title"]))
+        else:
+            title = f"{owner['title']} · {focus['title'] if focus else 'other'}"
+            note = (f"Documents that mention {owner['title']} and bear on {focus['title']}" if focus else
+                    f"Documents that mention {owner['title']}, about other things: who they are, "
+                    "what else they do. Ask Claude to explore this to split it by topic")
+        rooms[rid] = {"room": rid, "kind": "cluster", "ref": f"cluster:{owner['room']}/{when + '/' if when else ''}{key}",
+                      "title": title, "sub": "", "of": owner["room"], "focus": focus["room"] if focus else None,
+                      **({"when": when} if when else {}), "explored": True, "exits": [], "by": by, "note": note}
+        _join(owner, rooms[rid], "near it" if when else "mention them", by)
+        if focus and focus["kind"] != "lobby" and focus is not owner:   # the lobby isn't cluttered with every cluster
             _join(rooms[rid], focus, "about", by)
     return rooms[rid]
+
+
+def day_words(when: str, until: str | None = None) -> str:
+    """"Feb 24, 2026", or "Feb 24 – Mar 3, 2026"."""
+    from datetime import date as _d
+    try:
+        a = _d.fromisoformat(when[:10])
+    except ValueError:
+        return when
+    one = f"{a:%b} {a.day}, {a.year}"
+    if not until or until[:10] == when[:10]:
+        return one
+    try:
+        b = _d.fromisoformat(until[:10])
+    except ValueError:
+        return one
+    return (f"{a:%b} {a.day} – {b:%b} {b.day}, {b.year}" if a.year == b.year
+            else f"{one} – {b:%b} {b.day}, {b.year}")
 
 
 def summary(header: dict, rooms: dict, here: dict | None = None) -> dict:
     out = {"map": header["map"], "title": header.get("title"), "rooms": len(rooms),
            "explored": sum(1 for r in rooms.values() if r["explored"]),
            "described": sum(1 for r in rooms.values() if r.get("note"))}
-    work = [{"room": r["room"], "title": r["title"], "task": t, "what": WORK.get(t, t),
+    work = [{"room": r["room"], "title": r["title"], "task": work_task(t),
+             "what": (TASKS["near"]["long"][1].format(t=day_words(w["date"], w.get("until"))) if w.get("date")
+                      else WORK.get(work_task(t), t)),
              **{k: w[k] for k in ("state", "found", "summary", "searched", "at") if k in w}}
             for r in rooms.values() for t, w in (r.get("work") or {}).items()]
     if work:
@@ -954,6 +999,8 @@ def _timeline(r: dict, w: int, ask: bool) -> str:
     document's own date marked. Click one for its words in the document,
     and to make it "this"."""
     pts = [(d, sp) for d in r.get("dates") or [] if (sp := _span(d))]
+    # a date can be handed to a worker: the documents near it (worker.py, task "near")
+    wk = ' data-worker="near"' if r["kind"] in TASKS["near"]["kinds"] else ""
     out = [f'<div class="gtl" style="width:{w}px;height:{TL_H}px">',
            '<span class="gcell" style="left:0;top:0">Dates</span>']
     right = w - (WA + 12 if ask else 0)
@@ -975,8 +1022,8 @@ def _timeline(r: dict, w: int, ask: bool) -> str:
                 days.setdefault(a, []).append(d)
             else:
                 tip = f"{_day_label(a, True)} – {_day_label(b, True)} · {d['what']}"
-                out.append(f'<a class="gspan{" claude" if d.get("by") != "matter" else ""}" href="#date" '
-                           f'data-date="{d["date"]}" data-what="{html.escape(d["what"])}" data-loc="{html.escape(d.get("loc") or "")}" '
+                out.append(f'<a class="gspan{" claude" if d.get("by") != "matter" else ""}" href="#date"{wk} '
+                           f'data-date="{d["date"]}" data-from="{a.isoformat()}" data-until="{b.isoformat()}" data-what="{html.escape(d["what"])}" data-loc="{html.escape(d.get("loc") or "")}" '
                            f'title="{html.escape(tip)}" style="left:{X(a)}px;width:{max(X(b) - X(a), 4)}px;top:{ay - 3}px"></a>')
         for a, ds in sorted(days.items()):
             own = any(d.get("own") for d in ds)
@@ -986,8 +1033,8 @@ def _timeline(r: dict, w: int, ask: bool) -> str:
                      (f"“{d['what']}”" if d.get("by") == "matter" else d["what"] + " — Claude") for d in ds]
             tip = _day_label(a, True) + " · " + "; ".join(words)
             h = min(10 + 4 * (len(ds) - 1), 22) + (6 if own else 0)
-            out.append(f'<a class="gtick{" own" if own else ""}{" claude" if mine else ""}" href="#date" '
-                       f'data-date="{a.isoformat()}" data-what="{html.escape(words[0])}" '
+            out.append(f'<a class="gtick{" own" if own else ""}{" claude" if mine else ""}" href="#date"{wk} '
+                       f'data-date="{a.isoformat()}" data-from="{a.isoformat()}" data-until="{a.isoformat()}" data-what="{html.escape(words[0])}" '
                        f'data-loc="{html.escape(first.get("loc") or "")}" title="{html.escape(tip)}" '
                        f'style="left:{X(a)}px;top:{ay - h}px;height:{h}px"></a>')
         # few words: the document's own date, each piece's ends (a break makes them needed), the gaps' lengths
@@ -1059,7 +1106,8 @@ def _graph(rooms, adj, rid, exits):
     asks: dict[str, int | None] = ({k: None for k in UNEXPLORED.get(r["kind"], ())} if not r["explored"]
                                    else {k: v for k, v in (r.get("more") or {}).items() if v and (k in SIDE_MAX)})
     # a worker could look for more here, or is looking (its "…" is where the viewer shows it working)
-    work_ask = next((t for t in WORK if can_work(r, t) or (work_of(r, t) or {}).get("state") == "running"), None)
+    work_ask = next((t for t in WORK if TASKS[t].get("from") != "dates"
+                     and (can_work(r, t) or (work_of(r, t) or {}).get("state") == "running")), None)
     if work_ask:
         asks.setdefault("right", None)
     ask_dates = "dates" in asks or (r["kind"] == "issue" and not r.get("dates"))
@@ -1123,7 +1171,11 @@ def _groups(rooms, r, direct, owned, whose) -> list[str]:
     for c in owned:
         docs = cluster_docs(rooms, c)
         focus = rooms.get(c.get("focus") or "")
-        out.append(head(c["room"], focus["title"] if focus else "Other", len(docs), f'#room-{c["room"]}'))
+        about = ("This " + {"doc": "document"}.get(r["kind"], r["kind"]) if focus is r
+                 else focus["title"] if focus else "Other")
+        if c.get("when"):
+            about = f"{day_words(c['when']).rsplit(',', 1)[0]} · {about}"
+        out.append(head(c["room"], about, len(docs), f'#room-{c["room"]}'))
         out += [_node(rooms, d, None, "documents", group=c["room"]) for d in docs[:GROUP_MAX]]
     return out
 
@@ -1138,14 +1190,16 @@ def _author(by) -> str:
 def _work_line(r: dict) -> str:
     """What the room's workers did, for the foot of the room."""
     out = []
-    for t, w in (r.get("work") or {}).items():
-        n = w.get("found", 0)
+    for k, w in (r.get("work") or {}).items():
+        n, t = w.get("found", 0), work_task(k)
         if t not in TASKS:
             continue
+        what = (TASKS[t]["long"][n != 1].format(t=day_words(w["date"], w.get("until"))) if w.get("date")
+                else TASKS[t]["short"][n != 1])
         if w.get("state") == "done":
-            out.append(f"An agent found {n} {TASKS[t]['short'][n != 1]}" + (f" ({w['at'][:10]})" if w.get("at") else ""))
+            out.append(f"An agent found {n} {what}" + (f" ({w['at'][:10]})" if w.get("at") else ""))
         elif w.get("state") == "stopped":
-            out.append(f"An agent was stopped looking for {WORK.get(t, t)} ({n} found)")
+            out.append(f"An agent was stopped looking for {what} ({n} found)")
     return " · ".join(out)
 
 

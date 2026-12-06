@@ -75,6 +75,7 @@ class Limits:
     finds: int = 12
     aside: int = 3               # found that don't bear on the map's subject
     per_focus: int = 12          # clustered: found for one focus
+    near_days: int = 3           # near: the days either side of the date whose documents are looked at
     other: int = 4               # clustered: found for none (the person's broader role)
     clustered_finds: int = 20    # clustered: found in all
     seconds: float = 180
@@ -179,6 +180,35 @@ whether it bears on what the map is about: first the ones that answer it \
 most directly, either way. At most three that don't bear on the map.
 """ + DONE + "\n" + CHOOSE
 
+NEAR_SYSTEM = """\
+You find documents in a legal matter from around one date, """ + ALONE + """
+The documents you can search are only those dated near the date, or whose \
+text mentions a day near it: the code found them, and `search` looks only \
+among them. An empty query lists them all, those that touch a focus first, \
+then the nearest to the date. Most are beside the point: a busy week has \
+many documents. What the lawyer wants is what happened then that bears on \
+what they are looking into here (the focuses, f1, f2…, listed below).
+
+How to work:
+1. List them (an empty query), then search among them for the people, \
+things and acts of the focuses. """ + SYNTAX + """
+2. Record the documents that say what happened then with `found`, with \
+how, in a few words a lawyer can scan ("Dock 4 logs an unlabeled pallet at \
+14:52"), and the cluster it goes in: the focus it bears on, or `other`. A \
+result's `about` says which focus it touches on the map already: take it \
+unless the document says otherwise. Prefer a record made at the time (a \
+log, a report, an email that day) to one that only mentions the date in \
+passing. `other` is for what else happened then that a lawyer might want \
+to know: the few that matter most. A document about a focus goes under it \
+even when it was written later (a deposition about that day). Record every \
+one that bears on a focus: what you leave out, the lawyer won't see. In \
+`done`, name a cluster by what it is about, not f1.
+""" + DONE + """
+Look from more than one side before you finish: the people, the places, the \
+records kept that day (logs, rosters, camera notes, reports). `read` one \
+when its snippets don't make clear what it says.
+"""
+
 @dataclass(frozen=True)
 class Task:
     system: str
@@ -197,6 +227,8 @@ TASKS = {
                     "a document about the same events", "how it bears on the same events", headers=True),
     "bears": Task(BEARS_SYSTEM, "Find the documents that bear on it.", "this question",
                   "a document that bears on the question or issue", "how it bears on it", headers=True),
+    "near": Task(NEAR_SYSTEM, "Find what happened around the date.", "this room",
+                 "a document from around the date", "what it says happened then", headers=True, clustered=True),
 }
 
 
@@ -207,9 +239,13 @@ def tools(task: Task, clusters: list[str] | None = None) -> list[dict]:
              {"bears_on_map": {"type": "boolean", "description": "whether it bears on what the map is about"}})
     return [
     {"name": "search", "strict": True,
-     "description": "Keyword search over the matter's documents. Returns the documents with a hit"
+     "description": ("Keyword search among the documents from around the date only (an empty query lists them "
+                     "all); each says where it mentions a day near the date (`mentions`). Returns the documents"
+                     if task is TASKS.get("near") else
+                     "Keyword search over the matter's documents. Returns the documents with a hit")
                     + ("" if task.headers else " outside the email headers")
-                    + (", those that touch a focus first (`about`: which), then newest first" if task.clustered
+                    + (", those that touch a focus first (`about`: which), then nearest the date" if task is TASKS.get("near")
+                       else ", those that touch a focus first (`about`: which), then newest first" if task.clustered
                        else ", newest first") + ", each with an id (d1, d2…) and snippets around the hits. "
                     f"Documents already on the map next to {task.subject} are left out and counted.",
      "input_schema": {"type": "object", "additionalProperties": False, "required": ["query"],
@@ -235,6 +271,49 @@ def tools(task: Task, clusters: list[str] | None = None) -> list[dict]:
 TOOLS = tools(TASKS["mentions"], ["f1", "other"])
 
 
+def near_docs(m: Matter, lo, hi) -> dict[str, list[dict]]:
+    """The documents a "near" job may look at: those dated from ``lo`` to ``hi`` (dates), and those
+    whose text mentions a day in it (the dates index: a date without a year is read against the
+    document's own); each with those mentions ({start, end, form})."""
+    from datetime import timedelta
+    from . import dates
+    from .index import open_index
+    st = m.state
+    dds = dates.doc_dates(m)
+    out: dict[str, list] = {}
+    for d, dd in dds.items():
+        day = dates._day(dd.get("date"))
+        if day and lo <= day <= hi:
+            out.setdefault(d, [])
+    idx = open_index(m, "dates")
+    idx.check_settings()
+    if idx.behind():
+        idx.update()
+    noyear = sorted({f"--{lo + timedelta(days=n):%m-%d}" for n in range((hi - lo).days + 1)})
+    rows = idx.db.execute(f"SELECT text_hash, data FROM mentions WHERE (date >= ? AND date <= ?) OR date IN "
+                          f"({','.join('?' * len(noyear))})", [lo.isoformat(), hi.isoformat(), *noyear]).fetchall()
+    if not rows:
+        return out
+    by_text: dict[str, list] = {}
+    for d in st.live_documents():
+        layer = st.primary_layer(st.documents[d])
+        if layer:
+            by_text.setdefault(layer.text, []).append(d)
+    for text, data in rows:
+        x = json.loads(data)
+        for d in by_text.get(text, []):
+            anchor = (dds.get(d) or {}).get("date")
+            when = x.get("date") if x.get("kind") == "absolute" else dates.resolve(x, anchor)
+            if not when and not anchor and str(x.get("date") or "").startswith("--"):
+                # an undated document's "2/24": the window's year, rather than none
+                when = next((f"{y}{x['date'][1:]}" for y in {lo.year, hi.year}
+                             if (t := dates._day(f"{y}{x['date'][1:]}")) and lo <= t <= hi), None)
+            day = dates._day(when)
+            if day and lo <= day <= hi:
+                out.setdefault(d, []).append({"start": x["start"], "end": x["end"], "form": x.get("form")})
+    return out
+
+
 @dataclass
 class Doc:
     id: str
@@ -254,6 +333,8 @@ class Job:
     limits: Limits = field(default_factory=Limits)
     model: str = MODEL
     task: str = "mentions"
+    date: str | None = None      # near: the day (YYYY-MM-DD), and the last day of a range
+    until: str | None = None
 
     def __post_init__(self):
         self.docs: dict[str, Doc] = {}             # d1 -> Doc
@@ -273,6 +354,8 @@ class Job:
         self.stop = False
         self.before = 0                            # found by earlier looks (run)
         self.spec = TASKS[self.task]
+        self.wkey = ex.work_key(self.task, self.date)  # where the room keeps this job's record
+        self.near: dict[str, list] = {}            # near: the documents it may look at -> the date mentions in them
 
     # -- the room and what it is about -------------------------------------------------------
 
@@ -291,7 +374,8 @@ class Job:
         for c in ex.clusters_of(rooms, r):         # what earlier looks filed in its clusters
             self.known |= {rooms[d]["ref"].removeprefix("doc:") for d in ex.cluster_docs(rooms, c)}
         self.known_text = {t for t in map(self.text_key, self.known) if t}
-        lines = {"mentions": self.person, "related": self.document, "bears": self.question}[self.task](r, rooms, adj)
+        lines = {"mentions": self.person, "related": self.document, "bears": self.question,
+                 "near": self.around}[self.task](r, rooms, adj)
         if self.spec.clustered:
             lines += self.focus_lines(r, rooms)
         others = [f"{rooms[o]['title']} ({rel})" if rel else rooms[o]["title"]
@@ -317,7 +401,10 @@ class Job:
         ctx = ex.Ctx(self.m)
         adj = ex.adjacency(rooms)
         lines = ["What the lawyer is looking into here, to file each document under (the cluster):"]
-        for i, f in enumerate(ex.focus_rooms(rooms, r), 1):
+        fs = ex.focus_rooms(rooms, r)
+        if self.task == "near":                    # the room whose timeline it is, then what is next to it
+            fs = [r] + [f for f in fs if f["kind"] != "lobby"][:2]
+        for i, f in enumerate(fs, 1):
             k = f"f{i}"
             self.focus[k] = f
             docs = {rooms[o]["ref"] for o, _, _ in adj[f["room"]] if rooms[o]["kind"] == "doc"}
@@ -336,8 +423,11 @@ class Job:
                         pass
             self.touch[k] = {d.removeprefix("doc:") for d in docs}
             what = {"lobby": " (the map's subject)", "issue": " (an issue)", "question": " (a question)"}.get(f["kind"], "")
+            if f is r:
+                what = f" (the {'document' if r['kind'] == 'doc' else r['kind']} whose timeline the date is on)"
             lines.append(f"{k}: {f['title']}{what}" + (f": {f['note']}" if f.get("note") else ""))
-        lines.append("other: none of these: who they are, and what else they do")
+        lines.append("other: none of these: " + ("what else happened then" if self.task == "near"
+                                                  else "who they are, and what else they do"))
         return lines
 
     def person(self, r, rooms, adj) -> list[str]:
@@ -377,6 +467,29 @@ class Job:
         return [f"The {what}: {r['title']}",
                 *([f"Claude's note on it: {r['note']}"] if r.get("note") else [])]
 
+    def window(self):
+        from datetime import date, timedelta
+        try:
+            a = date.fromisoformat(self.date or "")
+            b = date.fromisoformat(self.until or self.date or "")
+        except ValueError:
+            raise ex.ExploreError(f"not a date: {self.date!r} (YYYY-MM-DD)")
+        n = timedelta(days=self.limits.near_days)
+        return a, max(a, b), a - n, max(a, b) + n
+
+    def around(self, r, rooms, adj) -> list[str]:
+        """The date, the room whose timeline holds it, and the documents near it (near_docs)."""
+        a, b, lo, hi = self.window()
+        self.near = near_docs(self.m, lo, hi)
+        day = ex.day_words(a.isoformat(), b.isoformat())
+        said = [d["what"] for d in r.get("dates") or [] if str(d.get("date"))[:10] == a.isoformat() and d.get("what")]
+        what = {"doc": "document", "issue": "issue"}.get(r["kind"], r["kind"])
+        return [f"The date: {day}" + (f" ({'; '.join(dict.fromkeys(said))[:300]})" if said else ""),
+                f"On the timeline of the {what}: {r['title']}" + (f" ({r['sub']})" if r.get("sub") else ""),
+                *([f"Claude's note on it: {r['note']}"] if r.get("note") else []),
+                f"{len(self.near)} documents are dated {lo:%b} {lo.day} – {hi:%b} {hi.day}, {hi.year}, or mention a "
+                "day in it: `search` looks only among these."]
+
     def text_key(self, h: str) -> str | None:
         """Copies of a document (one email in two mailboxes) have the same text: one is enough."""
         st = self.m.state
@@ -393,21 +506,32 @@ class Job:
             return {"error": "searched that already"}
         self.searches.append(query)
         emit(type="progress", step="search", query=query, searches=len(self.searches))
-        s = Searcher(self.m, Options())
+        near = self.task == "near"
+        # near: only among the documents from around the date; an empty query lists them all
+        s = Searcher(self.m, Options(within=[{"doc": d} for d in self.near]) if near else Options())
         try:
-            header, items = s.keyword(query)
+            if near and not query.strip():
+                header, items = s.all()
+            elif not query.strip():
+                return {"error": "an empty query"}
+            else:
+                header, items = s.keyword(query)
             header, items = s.finish(header, items)
         except Exception as e:                 # a query the syntax doesn't take: say so, to try again
             return {"error": f"bad query: {e}"}
         held = privscreen.screened(self.m, {it["loc"].removeprefix("doc:") for it in items})
         out, header_only, known, screened = [], 0, 0, 0
         items.sort(key=lambda it: str((it.get("doc") or {}).get("date") or ""), reverse=True)
+        if near:                               # the nearest first
+            items.sort(key=lambda it: self.distance(it["loc"].removeprefix("doc:"), it.get("doc") or {}))
         if self.touch:                         # what touches a focus first: the rest are many, and mostly beside it
             items.sort(key=lambda it: not self.about(it["loc"].removeprefix("doc:")))
         for it in items:
             h = it["loc"].removeprefix("doc:")
             body = [x for x in it.get("hits") or [] if self.spec.headers or "header" not in (x.get("in") or [])]
-            if not body:
+            if near:                           # where it mentions the day, to read around
+                body += self.date_hits(s, h)
+            if not body and not (near and h in self.near):
                 header_only += 1
                 continue
             tk = self.text_key(h)
@@ -439,6 +563,7 @@ class Job:
             out.append({"id": i, "date": str(row.get("date") or "")[:10], "kind": row.get("kind"),
                         "title": row.get("subject") or row.get("name"),
                         **({"from": row["from"][0]} if row.get("from") else {}),
+                        **({"mentions": [x["form"] for x in self.near[h]][:3]} if near and self.near.get(h) else {}),
                         **({"about": self.about(h)} if self.about(h) else {}),
                         **({"found": True} if i in self.finds else {}),
                         **({"copies": len(d.copies)} if d.copies else {}),
@@ -450,6 +575,26 @@ class Job:
                 **({"on_the_map_already": known} if known else {}),
                 **({"held_back_for_privilege": screened} if screened else {}),
                 "results": out}
+
+    def distance(self, h: str, row: dict) -> tuple:
+        """How near a document is: those dated in the window first, by days from the date, then
+        those that only mention a day in it (written later, or undated), by their own date."""
+        from datetime import date
+        a, b, lo, hi = self.window()
+        try:
+            d = date.fromisoformat(str(row.get("date") or "")[:10])
+        except ValueError:
+            d = None
+        if d and lo <= d <= hi:
+            return (0, 0 if a <= d <= b else min(abs((d - a).days), abs((d - b).days)), "")
+        return (1, 0, str(row.get("date") or "9999"))
+
+    def date_hits(self, s, h: str) -> list[dict]:
+        st = self.m.state
+        layer = st.primary_layer(st.documents[h]) if h in st.documents else None
+        if not layer:
+            return []
+        return [x for x in (s.hit(h, layer, m["start"], m["end"], check=False) for m in self.near.get(h, [])[:3]) if x]
 
     def about(self, h: str) -> list[str]:
         """The focuses (f1…) a document touches on the map, or a copy of it does."""
@@ -544,7 +689,8 @@ class Job:
                 dr = ex.room_for(ctx, rooms, "doc:" + d.doc)
                 if self.spec.clustered:              # in its cluster, made if need be (explore.cluster_room)
                     f = self.focus.get(self.cluster.get(i, "other"))
-                    c = ex.cluster_room(rooms, r, rooms.get(f["room"]) if f else None, BY)
+                    c = ex.cluster_room(rooms, r, rooms.get(f["room"]) if f else None, BY,
+                                        when=self.date if self.task == "near" else None)
                     ex._join(c, dr, "in it", BY)
                     n = len(ex.cluster_docs(rooms, c))
                     c["sub"] = f"{n} {'document' if n == 1 else 'documents'}"
@@ -553,8 +699,10 @@ class Job:
                 if not dr.get("note"):
                     dr["note"], dr["by"] = self.finds[i], BY
                 added.append(dr["room"])
-            w = r.setdefault("work", {}).setdefault(self.task, {})
+            w = r.setdefault("work", {}).setdefault(self.wkey, {})
             w["found"] = self.before + len(self.finds)
+            if self.date:
+                w.update(date=self.date, until=self.until or self.date)
             ex.save(self.m, self.map, header, rooms)
         self.applied.update(new)
         return added
@@ -604,13 +752,14 @@ class Job:
         intro = self.context()
         # looking again (#109): what was found before is on the map already, so this finds what's new;
         # the room's count is of every look
-        prev = ex.work_of(ex.find(ex.load(self.m, self.map)[1], self.room) or {}, self.task) or {}
-        self.before = int(prev.get("found") or 0)
+        prev = ex.work_of(ex.find(ex.load(self.m, self.map)[1], self.room) or {}, self.wkey) or {}
+        same = self.task != "near" or (prev.get("date"), prev.get("until")) == (self.date, self.until or self.date)
+        self.before = int(prev.get("found") or 0) if same else 0
         if self.before:
             intro += (f"\nAn agent looked before ({str(prev.get('at') or prev.get('since') or '')[:10]}) and found "
                       f"{self.before}: they are among the documents on the map. Look for what's new.")
-        ex.set_work(self.m, self.map, self.room, self.task, state="running", since=ex._now(), found=self.before,
-                    model=self.model)
+        ex.set_work(self.m, self.map, self.room, self.wkey, state="running", since=ex._now(), found=self.before,
+                    model=self.model, **({"date": self.date, "until": self.until or self.date} if self.date else {}))
         emit(type="start", room=self.room, title=self.title, model=self.model)
         client = anthropic.Anthropic(api_key=key, max_retries=2, timeout=60)
         messages = [{"role": "user", "content": intro + "\n\n" + self.spec.ask}]
@@ -655,7 +804,7 @@ class Job:
             raise
         finally:
             added = self.apply()
-            w = ex.set_work(self.m, self.map, self.room, self.task, state=state, at=ex._now(),
+            w = ex.set_work(self.m, self.map, self.room, self.wkey, state=state, at=ex._now(),
                             found=self.before + len(self.finds), found_last=len(self.finds), searched=self.searches, reads=self.reads,
                             summary=self.summary, cost_usd=round(self.cost(), 5), model=self.model)
             self.show()
@@ -680,10 +829,13 @@ class Job:
         return {"error": f"no tool {name}"}
 
 
-def run(m: Matter, task: str, name: str, room: str, path=None) -> dict:
+def run(m: Matter, task: str, name: str, room: str, path=None, date: str | None = None,
+        until: str | None = None) -> dict:
     if task not in TASKS:
         raise ValueError(f"no task {task!r}: the tasks are {', '.join(TASKS)}")
-    job = Job(m, name, room, list(path or []), task=task)
+    if (task == "near") != bool(date):
+        raise ValueError("--date is for the near task, and it needs one")
+    job = Job(m, name, room, list(path or []), task=task, date=date, until=until)
 
     def stop(*_):
         # between turns this ends the loop; in the middle of a request it ends the request

@@ -2903,6 +2903,11 @@ class WebPane {
     const busy = new Set(atWork.map((w) => w.room));
     for (const a of sec.querySelectorAll('a.gn[href^="#room-"], a.gsc'))
       a.classList.toggle("busy", busy.has(a.getAttribute("href").slice(6)));
+    for (const a of sec.querySelectorAll("a.gtick[data-worker], a.gspan[data-worker]")) {
+      const w = WORK.get(workKey(map, rid, "near", a.dataset.from));
+      a.classList.toggle("working", !!w && w.state !== "queued" && working(w));
+      a.classList.toggle("queued", !!w && w.state === "queued");
+    }
     for (const a of sec.querySelectorAll("a.gask[data-worker]")) {
       const w = WORK.get(workKey(map, rid, a.dataset.worker)), on = !!w && working(w);
       if (w && !w.what) Object.assign(w, { what: a.dataset.workWhat, one: a.dataset.workOne });  // a job from before a reload
@@ -2914,14 +2919,22 @@ class WebPane {
     let ind = nav && $(".ex-work", nav);
     if (nav && !ind) { ind = d.createElement("a"); ind.className = "ex-work"; ind.dataset.workGo = ""; nav.append(ind); }
     if (ind) {
-      ind.textContent = atWork.length ? `⟳ ${atWork.length === 1 ? "an agent" : `${atWork.length} agents`} at work` : "";
+      const waiting = atWork.filter((w) => w.state === "queued").length, busy = atWork.length - waiting;
+      ind.textContent = !atWork.length ? "" : `⟳ ${busy === 1 ? "an agent" : `${busy} agents`} at work`
+        + (waiting ? `, ${waiting} waiting` : "");
       ind.title = atWork.map((w) => `${w.title}: ${w.text || "starting"}`).join("\n") + (atWork.length ? "\nClick to go there" : "");
     }
     const st = $(".ex-status", sec);
     if (!st) return;
     st.title = "";
-    const job = jobs.find((w) => w.room === rid);
     const sel = this.roomMore && $("a.gask.ex-sel[data-worker]", sec);
+    const dsel = this.roomDate?.el?.dataset.worker ? nearWork(this.roomDate.el) : null;
+    // the job the status line is about: the selected date's, else one at work here, else the "…"'s
+    const here = jobs.filter((w) => w.room === rid);
+    const job = dsel ? WORK.get(workKey(map, rid, "near", dsel.date))
+      : here.find(working) || here.find((w) => w.task !== "near") || here.at(-1);
+    const more = here.filter((w) => working(w) && w !== job).length;
+    const also = more ? ` · ${more} more ${more === 1 ? "agent" : "agents"} at work here` : "";
     const button = (text, act, extra = {}) => {
       const b = d.createElement("button");
       b.textContent = text;
@@ -2930,17 +2943,24 @@ class WebPane {
     };
     let line = null;
     if (job && working(job)) {
-      line = [`An agent is looking for ${workWhat(job)} · ${job.text || "starting"}`
-              + (job.found ? ` · ${job.found} found` : "") + " ", button("Stop", "stop", { key: job.key })];
+      line = [(job.state === "queued" ? `An agent will look for ${workWhat(job)} when one is free`
+               : `An agent is looking for ${workWhat(job)} · ${job.text || "starting"}`)
+              + (job.found ? ` · ${job.found} found` : "") + also + " ", button("Stop", "stop", { key: job.key })];
     } else if (job && job.state === "failed") {
       line = [`The agent couldn't look: ${job.error || "it stopped"} `,
-              button("Try again", "start", { room: rid, task: job.task })];
+              button("Try again", "start", { room: rid, task: job.task, ...(job.date ? { date: job.date, until: job.until } : {}) })];
+    } else if (dsel) {
+      const n = job?.state === "done" ? job.found : null;
+      line = [(n === null ? "" : `The agent found ${n} ${workWhat(job, n)}. `)
+              + `Ask Claude about this to see what happened around ${dsel.day}, or `,
+              button(`Let an agent look ${n === null ? "" : "again "}for ${dsel.what}`, "start",
+                     { room: rid, task: "near", date: dsel.date, until: dsel.until }), also];
     } else if (job && job.state === "done" && !sel) {
       // a second look finds only what's new (#109)
       const n = job.found, again = job.before > 0;
       line = [(again && !n ? `The agent found no new ${workWhat(job)}`
                : `The agent found ${n}${again ? " more" : ""} ${workWhat(job, n)}`)
-              + (job.searches ? ` (${job.searches} ${job.searches === 1 ? "search" : "searches"})` : "")];
+              + (job.searches ? ` (${job.searches} ${job.searches === 1 ? "search" : "searches"})` : "") + also];
       st.title = job.summary || "";
     } else if (sel) {
       const looked = sel.dataset.worked;
@@ -2954,6 +2974,21 @@ class WebPane {
   // The right-click menu on a map (#110): on a "…" an agent could fill, the room's own card, or a
   // neighbour's node, an agent for that room (or Stop, while one is at it); and what a click would do.
   roomMenu(t) {
+    const tick = t.closest("a.gtick[data-worker], a.gspan[data-worker]");
+    if (tick) {
+      const rid = this.roomSection(this.room)?.dataset.of || this.room, nw = nearWork(tick), map = this.rooms.dataset.map;
+      const job = WORK.get(workKey(map, rid, "near", nw.date));
+      // every date of this timeline at once (#136): the viewer runs a few agents at a time and queues the rest
+      const idle = (el) => { const w = WORK.get(workKey(map, rid, "near", el.dataset.from)); return !w || !working(w); };
+      const all = [...new Map([...this.roomSection(this.room).querySelectorAll("a.gtick[data-worker], a.gspan[data-worker]")]
+        .map((el) => [el.dataset.from, el])).values()].filter(idle);
+      return [job && working(job)
+        ? { label: `Stop the agent looking for ${workWhat(job)}`, onclick: () => post({ type: "worker-stop", pane: this.id, key: job.key }) }
+        : { label: `Let an agent look for ${nw.what}`, hint: "double-click", onclick: () => this.startWork(rid, "near", nw) },
+        ...(all.length > 1 ? [{ label: `Let agents look near each of the ${all.length} dates here`,
+                                hint: "a few at a time", onclick: () => all.forEach((el) => this.startWork(rid, "near", nearWork(el))) }] : []),
+        { label: this.roomDate?.el === tick ? "Unselect" : `Select: ask Claude about ${nw.day}`, onclick: () => tick.click() }];
+    }
     const ask = t.closest("a.gask"), card = !ask && t.closest(".gc");
     const node = !ask && !card && t.closest('a.gn[href^="#room-"]:not(.gmore, [data-pile]), a.ghead[href^="#room-"]');
     if (!ask && !node && !card) return null;
@@ -2983,15 +3018,18 @@ class WebPane {
   branchRoom(room) {
     openPane("branch", `${this.rooms.dataset.map}/${room}`, this);
   }
-  startWork(room, task) {
-    const sec = this.roomSection(room), map = this.rooms.dataset.map, key = workKey(map, room, task);
-    if (WORK.get(key) && working(WORK.get(key))) return;
+  // near: `date` is nearWork's (a date on the timeline); the others' words are on their "…"
+  startWork(room, task, date = null) {
+    const sec = this.roomSection(room), map = this.rooms.dataset.map, key = workKey(map, room, task, date?.date);
+    if (WORK.get(key) && working(WORK.get(key))) return toast(`An agent is looking for ${workWhat(WORK.get(key))} already`);
     const title = (id) => this.roomSection(id)?.dataset.title || id;
     const ask = sec?.querySelector(`a.gask[data-worker="${task}"]`);
     WORK.set(key, { key, map, room, task, pane: this.id, title: sec?.dataset.title || room,
-                    what: ask?.dataset.workWhat, one: ask?.dataset.workOne, state: "starting", found: 0, text: "starting" });
+                    what: date ? date.what : ask?.dataset.workWhat, one: date ? date.one : ask?.dataset.workOne,
+                    ...(date ? { date: date.date, until: date.until } : {}), state: "starting", found: 0, text: "starting" });
     this.roomMore = null;
-    post({ type: "worker-start", pane: this.id, task, map, room, path: [...this.roomBack.slice(-5), room].map(title) });
+    post({ type: "worker-start", pane: this.id, task, map, room, path: [...this.roomBack.slice(-5), room].map(title),
+           ...(date ? { date: date.date, until: date.until } : {}) });
     redrawWork();
   }
   exploreState() {
@@ -3039,7 +3077,8 @@ class WebPane {
       if (act) {
         ev.preventDefault();
         if (act.dataset.workAct === "stop") post({ type: "worker-stop", pane: this.id, key: act.dataset.key });
-        else this.startWork(act.dataset.room, act.dataset.task);
+        else this.startWork(act.dataset.room, act.dataset.task,
+                            act.dataset.date ? { ...nearWork({ dataset: { from: act.dataset.date, until: act.dataset.until } }) } : null);
         return;
       }
       if (this.rooms && ev.target.closest("[data-work-go]")) {
@@ -3108,6 +3147,14 @@ class WebPane {
     });
     d.addEventListener("dblclick", (ev) => {
       // a "…" an agent could fill: double-click starts one (#110)
+      const tick = this.rooms && ev.target.closest("a.gtick[data-worker], a.gspan[data-worker]");
+      if (tick) {                     // a date: an agent for the documents near it
+        ev.preventDefault();
+        const rid = this.roomSection(this.room)?.dataset.of || this.room;
+        const nw = nearWork(tick), job = WORK.get(workKey(this.rooms.dataset.map, rid, "near", nw.date));
+        if (!job || !working(job)) this.startWork(rid, "near", nw);
+        return;
+      }
       const ask = this.rooms && ev.target.closest("a.gask[data-worker]");
       if (ask) {
         ev.preventDefault();
@@ -3691,15 +3738,25 @@ function fillTags(d) {
 // is shown wherever their map is.
 
 const WORK = new Map();          // "map/room/task" -> {key, map, room, task, title, what, one, state, found, text, …}
+                                 // (a date's job: "map/room/near:2026-02-24", one per day, #136)
 // What a job looks for, "documents that mention Dana Okafor" (n = 1: "document that mentions …"), as the
 // "…" that offers it says (data-work-what, data-work-one: explore.py's work_words); "documents" if unknown.
 const workWhat = (w, n) => (n === 1 ? w?.one : w?.what) || (n === 1 ? "document" : "documents");
-const workKey = (map, room, task) => `${map}/${room}/${task}`;
-const working = (w) => w.state === "starting" || w.state === "running";
+const workKey = (map, room, task, date = null) => `${map}/${room}/${task}${date ? ":" + date : ""}`;
+// A date on a room's timeline, handed to a worker (task "near"): what it looks for, and the date it needs
+const dayWords = (d) => new Date(d + "T12:00:00").toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
+function nearWork(el) {
+  const { from, until } = el.dataset, day = until && until !== from ? `${dayWords(from)} – ${dayWords(until)}` : dayWords(from);
+  return { date: from, until: until || from, day, what: `documents near ${day}`, one: `document near ${day}` };
+}
+// queued: started while every agent was busy (workers.rs: MAX at once); it starts when one finishes
+const working = (w) => w.state === "starting" || w.state === "queued" || w.state === "running";
 function redrawWork() {
   for (const p of adhoc.panes) if (p.rooms && p.room) p.drawRoomChrome(p.roomSection(p.room));
 }
 adhoc.workerStarted = (paneId, r) => {
+  const q = r.queued && WORK.get(r.queued);
+  if (q && q.state === "starting") Object.assign(q, { state: "queued", text: "waiting for a free agent" });
   if (r.error) {
     toast(r.error);
     for (const w of WORK.values()) if (w.state === "starting" && w.pane === paneId) Object.assign(w, { state: "failed", error: r.error });
@@ -3707,8 +3764,10 @@ adhoc.workerStarted = (paneId, r) => {
   redrawWork();
 };
 adhoc.workerEvent = (paneId, key, ev) => {
-  const [map, room, task] = key.split("/");
-  const w = WORK.get(key) || WORK.set(key, { key, map, room, task, pane: paneId, title: room, state: "running", found: 0 }).get(key);
+  if (ev.type === "exit" && ev.dropped) { WORK.delete(key); redrawWork(); return; }     // stopped while waiting
+  const [map, room, tk] = key.split("/"), [task, date] = tk.split(":");
+  const w = WORK.get(key) || WORK.set(key, { key, map, room, task, ...(date ? nearWork({ dataset: { from: date } }) : {}),
+                                             pane: paneId, title: room, state: "running", found: 0 }).get(key);
   if (ev.type === "start") Object.assign(w, { state: "running", title: ev.title || w.title, text: "starting" });
   else if (ev.type === "progress") {
     if (ev.step === "search") w.text = `searching ${ev.query}`;

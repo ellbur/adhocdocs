@@ -5,10 +5,11 @@
 //! passes their progress (JSON lines on stdout) to the pane showing the map,
 //! and stops them when the user asks.
 //!
-//! One job per room and task at a time, and at most `MAX` at once. The job
-//! itself records its state in the map, so Claude sees it too.
+//! One job per room and task at a time (a date's job is one per day: #136),
+//! and at most `MAX` at once: the rest wait their turn, in the order they were
+//! started. The job itself records its state in the map, so Claude sees it too.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::io::{BufRead, BufReader};
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -19,12 +20,26 @@ use tao::event_loop::EventLoopProxy;
 
 use crate::UserEvent;
 
-pub const MAX: usize = 3;
-const TASKS: &[&str] = &["mentions", "related", "bears"];
+pub const MAX: usize = 4;
+const TASKS: &[&str] = &["mentions", "related", "bears", "near"];
 
-/// key ("map/room/task") -> the worker's process ID
+/// A job waiting for one of the `MAX` to finish.
+struct Waiting {
+    key: String,
+    pane: String,
+    cmd: Option<String>,
+    args: Vec<String>,
+    proxy: EventLoopProxy<UserEvent>,
+}
+
+#[derive(Default)]
+struct Pool {
+    running: HashMap<String, u32>,   // key ("map/room/task", "map/room/near:2026-02-24") -> process ID
+    waiting: VecDeque<Waiting>,
+}
+
 #[derive(Clone, Default)]
-pub struct Workers(Arc<Mutex<HashMap<String, u32>>>);
+pub struct Workers(Arc<Mutex<Pool>>);
 
 fn arg(v: &Value, k: &str) -> Option<String> {
     // names from the map: no leading '-', so none is read as an option
@@ -32,48 +47,67 @@ fn arg(v: &Value, k: &str) -> Option<String> {
 }
 
 impl Workers {
-    /// Start a job, or say it's running already. `req`: {pane, task, map, room, path: [titles]}.
+    /// Start a job, queue it, or say it's at work already. `req`: {pane, task, map, room, path: [titles]},
+    /// and for "near" {date, until}.
     pub fn start(&self, cmd: Option<&str>, root: &Path, req: &Value, proxy: EventLoopProxy<UserEvent>) -> Value {
         let (Some(pane), Some(task), Some(map), Some(room)) = (arg(req, "pane"), arg(req, "task"), arg(req, "map"), arg(req, "room"))
         else { return json!({"error": "a worker needs a pane, task, map and room"}) };
         if !TASKS.contains(&task.as_str()) {
             return json!({"error": format!("no worker task {}", task)});
         }
-        let key = format!("{}/{}/{}", map, room, task);
-        let mut running = self.0.lock().unwrap();
-        if running.contains_key(&key) {
-            return json!({"running": key});
+        // near: the day on the room's timeline (YYYY-MM-DD), and the last of a range
+        let day = |k: &str| arg(req, k).filter(|s| s.len() == 10 && s.chars().all(|c| c.is_ascii_digit() || c == '-'));
+        let (date, until) = (day("date"), day("until"));
+        if (task == "near") != date.is_some() {
+            return json!({"error": "a date is for the near task, and it needs one"});
         }
-        if running.len() >= MAX {
-            return json!({"error": format!("{} workers are at work already: wait for one to finish", MAX)});
-        }
-        let parts = crate::matter::command_parts(cmd.unwrap_or("adhoc"));
-        let Some((prog, rest)) = parts.split_first() else { return json!({"error": "no adhoc command"}) };
         let path: Vec<String> = req["path"].as_array().into_iter().flatten()
             .filter_map(|x| x.as_str()).map(|s| s.chars().take(200).collect()).take(10).collect();
+        let mut args: Vec<String> = vec!["--matter".into(), root.to_string_lossy().into(), "worker".into(),
+                                         task.clone(), map.clone(), room.clone()];
+        for (k, v) in [("--date", &date), ("--until", &until)] {
+            if let Some(v) = v { args.extend([k.to_string(), v.clone()]); }
+        }
+        args.push("--path".into());
+        args.extend(path);
+        // explore.work_key: where the room keeps the job's record
+        let key = match &date { Some(d) => format!("{}/{}/{}:{}", map, room, task, d), None => format!("{}/{}/{}", map, room, task) };
+        let mut pool = self.0.lock().unwrap();
+        if pool.running.contains_key(&key) || pool.waiting.iter().any(|w| w.key == key) {
+            return json!({"running": key});
+        }
+        let job = Waiting { key: key.clone(), pane, cmd: cmd.map(String::from), args, proxy };
+        if pool.running.len() >= MAX {
+            pool.waiting.push_back(job);
+            return json!({"queued": key, "ahead": pool.waiting.len() - 1});
+        }
+        match self.spawn(&mut pool, job) {
+            Ok(()) => json!({"started": key}),
+            Err(e) => json!({"error": e}),
+        }
+    }
+
+    fn spawn(&self, pool: &mut Pool, job: Waiting) -> Result<(), String> {
+        let Waiting { key, pane, cmd, args, proxy } = job;
+        let parts = crate::matter::command_parts(cmd.as_deref().unwrap_or("adhoc"));
+        let Some((prog, rest)) = parts.split_first() else { return Err("no adhoc command".into()) };
         let mut command = Command::new(prog);
         // the worker redraws the map through this viewer's socket, which isn't the matter's default
         // when the viewer was given one (--socket: `adhoc open` puts it in the session's run dir)
         if let Some(s) = crate::SOCKET.get() {
             command.env("ADHOC_VIEW_SOCKET", s);
         }
-        let child = command
+        let mut child = command
             .args(rest)
-            .args(["--matter", &root.to_string_lossy(), "worker", &task, &map, &room, "--path"])
-            .args(&path)
+            .args(&args)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
-            .spawn();
-        let mut child = match child {
-            Ok(c) => c,
-            Err(e) => return json!({"error": format!("can't run {}: {}", prog, e)}),
-        };
-        running.insert(key.clone(), child.id());
-        drop(running);
+            .spawn()
+            .map_err(|e| format!("can't run {}: {}", prog, e))?;
+        pool.running.insert(key.clone(), child.id());
         let (stdout, mut stderr) = (child.stdout.take().unwrap(), child.stderr.take().unwrap());
         let me = self.clone();
-        let k = key.clone();
         std::thread::spawn(move || {
             let mut err = String::new();
             // the worker's stderr to ours (run/viewer.log) as it comes, and its tail to the pane if it fails
@@ -87,22 +121,41 @@ impl Workers {
             });
             for line in BufReader::new(stdout).lines().map_while(Result::ok) {
                 if let Ok(ev) = serde_json::from_str::<Value>(&line) {
-                    let _ = proxy.send_event(UserEvent::Worker(pane.clone(), k.clone(), ev));
+                    let _ = proxy.send_event(UserEvent::Worker(pane.clone(), key.clone(), ev));
                 }
             }
             let code = child.wait().ok().and_then(|s| s.code());
             let err = err_thread.join().unwrap_or_default();
-            me.0.lock().unwrap().remove(&k);
+            me.finished(&key);
             let tail: String = err.trim().lines().rev().take(3).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join("\n");
-            let _ = proxy.send_event(UserEvent::Worker(pane, k, json!({"type": "exit", "code": code,
+            let _ = proxy.send_event(UserEvent::Worker(pane, key, json!({"type": "exit", "code": code,
                 "stderr": if code == Some(0) { String::new() } else { tail }})));
         });
-        json!({"started": key})
+        Ok(())
     }
 
-    /// Ask a job to stop: it records what it found so far and ends.
+    /// A job ended: the next waiting one, if any, takes its place.
+    fn finished(&self, key: &str) {
+        let mut pool = self.0.lock().unwrap();
+        pool.running.remove(key);
+        while pool.running.len() < MAX {
+            let Some(job) = pool.waiting.pop_front() else { break };
+            let (pane, key, proxy) = (job.pane.clone(), job.key.clone(), job.proxy.clone());
+            if let Err(e) = self.spawn(&mut pool, job) {
+                let _ = proxy.send_event(UserEvent::Worker(pane, key, json!({"type": "error", "error": e})));
+            }
+        }
+    }
+
+    /// Ask a job to stop: it records what it found so far and ends. One still waiting just leaves the queue.
     pub fn stop(&self, key: &str) -> Value {
-        let Some(pid) = self.0.lock().unwrap().get(key).copied() else { return json!({"error": "not running"}) };
+        let mut pool = self.0.lock().unwrap();
+        if let Some(i) = pool.waiting.iter().position(|w| w.key == key) {
+            let w = pool.waiting.remove(i).unwrap();
+            let _ = w.proxy.send_event(UserEvent::Worker(w.pane, w.key, json!({"type": "exit", "code": 0, "dropped": true})));
+            return json!({"stopping": key});
+        }
+        let Some(pid) = pool.running.get(key).copied() else { return json!({"error": "not running"}) };
         #[cfg(unix)]
         unsafe { libc::kill(pid as i32, libc::SIGTERM); }
         #[cfg(windows)]
@@ -110,8 +163,9 @@ impl Workers {
         json!({"stopping": key})
     }
 
-    /// The jobs at work, for a pane loaded after they started.
+    /// The jobs at work or waiting, for a pane loaded after they started.
     pub fn list(&self) -> Vec<String> {
-        self.0.lock().unwrap().keys().cloned().collect()
+        let pool = self.0.lock().unwrap();
+        pool.running.keys().cloned().chain(pool.waiting.iter().map(|w| w.key.clone())).collect()
     }
 }

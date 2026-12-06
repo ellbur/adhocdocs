@@ -113,7 +113,9 @@ Each room is drawn as a small graph on a grid of labelled cells:
   one Other. The person's Documents cell draws each group under a
   heading, two boxes and then a pile that opens when clicked; a heading,
   or a pile still left after opening, goes to the cluster's own room
-  ([WORKERS.md](WORKERS.md#clusters)).
+  ([WORKERS.md](WORKERS.md#clusters)). A date on a timeline can be handed
+  to an agent the same way, for what happened around it
+  ([WORKERS.md](WORKERS.md#around-a-date)).
 - **A document's room** opens the document in the pane beside the map (or
   above it, in a tall window). Clicking the room in the middle shows it
   again, after the user has moved on in that pane or closed it.
