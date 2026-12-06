@@ -43,6 +43,9 @@ WORKSPACE_IN_SESSION = "/matter/workspace"
 # checks each tool call on Anthropic's side, which can't happen through a recorder or a
 # replay; and the interactive start takes the mode from here, not from settings.
 HOST_SIGNIN = "/home/claude/.claude/remote"
+# The chat's share of the screen's width ([screen] chat = …): narrower than the viewer's own
+# default (44%), so a video shows more of the viewer (#127)
+CHAT_WIDTH = 0.34
 CLAUDE_ARGS = ["--permission-mode", "dontAsk"]
 
 
@@ -233,6 +236,13 @@ def run(name: str, base, out: Path, tmp: Path, direct: bool, display: str, human
                     raise Failed(f"the session ended before Claude Code started; see {v.log}")
                 time.sleep(0.5)
         screen.settle(least=0.5, quiet=1.0, limit=15)
+        # the chat narrower, as a person would drag the splitter (Claude Code redraws at the new width)
+        chat = float(spec.get("screen", {}).get("chat", CHAT_WIDTH))
+        if chat:
+            b = v.box({"selector": "#dock-split"})
+            x, y = b["x"] + b["width"] / 2, b["y"] + b["height"] / 2
+            Pointer(screen, human=False).drag(x, y, round(w * chat), y)
+            screen.settle(least=0.5, quiet=1.0, limit=15)
 
         def on_shot(shot_name, step):
             rgb, _ = screen.settle(least=float(step.get("settle", 0.3)), quiet=0.8, limit=10)
