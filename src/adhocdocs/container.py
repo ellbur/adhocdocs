@@ -37,6 +37,7 @@ adhocdocs never reads, copies or sends what Claude Code writes in
 ``claude-home``; it only provides the directory.
 """
 
+import datetime
 import hashlib
 import json
 import os
@@ -242,13 +243,22 @@ def record_setup(m: Matter, setup: dict | None) -> None:
     os.replace(tmp, p)
 
 
+def tools_refresh(today=None) -> str:
+    """The ISO week: when it changes, an image build fetches Claude Code and OpenCode again."""
+    y, w, _ = (today or datetime.date.today()).isocalendar()
+    return f"{y}-W{w:02d}"
+
+
 def build_image(no_cache=False, run=None):
     """Build the image on this machine. Claude Code comes from Anthropic's
     official installer during the build. ``run``, if given, runs the podman
     command instead (setup's --progress: to a log, reading its steps)."""
     args = ["build", "-f", str(CONTAINERFILE), "-t", IMAGE,
             "--label", f"{SETUP_LABEL}={SETUP_VERSION}",
-            "--label", f"{FINGERPRINT_LABEL}={setup_fingerprint()}"]
+            "--label", f"{FINGERPRINT_LABEL}={setup_fingerprint()}",
+            # Claude Code and OpenCode come from their installers: fetched again once a week,
+            # cached in between (the Containerfile's layers, cheapest to change last)
+            "--build-arg", f"TOOLS_REFRESH={tools_refresh()}"]
     if no_cache:
         args.append("--no-cache")
     if run:
