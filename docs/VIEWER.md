@@ -103,6 +103,17 @@ copies a request to make of Claude ("Write a chronology of the key events,
 quoting the documents"). Filled sections offer follow-ups, and the top
 invites questions about the documents in general. Clicking a suggestion copies it
 for pasting into Claude's prompt: the viewer still starts nothing.
+
+**A row opens what it names**, without asking Claude (#111): a document,
+a page, a list or key set, published work, a tag's documents, a kind's
+or a custodian's (the counts under Documents), every document ("open them
+all, by date"), or the documents that mention a name the entities index
+suggested. The viewer runs `adhoc open-pane WHAT REF` on the host
+([`view.py`](../src/adhocdocs/view.py) `pane_for`), which draws it as
+Claude's `view page` or `view list` would; a page opens beside the
+overview, a list in a tab of its own with its preview. Only work product
+under `workspace/` or `work/` is opened. What still asks Claude is what
+takes Claude: the suggestions, "Not started yet", and productions.
 Documents can't be added by Claude, so an empty matter points to `adhoc
 ingest` instead. The data comes from `/api/overview` (built in
 [`overview.rs`](../viewer/src/overview.rs)) and is read again every few
