@@ -185,6 +185,8 @@ function showMenu(anchor, items, align = "right") {
   m.style.top = (r.bottom + 4 + h > innerHeight ? Math.max(6, r.top - h - 4) : r.bottom + 4) + "px";
   m.querySelector("button:not(:disabled)")?.focus();
 }
+// a stand-in anchor for showMenu at a point on the screen (a right-click)
+const pointAnchor = (x, y) => ({ getBoundingClientRect: () => new DOMRect(x, y, 0, 0), classList: { add() {}, remove() {} } });
 function hideMenu() {
   const m = $("#menu");
   if (m.hidden) return;
@@ -2729,6 +2731,30 @@ class WebPane {
     }
     if (line) { st.replaceChildren(...line.map((x) => typeof x === "string" ? d.createTextNode(x) : x)); st.classList.add("on"); }
   }
+  // The right-click menu on a map (#110): on a "…" an agent could fill, the room's own card, or a
+  // neighbour's node, an agent for that room (or Stop, while one is at it); and what a click would do.
+  roomMenu(t) {
+    const ask = t.closest("a.gask"), node = !ask && t.closest('a.gn[href^="#room-"]'), card = !ask && !node && t.closest(".gc");
+    if (!ask && !node && !card) return null;
+    const here = this.roomSection(this.room), rid = here?.dataset.of || this.room;
+    const room = node ? decodeURIComponent(node.getAttribute("href").slice(6)) : rid;
+    const w = ask ? (ask.dataset.worker ? ask : null) : this.roomSection(room)?.querySelector("a.gask[data-worker]");
+    const items = [];
+    if (w) {
+      const task = w.dataset.worker, title = this.roomSection(room)?.dataset.title || room;
+      const job = WORK.get(workKey(this.rooms.dataset.map, room, task));
+      items.push(job && working(job)
+        ? { label: `Stop the agent looking for documents that mention ${title}`,
+            onclick: () => post({ type: "worker-stop", pane: this.id, key: job.key }) }
+        : { label: `Let an agent look ${w.dataset.worked ? "again " : ""}for documents that mention ${title}`,
+            hint: w.dataset.worked ? `last looked ${w.dataset.worked}` : (ask ? "double-click" : ""),
+            onclick: () => this.startWork(room, task) });
+    }
+    if (ask) items.push({ label: this.roomMore === ask.dataset.more ? "Unselect" : `Select: ask Claude about more ${ask.dataset.more}`,
+                          onclick: () => ask.click() });
+    if (node && room !== rid) items.push({ label: `Go to ${this.roomSection(room)?.dataset.title || "it"}`, onclick: () => this.showRoom(room) });
+    return items.length ? items : null;
+  }
   startWork(room, task) {
     const sec = this.roomSection(room), map = this.rooms.dataset.map, key = workKey(map, room, task);
     if (WORK.get(key) && working(WORK.get(key))) return;
@@ -2753,7 +2779,15 @@ class WebPane {
     const d = this.doc();
     if (!d || !d.body) return;
     d.addEventListener("keydown", onKey);
-    d.addEventListener("mousedown", () => focus(this.id), true);
+    d.addEventListener("mousedown", () => { focus(this.id); hideMenu(); }, true);
+    // an explore map's right-click menu (#110): an agent for the room or a neighbour, without the status line
+    d.addEventListener("contextmenu", (ev) => {
+      const items = this.rooms && this.roomMenu(ev.target);
+      if (!items) return;
+      ev.preventDefault();
+      const fr = this.frame.getBoundingClientRect();
+      showMenu(pointAnchor(fr.left + ev.clientX, fr.top + ev.clientY), items, "left");
+    });
     d.addEventListener("click", (ev) => {
       const a = ev.target.closest("a[href]");
       if (a && a.getAttribute("href").startsWith("loc:")) {
@@ -2823,6 +2857,15 @@ class WebPane {
       if (item && !ev.target.closest("input,select,textarea,button,label")) this.select(item, ev.shiftKey, ev.ctrlKey || ev.metaKey);
     });
     d.addEventListener("dblclick", (ev) => {
+      // a "…" an agent could fill: double-click starts one (#110)
+      const ask = this.rooms && ev.target.closest("a.gask[data-worker]");
+      if (ask) {
+        ev.preventDefault();
+        const here = this.roomSection(this.room), rid = here?.dataset.of || this.room;
+        const job = WORK.get(workKey(this.rooms.dataset.map, rid, ask.dataset.worker));
+        if (!job || !working(job)) this.startWork(rid, ask.dataset.worker);
+        return;
+      }
       const item = ev.target.closest("[data-locator]");
       if (item) openFromPane(this, item.dataset.locator, true, true);
     });
@@ -3408,6 +3451,14 @@ adhoc.workerEvent = (paneId, key, ev) => {
   else if (ev.type === "error") Object.assign(w, { state: "failed", error: ev.error });
   else if (ev.type === "exit" && working(w))
     Object.assign(w, ev.code === 0 ? { state: "done" } : { state: "failed", error: w.error || ev.stderr || "it stopped" });
+  // started for a room the user isn't in (a neighbour's right-click menu, #110): say how it ended,
+  // since that room's status line isn't on screen
+  const p = pane(w.pane);
+  if ((ev.type === "done" || ev.type === "error") && !(p?.rooms && (p.room === w.room || p.roomSection(p.room)?.dataset.of === w.room))) {
+    if (w.state === "failed") toast(`The agent couldn't look for ${w.title}: ${w.error || "it stopped"}`);
+    else if (w.state === "done") toast(w.before && !w.found ? `The agent found no new documents that mention ${w.title}`
+      : `The agent found ${w.found}${w.before ? " more" : ""} ${w.found === 1 ? "document" : "documents"} that mention ${w.title}`);
+  }
   redrawWork();
 };
 
