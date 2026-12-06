@@ -54,13 +54,19 @@ def test_chronology(m, tmp_path):
     assert seq[0] == "doc:" + docs[1] and len(seq) == 4
     assert s["lanes"] == "group" and s["lane_names"][:2] == ["A", "B"]
     assert len(s["segments"]) >= 2 and s["segments"][0] == ["2019-01-01", "2019-01-01"]        # 7 years cut out of the axis
-    assert 'class="adhoc-tl-break"' in out and "7 yr" in out
+    assert 'class="adhoc-tl-break h"' in out and 'class="adhoc-tlv-break v"' in out and "7 yr" in out
     assert 'approx" data-locator="doc:' + docs[1] in out                                       # known only to the month
     assert "&lt;event&gt;" in out and "<event>" not in out                                     # labels are escaped
 
     # one-row lanes stack items that would overlap: the two on Mar 20 are in different lanes here
-    tops = dict(re.findall(r'data-locator="doc:(sha256:\w+)"[^>]*style="left:\d+px;top:(\d+)px"', out))
+    tops = dict(re.findall(r'data-locator="doc:(sha256:\w+)"[^>]*style="--x:\d+px;--y:(\d+)px[^"]*"', out))
     assert tops[docs[0]] != tops[docs[2]]
+    # vertical, the default (#128): time runs down, lanes are columns, and each item is in the page once
+    assert 'class="adhoc-tl" data-orient="v"' in out and 'data-tl-orient="h"' in out
+    vs = {d: (int(x), int(y)) for d, x, y in re.findall(r'data-locator="doc:(sha256:\w+)"[^>]*--vx:(\d+)px;--vy:(\d+)px', out)}
+    assert len(vs) >= 3 and out.count('data-locator="doc:' + docs[0]) == 1
+    assert vs[docs[1]][1] < vs[docs[0]][1] <= vs[docs[2]][1]                                    # down the page in date order
+    assert vs[docs[0]][0] != vs[docs[2]][0]                                                     # lanes A and B: two columns
 
 
 def test_lanes_and_undated(m, tmp_path):

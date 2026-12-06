@@ -213,6 +213,12 @@ function menuKey(ev) {
 
 const prefGet = (k, d) => { try { return localStorage.getItem(k) || d; } catch { return d; } };
 const prefSet = (k, v) => { try { localStorage.setItem(k, v); } catch {} };
+// A timeline pane (timeline.py) in the layout the user last chose: vertical unless they chose horizontal (#128)
+function timelineOrient(d) {
+  const o = prefGet("adhoc.timelineOrient", "v") === "h" ? "h" : "v";
+  for (const tl of d?.querySelectorAll?.(".adhoc-tl[data-orient]") || []) tl.dataset.orient = o;
+  for (const b of d?.querySelectorAll?.("[data-tl-orient]") || []) b.classList.toggle("on", b.dataset.tlOrient === o);
+}
 adhoc.theme = { ui: prefGet("adhoc.theme.ui", "system"), doc: prefGet("adhoc.theme.doc", "ui") };
 const systemDark = matchMedia("(prefers-color-scheme: dark)");
 function uiDark() { return adhoc.theme.ui === "dark" || (adhoc.theme.ui === "system" && systemDark.matches); }
@@ -3000,6 +3006,7 @@ class WebPane {
     for (const ev of ["selectionchange", "mouseup", "keyup"]) d.addEventListener(ev, statusSoon, ev !== "selectionchange");     // "this" (#114)
     d.addEventListener("keydown", onKey);
     d.addEventListener("mousedown", () => { focus(this.id); hideMenu(); }, true);
+    timelineOrient(d);
     // an explore map's right-click menu (#110): an agent for the room or a neighbour, without the status line
     d.addEventListener("contextmenu", (ev) => {
       const items = this.rooms && this.roomMenu(ev.target);
@@ -3020,6 +3027,9 @@ class WebPane {
         openFromPane(this, a.getAttribute("href").slice(4), true, false, a.dataset.mode);
         return;
       }
+      // a timeline's layout (#128): vertical or horizontal, for every timeline from now on
+      const orient = ev.target.closest("[data-tl-orient]");
+      if (orient) { prefSet("adhoc.timelineOrient", orient.dataset.tlOrient); for (const p of adhoc.panes) if (p.doc?.()) timelineOrient(p.doc()); return; }
       // a suggestion to copy for Claude (the viewer never prompts Claude itself)
       const ask = ev.target.closest("[data-ask]");
       if (ask) { ev.preventDefault(); askClaude(ask.dataset.ask); return; }

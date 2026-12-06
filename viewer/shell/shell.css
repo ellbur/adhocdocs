@@ -405,8 +405,28 @@ table.adhoc-list tr.group td { font-weight: 600; background: var(--bg); }
 table.adhoc-list tr.child td:first-child { padding-left: 22px; }
 p.adhoc-interp-label { font-size: 12px; color: var(--warn-ink); background: var(--warn-bg); border-left: 3px solid var(--warn-line); padding: 4px 8px; }
 
-/* the timeline display (view timeline) */
+/* the timeline display (view timeline): vertical (time down the page, lanes as columns) or horizontal (#128) */
 .adhoc-tl { position: relative; font-size: 12px; }
+.adhoc-tl[data-orient="v"] .h, .adhoc-tl[data-orient="h"] .v { display: none; }
+.adhoc-tl[data-orient="h"] { width: var(--w); }
+.adhoc-tl[data-orient="h"] .adhoc-tl-body { height: var(--h); }
+.adhoc-tl[data-orient="h"] .adhoc-tl-body .adhoc-tl-item { left: var(--x); top: var(--y); }
+.adhoc-tl[data-orient="v"] { width: var(--vw); }
+.adhoc-tl[data-orient="v"] .adhoc-tl-body { height: var(--vh); }
+.adhoc-tl[data-orient="v"] .adhoc-tl-body .adhoc-tl-item { left: var(--vx); top: var(--vy); width: 200px; }
+.adhoc-tl-orient { margin: 0 0 6px; }
+.adhoc-tl-orient button { font: 11px/1.6 system-ui, sans-serif; border: 1px solid var(--line); background: none; color: var(--muted); padding: 0 8px; cursor: pointer; }
+.adhoc-tl-orient button:first-child { border-radius: 9px 0 0 9px; }
+.adhoc-tl-orient button:last-child { border-radius: 0 9px 9px 0; border-left: none; }
+.adhoc-tl-orient button.on { background: var(--accent); border-color: var(--accent); color: var(--pane); }
+.adhoc-tlv-head { position: sticky; top: 0; z-index: 3; height: 26px; background: var(--pane); border-bottom: 1px solid var(--line); }
+.adhoc-tlv-head .adhoc-tl-lanelabel { position: absolute; top: 0; width: 196px; }
+.adhoc-tlv-col { position: absolute; top: 0; width: 206px; }
+.adhoc-tlv-col:nth-of-type(even) { background: var(--head); }
+.adhoc-tlv-tick { position: absolute; left: 0; width: 92px; color: var(--muted); white-space: nowrap; border-top: 1px solid var(--line); padding-top: 1px; line-height: 14px; }
+.adhoc-tlv-break { position: absolute; left: 0; height: 26px; z-index: 1;
+  background: repeating-linear-gradient(45deg, var(--bg) 0 6px, var(--pane) 6px 12px); border-top: 1px dashed var(--line); border-bottom: 1px dashed var(--line); }
+.adhoc-tlv-break span { display: block; width: 92px; color: var(--muted); font-size: 11px; padding-top: 5px; }
 .adhoc-tl-axis { position: sticky; top: 0; z-index: 3; background: var(--pane); border-bottom: 1px solid var(--line); }
 .adhoc-tl-tick { position: absolute; bottom: 4px; color: var(--muted); white-space: nowrap; border-left: 1px solid var(--line); padding-left: 3px; }
 .adhoc-tl-body { position: relative; }

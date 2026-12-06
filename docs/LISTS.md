@@ -118,8 +118,13 @@ new list of the ones I've selected, sorted by recipient").
 list display: a linked preview pane, selecting, tagging, and `j`/`k` or
 `]`/`[` stepping through the items in date order.
 
-- **Lanes:** horizontal bands, by the list's groups (so `analyze threads
-  --list` gives a lane per thread), custodian, sender or kind.
+- **Vertical or horizontal** (#128): time runs down the page by default,
+  since a pane is often tall and narrow, with a column per lane; a busy
+  day is drawn taller, so its items stack under it. The switch above the
+  timeline turns it on its side (time across, a band per lane), and the
+  viewer remembers the choice for every timeline.
+- **Lanes:** by the list's groups (so `analyze threads --list` gives a
+  lane per thread), custodian, sender or kind.
 - **Chronologies are lists too.** An item's `fields` can carry its own `date`
   (a day, or just `YYYY-MM` or `YYYY`, drawn dashed) and `event`, the label
   shown instead of the document's name. The locator points at the evidence
