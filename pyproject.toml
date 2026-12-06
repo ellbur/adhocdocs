@@ -7,6 +7,7 @@ authors = [
 ]
 requires-python = ">=3.14"
 dependencies = [
+    "anthropic>=1",
     "beautifulsoup4>=4.15.0",
     "cryptography>=50.0.2",
     "fastembed>=0.9.1",

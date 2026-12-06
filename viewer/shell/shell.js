@@ -2278,6 +2278,7 @@ class WebPane {
     this.drawRoomChrome(sec);
     this.layoutRoom(sec);
     this.drawSecondaries(sec);
+    this.drawWork(sec);
     this.fitRoom();
     if (shot) this.slide(old, sec, shot, way, top);
     this.cursor = -1; this.selected = [];
@@ -2662,6 +2663,69 @@ class WebPane {
     }
     const nw = $("[data-room-new]", sec);
     if (nw) nw.textContent = here.size ? `✦ ${here.size} new here` : "";
+    this.drawWork(sec);
+  }
+  // The map's workers (worker.py): the "…" one is filling, a mark on the rooms where one is at
+  // work, how many are at work in the nav, and this room's in the status line, with Stop; a
+  // selected "…" a worker could fill offers to start one.
+  drawWork(sec) {
+    if (!sec || !this.rooms) return;
+    const d = this.doc(), map = this.rooms.dataset.map, rid = sec.dataset.of || sec.dataset.room;
+    const jobs = [...WORK.values()].filter((w) => w.map === map), atWork = jobs.filter(working);
+    const busy = new Set(atWork.map((w) => w.room));
+    for (const a of sec.querySelectorAll('a.gn[href^="#room-"], a.gsc'))
+      a.classList.toggle("busy", busy.has(a.getAttribute("href").slice(6)));
+    const title = sec.dataset.title;
+    for (const a of sec.querySelectorAll("a.gask[data-worker]")) {
+      const w = WORK.get(workKey(map, rid, a.dataset.worker)), on = !!w && working(w);
+      a.classList.toggle("working", on);
+      $(".gt", a).textContent = on ? (w.found ? String(w.found) : "") : "…";
+      if (on) a.title = `Claude Haiku is looking for documents that mention ${title}: ${w.text || "starting"}`;
+    }
+    const nav = $(".ex-nav", sec);
+    let ind = nav && $(".ex-work", nav);
+    if (nav && !ind) { ind = d.createElement("a"); ind.className = "ex-work"; ind.dataset.workGo = ""; nav.append(ind); }
+    if (ind) {
+      ind.textContent = atWork.length ? `⟳ Claude Haiku: ${atWork.length} at work` : "";
+      ind.title = atWork.map((w) => `${w.title}: ${w.text || "starting"}`).join("\n") + (atWork.length ? "\nClick to go there" : "");
+    }
+    const st = $(".ex-status", sec);
+    if (!st) return;
+    st.title = "";
+    const job = jobs.find((w) => w.room === rid);
+    const sel = this.roomMore && $("a.gask.ex-sel[data-worker]", sec);
+    const button = (text, act, extra = {}) => {
+      const b = d.createElement("button");
+      b.textContent = text;
+      Object.assign(b.dataset, { workAct: act, ...extra });
+      return b;
+    };
+    let line = null;
+    if (job && working(job)) {
+      line = [`Claude Haiku is looking for documents that mention ${title} · ${job.text || "starting"}`
+              + (job.found ? ` · ${job.found} found` : "") + " ", button("Stop", "stop", { key: job.key })];
+    } else if (job && job.state === "failed") {
+      line = [`Claude Haiku couldn't look: ${job.error || "it stopped"} `,
+              button("Try again", "start", { room: rid, task: job.task })];
+    } else if (job && job.state === "done" && !sel) {
+      line = [`Claude Haiku found ${job.found} ${job.found === 1 ? "document" : "documents"} that `
+              + `${job.found === 1 ? "mentions" : "mention"} ${title}`
+              + (job.searches ? ` (${job.searches} ${job.searches === 1 ? "search" : "searches"}` + (job.cost != null ? `, $${job.cost.toFixed(3)})` : ")") : "")];
+      st.title = job.summary || "";
+    } else if (sel) {
+      line = ["Ask Claude about this to find more documents, or ",
+              button(`Let Claude Haiku look for documents that mention ${title}`, "start", { room: rid, task: sel.dataset.worker })];
+    }
+    if (line) { st.replaceChildren(...line.map((x) => typeof x === "string" ? d.createTextNode(x) : x)); st.classList.add("on"); }
+  }
+  startWork(room, task) {
+    const sec = this.roomSection(room), map = this.rooms.dataset.map, key = workKey(map, room, task);
+    if (WORK.get(key) && working(WORK.get(key))) return;
+    const title = (id) => this.roomSection(id)?.dataset.title || id;
+    WORK.set(key, { key, map, room, task, pane: this.id, title: sec?.dataset.title || room, state: "starting", found: 0, text: "starting" });
+    this.roomMore = null;
+    post({ type: "worker-start", pane: this.id, task, map, room, path: [...this.roomBack.slice(-5), room].map(title) });
+    redrawWork();
   }
   exploreState() {
     const sec = this.room && this.roomSection(this.room);
@@ -2689,6 +2753,20 @@ class WebPane {
       // a suggestion to copy for Claude (the viewer never prompts Claude itself)
       const ask = ev.target.closest("[data-ask]");
       if (ask) { ev.preventDefault(); askClaude(ask.dataset.ask); return; }
+      // a worker: start or stop one (the status line's buttons), or go to where one is at work
+      const act = this.rooms && ev.target.closest("[data-work-act]");
+      if (act) {
+        ev.preventDefault();
+        if (act.dataset.workAct === "stop") post({ type: "worker-stop", pane: this.id, key: act.dataset.key });
+        else this.startWork(act.dataset.room, act.dataset.task);
+        return;
+      }
+      if (this.rooms && ev.target.closest("[data-work-go]")) {
+        ev.preventDefault();
+        const w = [...WORK.values()].find((w) => w.map === this.rooms.dataset.map && working(w) && w.room !== this.room);
+        if (w) this.showRoom(w.room);
+        return;
+      }
       // a cell's "…": select it (or unselect), so "this" is more of that cell
       if (a && this.rooms && a.classList.contains("gask")) {
         ev.preventDefault();
@@ -3286,6 +3364,40 @@ function fillTags(d) {
     e.textContent = n ? String(n) : "";
   }
 }
+
+// -- an explore map's workers (workers.rs, worker.py) --------------------------------------------
+// Jobs the user started from a map: Claude Haiku doing one small thing for one room. They
+// belong to the viewer, not a pane, so they carry on while the user walks, and their progress
+// is shown wherever their map is.
+
+const WORK = new Map();          // "map/room/task" -> {key, map, room, task, title, state, found, text, …}
+const workKey = (map, room, task) => `${map}/${room}/${task}`;
+const working = (w) => w.state === "starting" || w.state === "running";
+function redrawWork() {
+  for (const p of adhoc.panes) if (p.rooms && p.room) p.drawRoomChrome(p.roomSection(p.room));
+}
+adhoc.workerStarted = (paneId, r) => {
+  if (r.error) {
+    toast(r.error);
+    for (const w of WORK.values()) if (w.state === "starting" && w.pane === paneId) Object.assign(w, { state: "failed", error: r.error });
+  }
+  redrawWork();
+};
+adhoc.workerEvent = (paneId, key, ev) => {
+  const [map, room, task] = key.split("/");
+  const w = WORK.get(key) || WORK.set(key, { key, map, room, task, pane: paneId, title: room, state: "running", found: 0 }).get(key);
+  if (ev.type === "start") Object.assign(w, { state: "running", title: ev.title || w.title, text: "starting" });
+  else if (ev.type === "progress") {
+    if (ev.step === "search") w.text = `searching ${ev.query}`;
+    else if (ev.step === "read") w.text = `reading “${ev.title}”`;
+    else if (ev.step === "found") Object.assign(w, { found: ev.found, text: `found “${ev.title}”` });
+  } else if (ev.type === "done")
+    Object.assign(w, { state: ev.state, found: ev.found, searches: ev.searches, summary: ev.summary, cost: ev.cost_usd });
+  else if (ev.type === "error") Object.assign(w, { state: "failed", error: ev.error });
+  else if (ev.type === "exit" && working(w))
+    Object.assign(w, ev.code === 0 ? { state: "done" } : { state: "failed", error: w.error || ev.stderr || "it stopped" });
+  redrawWork();
+};
 
 // -- services: a pane's form, answered by code Claude runs in the container ------------------
 

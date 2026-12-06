@@ -1,0 +1,141 @@
+# Workers: Small Agents Started From the Map
+
+*Status: a first version, one task ([`worker.py`](../src/adhocdocs/worker.py),
+[`workers.rs`](../viewer/src/workers.rs), the map's worker UI in
+[`shell.js`](../viewer/shell/shell.js)). See [Open questions](#open-questions).*
+
+The viewer can't prompt Claude Code ([OPENCODE.md](OPENCODE.md)), so
+everything on an [explore map](EXPLORE.md) beyond walking it goes through
+the chat: the user says "explore this", and Claude does it. But some of
+what the map asks for is menial: a search, not judgment. A **worker** is a
+small, cheap agent (Claude Haiku) that does one such job for one room,
+started by a click on the map, while the user carries on walking. What it
+finds goes onto the map, where the user and Claude both see it.
+
+The first and only task: **the documents that mention a person**.
+
+## What the user sees
+
+1. In a person's room, the Documents cell has a "…" until a worker has
+   looked (even when the room is explored: its documents are the emails the
+   person sent and received, not the ones that talk *about* them).
+2. Selecting the "…" makes the status line offer both ways on: *Ask Claude
+   about this to find more documents, or* **Let Claude Haiku look for
+   documents that mention Dana Okafor**.
+3. Clicking the button starts it. The "…" becomes a spinning ring with a
+   count of what's been found; the status line says what it's doing
+   (*searching Okafor AND pallet*, *reading "Cycle count results"*, *found
+   "PO-BMS-26-0112.pdf"*) with **Stop**; the nav says *⟳ Claude Haiku: 1
+   at work*. The user can walk away: the person's node, wherever it is
+   drawn (a neighbour, a chip two steps away), carries a small spinning
+   ring, and clicking the nav's count goes back there.
+4. What it finds is added to the map as it goes, under the map's lock: each
+   document joined to the person ("names them"; from the document's room,
+   the person is "named"), with Claude Haiku's few words on how as the
+   document's note ("— Claude Haiku"). New rooms are marked ✦ as anything
+   Claude adds.
+5. When it's done the status line says *Claude Haiku found 6 documents that
+   mention Dana Okafor (3 searches, $0.003)*, and its own summary is the
+   tooltip. The room's foot says so for good.
+
+## How it is built
+
+```
+ viewer (Rust)                          host process, one per job
+ ┌────────────────────────────┐  spawn  ┌──────────────────────────────────────┐
+ │ shell.js: "…" → button     ├────────►│ adhoc worker mentions MAP ROOM --path│
+ │   worker-start / -stop     │         │  worker.py: Haiku, tools in-process  │
+ │ workers.rs: ≤3 jobs,       │◄────────┤  stdout: JSON lines (progress)       │
+ │   one per room and task;   │ events  │  map: explore.lock + fresh load      │
+ │   SIGTERM to stop          │         │  pane: view socket (as view explore) │
+ └────────────────────────────┘         │  audit/log.jsonl: each request       │
+                                        └──────────────────────────────────────┘
+```
+
+- **On the host, like the viewer's other host tools** (`annotate-as-user`,
+  `meta-pane`): the viewer runs `adhoc worker` with the command it was
+  given (`--annotate`). The key is the host's ([`keys.py`](../src/adhocdocs/keys.py):
+  the launcher's saved key, else `ANTHROPIC_API_KEY`), the one OpenCode's
+  gateway uses; it never reaches the container.
+- **Its own tools, nothing else.** A worker has no shell and no files: it
+  has four tools that are functions in its own process.
+  - `search(query)`: the matter's keyword search. It leaves out hits only
+    in email headers (the room has those), documents already joined to the
+    room, and copies of a document already shown (same text). It holds
+    back documents the privilege screen holds, counting them without even
+    a snippet. It shows 15 at most, newest first, as `d1`, `d2`… so the
+    model can't make up a document.
+  - `read(id)`: the words around the hits in one document (2,400
+    characters at most).
+  - `found(id, how, bears_on_map)`: record it. At most three that don't
+    bear on what the map is about. A minor person's twelve finds were all
+    potluck lists and calendar invites before this rule; now it's the three
+    that say most about who they are.
+  - `done(summary)`.
+- **Context, and only that.** The person (name, addresses, Claude's note
+  on them), what the map is about (its title and the note on its start),
+  the titles of the rooms the user walked through to get here, and how many
+  documents are next to them already. Not the conversation with Claude: the
+  map and the path are how the worker learns what the user is after, and
+  they are what Claude made the map for.
+- **Small and bounded.** Claude Haiku 5.5, effort low; 10 turns, 8
+  searches, 8 reads, 12 finds, 3 minutes. A limit reached is said in the
+  tool result, so the model wraps up rather than being cut off. Real runs
+  on the corpus: 2–6 searches, 6–15 seconds, 7–30k input tokens, **$0.001–
+  0.004 a job**.
+- **Not stepping on each other.**
+  - Every change to a map, by Claude (`view explore`) or a worker, is made
+    under the map's lock on a fresh copy (`explore.lock`), so neither saves
+    over the other. A worker applies its finds after each turn.
+  - The room records the job (`work.mentions`: running, done, stopped,
+    failed; what was searched, found, cost). The "…" goes once a job is
+    done, the viewer runs one job per room and task and at most three at
+    once, and `view explore state` lists the work for Claude with a note
+    not to redo it.
+  - A job that says it's running but started ten minutes ago died (its
+    viewer closed) and can be started again.
+- **Stop** is SIGTERM: the worker ends its request, keeps what it found,
+  and records `stopped`, so it can be started again.
+- **The record.** Each model request is a `model-request` line in the
+  matter's audit log (`source: worker`, tokens, room), as the gateway
+  records sessions'. The documents it adds carry `by: worker:haiku`.
+
+## Why this shape
+
+- **Why not Claude Code or OpenCode?** Neither can be prompted from a click
+  (Claude Code by its terms; OpenCode could be, but a whole coding agent
+  with a shell for a search job is the waste this is meant to avoid). A
+  task this narrow needs only a short loop over our own functions. The
+  Messages API with a hand-written loop keeps every tool in our process,
+  where the privilege screen and the map's lock already are.
+- **Why the host, not the container?** The tools are ours and read the
+  matter the way the viewer's host tools do; nothing the model writes runs.
+  The worker's only outputs are map edits (through `explore`, which checks
+  them) and the pane update.
+- **Why not stream finds onto the map one by one?** Each update re-renders
+  the pane. A worker applies after each turn instead, and finds tend to come
+  in one turn.
+- **Why not explore the rooms it adds?** Filling each found document's room
+  would add its people and replies, a burst of ✦ the user didn't ask for.
+  They are added unexplored, like a room Claude names, and the user (or
+  Claude) explores the ones that matter.
+
+## Open questions
+
+- **More tasks.** The same harness fits other search jobs: the documents
+  near a date, the replies and forwards of a document beyond its thread,
+  the people in a search's documents. Each needs its own prompt and its own
+  "…".
+- **Judgment drift.** Haiku decides "bears on the map" from a title and a
+  note; it is sometimes generous (an unrelated supplier's email because the
+  person signs it). The cap keeps the cost small, and the note says why each
+  is there, so the user can judge. A stronger model at the end, or Claude
+  reading the worker's finds, could prune.
+- **What Claude is told.** Claude sees the work in `view explore state`. It
+  isn't told when a job finishes; the next "explore this" shows it.
+- **Prompt caching** doesn't help yet: the system prompt and tools are
+  under Haiku's minimum cacheable length, and each job is one short
+  conversation.
+- **The window.** A worker's events go to the window showing its map. If
+  the viewer's window reloads mid-job, the job finishes and updates the map,
+  but the "…" doesn't spin until the next update.
