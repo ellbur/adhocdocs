@@ -2814,12 +2814,12 @@ class WebPane {
     const busy = new Set(atWork.map((w) => w.room));
     for (const a of sec.querySelectorAll('a.gn[href^="#room-"], a.gsc'))
       a.classList.toggle("busy", busy.has(a.getAttribute("href").slice(6)));
-    const title = sec.dataset.title;
     for (const a of sec.querySelectorAll("a.gask[data-worker]")) {
       const w = WORK.get(workKey(map, rid, a.dataset.worker)), on = !!w && working(w);
+      if (w && !w.what) Object.assign(w, { what: a.dataset.workWhat, one: a.dataset.workOne });  // a job from before a reload
       a.classList.toggle("working", on);
       $(".gt", a).textContent = on ? (w.found ? String(w.found) : "") : "…";
-      if (on) a.title = `An agent is looking for documents that mention ${title}: ${w.text || "starting"}`;
+      if (on) a.title = `An agent is looking for ${workWhat(w)}: ${w.text || "starting"}`;
     }
     const nav = $(".ex-nav", sec);
     let ind = nav && $(".ex-work", nav);
@@ -2841,7 +2841,7 @@ class WebPane {
     };
     let line = null;
     if (job && working(job)) {
-      line = [`An agent is looking for documents that mention ${title} · ${job.text || "starting"}`
+      line = [`An agent is looking for ${workWhat(job)} · ${job.text || "starting"}`
               + (job.found ? ` · ${job.found} found` : "") + " ", button("Stop", "stop", { key: job.key })];
     } else if (job && job.state === "failed") {
       line = [`The agent couldn't look: ${job.error || "it stopped"} `,
@@ -2849,15 +2849,14 @@ class WebPane {
     } else if (job && job.state === "done" && !sel) {
       // a second look finds only what's new (#109)
       const n = job.found, again = job.before > 0;
-      line = [(again && !n ? `The agent found no new documents that mention ${title}`
-               : `The agent found ${n}${again ? " more" : ""} ${n === 1 ? "document" : "documents"} that `
-                 + `${n === 1 ? "mentions" : "mention"} ${title}`)
+      line = [(again && !n ? `The agent found no new ${workWhat(job)}`
+               : `The agent found ${n}${again ? " more" : ""} ${workWhat(job, n)}`)
               + (job.searches ? ` (${job.searches} ${job.searches === 1 ? "search" : "searches"})` : "")];
       st.title = job.summary || "";
     } else if (sel) {
       const looked = sel.dataset.worked;
       line = ["Ask Claude about this to find more documents, or ",
-              button(`Let an agent look ${looked ? "again " : ""}for documents that mention ${title}`, "start",
+              button(`Let an agent look ${looked ? "again " : ""}for ${sel.dataset.workWhat}`, "start",
                      { room: rid, task: sel.dataset.worker }),
               ...(looked ? [` (last looked ${looked})`] : [])];
     }
@@ -2873,12 +2872,12 @@ class WebPane {
     const w = ask ? (ask.dataset.worker ? ask : null) : this.roomSection(room)?.querySelector("a.gask[data-worker]");
     const items = [];
     if (w) {
-      const task = w.dataset.worker, title = this.roomSection(room)?.dataset.title || room;
+      const task = w.dataset.worker;
       const job = WORK.get(workKey(this.rooms.dataset.map, room, task));
       items.push(job && working(job)
-        ? { label: `Stop the agent looking for documents that mention ${title}`,
+        ? { label: `Stop the agent looking for ${workWhat(job)}`,
             onclick: () => post({ type: "worker-stop", pane: this.id, key: job.key }) }
-        : { label: `Let an agent look ${w.dataset.worked ? "again " : ""}for documents that mention ${title}`,
+        : { label: `Let an agent look ${w.dataset.worked ? "again " : ""}for ${w.dataset.workWhat}`,
             hint: w.dataset.worked ? `last looked ${w.dataset.worked}` : (ask ? "double-click" : ""),
             onclick: () => this.startWork(room, task) });
     }
@@ -2891,7 +2890,9 @@ class WebPane {
     const sec = this.roomSection(room), map = this.rooms.dataset.map, key = workKey(map, room, task);
     if (WORK.get(key) && working(WORK.get(key))) return;
     const title = (id) => this.roomSection(id)?.dataset.title || id;
-    WORK.set(key, { key, map, room, task, pane: this.id, title: sec?.dataset.title || room, state: "starting", found: 0, text: "starting" });
+    const ask = sec?.querySelector(`a.gask[data-worker="${task}"]`);
+    WORK.set(key, { key, map, room, task, pane: this.id, title: sec?.dataset.title || room,
+                    what: ask?.dataset.workWhat, one: ask?.dataset.workOne, state: "starting", found: 0, text: "starting" });
     this.roomMore = null;
     post({ type: "worker-start", pane: this.id, task, map, room, path: [...this.roomBack.slice(-5), room].map(title) });
     redrawWork();
@@ -3578,7 +3579,10 @@ function fillTags(d) {
 // belong to the viewer, not a pane, so they carry on while the user walks, and their progress
 // is shown wherever their map is.
 
-const WORK = new Map();          // "map/room/task" -> {key, map, room, task, title, state, found, text, …}
+const WORK = new Map();          // "map/room/task" -> {key, map, room, task, title, what, one, state, found, text, …}
+// What a job looks for, "documents that mention Dana Okafor" (n = 1: "document that mentions …"), as the
+// "…" that offers it says (data-work-what, data-work-one: explore.py's work_words); "documents" if unknown.
+const workWhat = (w, n) => (n === 1 ? w?.one : w?.what) || (n === 1 ? "document" : "documents");
 const workKey = (map, room, task) => `${map}/${room}/${task}`;
 const working = (w) => w.state === "starting" || w.state === "running";
 function redrawWork() {
@@ -3609,8 +3613,8 @@ adhoc.workerEvent = (paneId, key, ev) => {
   const p = pane(w.pane);
   if ((ev.type === "done" || ev.type === "error") && !(p?.rooms && (p.room === w.room || p.roomSection(p.room)?.dataset.of === w.room))) {
     if (w.state === "failed") toast(`The agent couldn't look for ${w.title}: ${w.error || "it stopped"}`);
-    else if (w.state === "done") toast(w.before && !w.found ? `The agent found no new documents that mention ${w.title}`
-      : `The agent found ${w.found}${w.before ? " more" : ""} ${w.found === 1 ? "document" : "documents"} that mention ${w.title}`);
+    else if (w.state === "done") toast(w.before && !w.found ? `The agent found no new ${workWhat(w)}`
+      : `The agent found ${w.found}${w.before ? " more" : ""} ${workWhat(w, w.found)}`);
   }
   redrawWork();
 };

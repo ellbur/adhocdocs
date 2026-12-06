@@ -6,10 +6,18 @@ search job, not judgment. A worker does one such job for one room of a map,
 on the host, while the user carries on walking, and adds what it finds to
 the map as it goes (docs/WORKERS.md).
 
-The first and only task: **mentions**, the documents that mention a person
-(a ``person`` room from the email headers, or an ``entity``). The room's
-own exits already have the emails the person sent and received; this looks
-for the documents that talk *about* them.
+The tasks (``TASKS``; explore.TASKS has where each is offered, and how it is
+said), each filling the room's Documents cell:
+
+- **mentions**: the documents that mention a person (a ``person`` room from
+  the email headers, or an ``entity``). The room's own exits already have
+  the emails the person sent and received; this looks for the documents
+  that talk *about* them.
+- **related**: the documents about the same events as a document (a
+  ``doc`` room): the same order, shipment or incident, seen from another
+  side, beyond the document's own thread, which the room has already.
+- **bears**: the documents that bear on a question or an issue Claude put
+  on the map (``question``, ``issue``).
 
 How a worker is kept small and safe:
 
@@ -17,13 +25,14 @@ How a worker is kept small and safe:
 - **Tools:** its own, in this process: ``search`` (the matter's keyword
   search, with the hits only in email headers left out), ``read`` (the words
   around the hits in one document), ``found`` (a document, and how it
-  mentions them), ``done``. No shell, no files, no network but the API.
+  bears on the room), ``done``. No shell, no files, no network but the API.
 - **Privilege:** documents the privilege screen holds back are never shown
   to it, not even their snippets; they are only counted.
-- **Context:** the person (names, addresses), what the map is about (its
-  title and the note on its start), the rooms the user walked through to get
-  here, and the documents already joined to the room (left out of its
-  results). Not the conversation with Claude.
+- **Context:** the room (a person's names and addresses, a document's
+  text, a question), what the map is about (its title and the note on its
+  start), the rooms the user walked through to get here, and the documents
+  already joined to the room (left out of its results). Not the
+  conversation with Claude.
 - **Limits:** turns, searches, reads, finds and seconds, all small. A limit
   reached is said to the model in the tool result, and the job ends with
   what it found.
@@ -38,7 +47,7 @@ How a worker is kept small and safe:
 It prints its progress as JSON lines on stdout for the viewer, which shows
 it on the map.
 
-    adhoc worker mentions MAP ROOM [--path TITLE…]
+    adhoc worker TASK MAP ROOM [--path TITLE…]
 """
 
 import json
@@ -68,6 +77,7 @@ class Limits:
     seconds: float = 180
     results: int = 15            # documents shown from one search
     read_chars: int = 2400       # characters shown from one document
+    doc_chars: int = 3000        # related: the characters of the room's own document it is given
 
 
 class Stopped(Exception):
@@ -78,10 +88,28 @@ def emit(**ev):
     print(json.dumps(ev, ensure_ascii=False), flush=True)
 
 
+ALONE = """\
+for a lawyer exploring the matter as a map. You run on your own: no one reads \
+your messages, only what you record with `found`.
+"""
+SYNTAX = """Keyword syntax: "exact phrase", OR, AND, NOT, w/5 (within 5 words), \
+trailing * for prefixes."""
+# for the tasks whose searches can turn up more than they may record (related, bears)
+CHOOSE = """\
+The documents you may record are few: spend them on what the lawyer would \
+most want to see, not on what a search listed first (results are newest \
+first, not best first). Search from more than one side before you record: \
+the documents that matter most often don't share the first words you try. \
+`read` one when its snippets don't make clear what it says.
+"""
+DONE = """\
+3. Call `done` when the searches stop turning up new documents, or a limit \
+is reached, with what you found. Don't conclude from snippets you didn't \
+read what the documents don't say. Don't search the same thing twice.
+"""
+
 SYSTEM = """\
-You find documents in a legal matter that mention one person, for a lawyer \
-exploring the matter as a map. You run on your own: no one reads your \
-messages, only what you record with `found`.
+You find documents in a legal matter that mention one person, """ + ALONE + """
 
 What counts: a document that talks about the person or to them by name in \
 its text: "ask Dana", "Ms. Okafor approved it", a signature block, a name on \
@@ -92,8 +120,7 @@ a snippet doesn't make clear which person it is, `read` the document.
 How to work:
 1. Search for the ways the documents could name them: full name, surname, \
 first name with a word from their context, a title ("Ms. Okafor"), the \
-part of their address before the @. Keyword syntax: "exact phrase", OR, \
-AND, NOT, w/5 (within 5 words), trailing * for prefixes. One or two words \
+part of their address before the @. """ + SYNTAX + """ One or two words \
 alone match too much; combine them.
 2. Record each document that mentions them with `found`, with how, in a \
 few words a lawyer can scan ("asks Zoë to call her about the receipt"), \
@@ -105,30 +132,94 @@ that say most about their role.
 is reached. Don't search the same thing twice.
 """
 
-TOOLS = [
+RELATED_SYSTEM = """\
+You find documents in a legal matter about the same events as one document, """ + ALONE + """
+What counts: another document about the same transaction, shipment, incident \
+or exchange: one that cites the same order, invoice, tracking or claim \
+numbers, or tells of the same event from another side (a log entry, a \
+report, a later letter, a note made at the time). What doesn't: the \
+document's own replies, forwards and attachments (they are on the map \
+already), or a document that only shares a common word or a party's name.
+
+How to work:
+1. From the document's text, pick what identifies its events: reference \
+numbers, a distinctive phrase, the people with the day. Search for those, \
+and for how the other side would describe the same events without the \
+numbers (a customer's complaint about the repair for the shop's work order). \
+Numbers and exact phrases make the best searches. """ + SYNTAX + """
+2. Record the documents about the same events with `found`, with how each \
+bears on them, in a few words a lawyer can scan ("Dock 4's log entry for the \
+same delivery"), and whether it bears on what the map is about. Prefer an \
+account from another side, or a record made at the time (a log, a report, \
+notes), to one that only repeats a number (a shipping notice, an invoice). \
+At most three that don't bear on the map.
+""" + DONE + "\n" + CHOOSE
+
+BEARS_SYSTEM = """\
+You find documents in a legal matter that bear on one question or issue, """ + ALONE + """
+What counts: a document that answers it, or part of it, or says something a \
+lawyer would weigh in answering it, whichever way it points. What doesn't: a \
+document that only uses the same words.
+
+How to work:
+1. Turn the question into searches: the people, things, places, dates and \
+acts it is about, and the words a document that answers it would use. \
+""" + SYNTAX + """ One or two words alone match too much; combine them.
+2. Record the documents that bear on it with `found`, with how, in a few \
+words a lawyer can scan ("the driver left before anyone signed"), and \
+whether it bears on what the map is about: first the ones that answer it \
+most directly, either way. At most three that don't bear on the map.
+""" + DONE + "\n" + CHOOSE
+
+@dataclass(frozen=True)
+class Task:
+    system: str
+    ask: str                     # the last line of the first message
+    subject: str                 # what the room is, in the tools' descriptions
+    record: str                  # what `found` records
+    how: str                     # what `found`'s `how` says
+    headers: bool                # whether a hit only in an email's headers counts
+
+
+TASKS = {
+    "mentions": Task(SYSTEM, "Find the documents that mention them.", "this person",
+                     "a document that mentions the person", "how it mentions them", headers=False),
+    "related": Task(RELATED_SYSTEM, "Find the documents about the same events.", "this document",
+                    "a document about the same events", "how it bears on the same events", headers=True),
+    "bears": Task(BEARS_SYSTEM, "Find the documents that bear on it.", "this question",
+                  "a document that bears on the question or issue", "how it bears on it", headers=True),
+}
+
+
+def tools(task: Task) -> list[dict]:
+    return [
     {"name": "search", "strict": True,
-     "description": "Keyword search over the matter's documents. Returns the documents with a hit outside the "
-                    "email headers, newest first, each with an id (d1, d2…) and snippets around the hits. "
-                    "Documents already on the map next to this person are left out and counted.",
+     "description": "Keyword search over the matter's documents. Returns the documents with a hit"
+                    + ("" if task.headers else " outside the email headers")
+                    + ", newest first, each with an id (d1, d2…) and snippets around the hits. "
+                    f"Documents already on the map next to {task.subject} are left out and counted.",
      "input_schema": {"type": "object", "additionalProperties": False, "required": ["query"],
                       "properties": {"query": {"type": "string", "description": "the search, in keyword syntax"}}}},
     {"name": "read", "strict": True,
-     "description": "The words around the hits in one document from a search, to see who is meant.",
+     "description": "The words around the hits in one document from a search, to see what it says.",
      "input_schema": {"type": "object", "additionalProperties": False, "required": ["id"],
                       "properties": {"id": {"type": "string", "description": "a document id from a search: d1, d2…"}}}},
     {"name": "found", "strict": True,
-     "description": "Record a document that mentions the person. It is added to the map at once.",
+     "description": f"Record {task.record}. It is added to the map at once.",
      "input_schema": {"type": "object", "additionalProperties": False, "required": ["id", "how", "bears_on_map"],
                       "properties": {"id": {"type": "string", "description": "a document id from a search"},
                                      "how": {"type": "string",
-                                             "description": "how it mentions them, at most about 12 words"},
+                                             "description": f"{task.how}, at most about 12 words"},
                                      "bears_on_map": {"type": "boolean",
                                                       "description": "whether it bears on what the map is about"}}}},
     {"name": "done", "strict": True,
      "description": "Finish, with one or two sentences on what you found and what you didn't look for.",
      "input_schema": {"type": "object", "additionalProperties": False, "required": ["summary"],
                       "properties": {"summary": {"type": "string"}}}},
-]
+    ]
+
+
+TOOLS = tools(TASKS["mentions"])
 
 
 @dataclass
@@ -149,6 +240,7 @@ class Job:
     path: list = field(default_factory=list)       # titles of the rooms the user came through
     limits: Limits = field(default_factory=Limits)
     model: str = MODEL
+    task: str = "mentions"
 
     def __post_init__(self):
         self.docs: dict[str, Doc] = {}             # d1 -> Doc
@@ -164,15 +256,39 @@ class Job:
         self.started = time.monotonic()
         self.stop = False
         self.before = 0                            # found by earlier looks (run)
+        self.spec = TASKS[self.task]
 
     # -- the room and what it is about -------------------------------------------------------
 
     def context(self) -> str:
         header, rooms = ex.load(self.m, self.map)
         r = ex.find(rooms, self.room)
-        if r is None or r["kind"] not in ex.WORK_KINDS["mentions"]:
-            raise ex.ExploreError(f"no person or entity room {self.room!r} in map {self.map}")
+        if r is None or r["kind"] not in ex.WORK_KINDS[self.task]:
+            kinds = " or ".join(ex.WORK_KINDS[self.task])
+            raise ex.ExploreError(f"no {kinds} room {self.room!r} in map {self.map}")
         self.title = r["title"]
+        adj = ex.adjacency(rooms)[r["room"]]
+        # what's on the map next to it already: left out of the searches
+        self.known = {rooms[o]["ref"].removeprefix("doc:") for o, _, _ in adj if rooms[o]["kind"] == "doc"}
+        if r["kind"] == "doc":
+            self.known.add(r["ref"].removeprefix("doc:"))
+        self.known_text = {t for t in map(self.text_key, self.known) if t}
+        lines = {"mentions": self.person, "related": self.document, "bears": self.question}[self.task](r, rooms, adj)
+        others = [f"{rooms[o]['title']} ({rel})" if rel else rooms[o]["title"]
+                  for o, rel, _ in adj if rooms[o]["kind"] != "doc"][:12]
+        lobby = rooms.get("lobby") or {}
+        lines += [*(["Next to it on the map: " + "; ".join(others)] if others and self.task != "mentions" else []),
+                  f"The map is about: {header.get('title') or self.map}"
+                  + (f" ({lobby['note']})" if lobby.get("note") else ""),
+                  *(["The lawyer came here through: " + " › ".join(self.path[-6:])] if self.path else []),
+                  f"{len(self.known)} documents are on the map next to "
+                  + ("them already (emails they sent or received, and others)" if self.task == "mentions" else "it already")
+                  + ": searches leave these out.",
+                  f"Limits: {self.limits.searches} searches, {self.limits.reads} reads, "
+                  f"{self.limits.finds} documents found."]
+        return "\n".join(lines)
+
+    def person(self, r, rooms, adj) -> list[str]:
         names, addrs = {r["title"]}, set()
         if r["kind"] == "person":
             addrs.add(r["ref"].removeprefix("person:"))
@@ -184,26 +300,30 @@ class Job:
                     (addrs if "@" in a else names).add(a)
             except Exception:
                 pass
-        for o, rel, _ in ex.adjacency(rooms)[r["room"]]:      # the person's own addresses, if the map has them
+        for o, rel, _ in adj:                      # the person's own addresses, if the map has them
             if rooms[o]["kind"] == "person" and rel in ("email address", "is"):
                 addrs.add(rooms[o]["ref"].removeprefix("person:"))
-        # what's on the map next to them already: left out of the searches
-        self.known = {rooms[o]["ref"].removeprefix("doc:") for o, _, _ in ex.adjacency(rooms)[r["room"]]
-                      if rooms[o]["kind"] == "doc"}
-        self.known_text = {t for t in map(self.text_key, self.known) if t}
-        lobby = rooms.get("lobby") or {}
-        lines = [f"The person: {r['title']}" + (f" ({r['sub']})" if r.get("sub") else ""),
-                 "Names: " + "; ".join(sorted(names)),
-                 *(["Email addresses: " + ", ".join(sorted(addrs))] if addrs else []),
-                 *([f"Claude's note on them: {r['note']}"] if r.get("note") else []),
-                 f"The map is about: {header.get('title') or self.map}"
-                 + (f" ({lobby['note']})" if lobby.get("note") else ""),
-                 *(["The lawyer came here through: " + " › ".join(self.path[-6:])] if self.path else []),
-                 f"{len(self.known)} documents are on the map next to them already (emails they sent or received, "
-                 "and others): searches leave these out.",
-                 f"Limits: {self.limits.searches} searches, {self.limits.reads} reads, "
-                 f"{self.limits.finds} documents found."]
-        return "\n".join(lines)
+        return [f"The person: {r['title']}" + (f" ({r['sub']})" if r.get("sub") else ""),
+                "Names: " + "; ".join(sorted(names)),
+                *(["Email addresses: " + ", ".join(sorted(addrs))] if addrs else []),
+                *([f"Claude's note on them: {r['note']}"] if r.get("note") else [])]
+
+    def document(self, r, rooms, adj) -> list[str]:
+        """The document, and the start of its text: what identifies its events is in the words."""
+        h = r["ref"].removeprefix("doc:")
+        if privscreen.screen(self.m, h):
+            raise ex.ExploreError("this document is held back for possible privilege: an agent can't read it")
+        text = self.text_key(h) or ""
+        n = self.limits.doc_chars
+        return [f"The document: {r['title']}" + (f" ({r['sub']})" if r.get("sub") else ""),
+                *([f"Claude's note on it: {r['note']}"] if r.get("note") else []),
+                "Its text" + (f" (the first {n} characters)" if len(text) > n else "") + ":",
+                "<document>\n" + text[:n].strip() + "\n</document>"]
+
+    def question(self, r, rooms, adj) -> list[str]:
+        what = "question" if r["kind"] == "question" else "issue"
+        return [f"The {what}: {r['title']}",
+                *([f"Claude's note on it: {r['note']}"] if r.get("note") else [])]
 
     def text_key(self, h: str) -> str | None:
         """Copies of a document (one email in two mailboxes) have the same text: one is enough."""
@@ -232,7 +352,7 @@ class Job:
         items.sort(key=lambda it: str((it.get("doc") or {}).get("date") or ""), reverse=True)
         for it in items:
             h = it["loc"].removeprefix("doc:")
-            body = [x for x in it.get("hits") or [] if "header" not in (x.get("in") or [])]
+            body = [x for x in it.get("hits") or [] if self.spec.headers or "header" not in (x.get("in") or [])]
             if not body:
                 header_only += 1
                 continue
@@ -340,11 +460,11 @@ class Job:
             for i in new:
                 d = self.docs[i]
                 dr = ex.room_for(ctx, rooms, "doc:" + d.doc)
-                ex._join(r, dr, "names them", BY)
+                ex._join(r, dr, ex.TASKS[self.task]["rel"], BY)
                 if not dr.get("note"):
                     dr["note"], dr["by"] = self.finds[i], BY
                 added.append(dr["room"])
-            w = r.setdefault("work", {}).setdefault("mentions", {})
+            w = r.setdefault("work", {}).setdefault(self.task, {})
             w["found"] = self.before + len(self.finds)
             ex.save(self.m, self.map, header, rooms)
         self.applied.update(new)
@@ -381,7 +501,7 @@ class Job:
         try:
             from .audit import AuditLog, audit_dir
             AuditLog(audit_dir(self.m)).append(source="worker", kind="model-request", model=self.model,
-                                               task="mentions", map=self.map, room=self.room, tokens=n,
+                                               task=self.task, map=self.map, room=self.room, tokens=n,
                                                stop=resp.stop_reason, ms=int(took * 1000),
                                                request_id=getattr(resp, "_request_id", None))
         except OSError:
@@ -395,16 +515,17 @@ class Job:
         intro = self.context()
         # looking again (#109): what was found before is on the map already, so this finds what's new;
         # the room's count is of every look
-        prev = ex.work_of(ex.find(ex.load(self.m, self.map)[1], self.room) or {}, "mentions") or {}
+        prev = ex.work_of(ex.find(ex.load(self.m, self.map)[1], self.room) or {}, self.task) or {}
         self.before = int(prev.get("found") or 0)
         if self.before:
             intro += (f"\nAn agent looked before ({str(prev.get('at') or prev.get('since') or '')[:10]}) and found "
                       f"{self.before}: they are among the documents on the map. Look for what's new.")
-        ex.set_work(self.m, self.map, self.room, "mentions", state="running", since=ex._now(), found=self.before,
+        ex.set_work(self.m, self.map, self.room, self.task, state="running", since=ex._now(), found=self.before,
                     model=self.model)
         emit(type="start", room=self.room, title=self.title, model=self.model)
         client = anthropic.Anthropic(api_key=key, max_retries=2, timeout=60)
-        messages = [{"role": "user", "content": intro + "\n\nFind the documents that mention them."}]
+        messages = [{"role": "user", "content": intro + "\n\n" + self.spec.ask}]
+        system, tool_defs = self.spec.system, tools(self.spec)
         state = "done"
         try:
             for turn in range(self.limits.turns):
@@ -414,7 +535,7 @@ class Job:
                     self.summary = self.summary or "stopped at the time limit"
                     break
                 t0 = time.monotonic()
-                resp = client.messages.create(model=self.model, max_tokens=4000, system=SYSTEM, tools=TOOLS,
+                resp = client.messages.create(model=self.model, max_tokens=4000, system=system, tools=tool_defs,
                                               output_config={"effort": "low"}, messages=messages)
                 self.record(resp, time.monotonic() - t0)
                 if resp.stop_reason == "refusal":
@@ -445,7 +566,7 @@ class Job:
             raise
         finally:
             added = self.apply()
-            w = ex.set_work(self.m, self.map, self.room, "mentions", state=state, at=ex._now(),
+            w = ex.set_work(self.m, self.map, self.room, self.task, state=state, at=ex._now(),
                             found=self.before + len(self.finds), found_last=len(self.finds), searched=self.searches, reads=self.reads,
                             summary=self.summary, cost_usd=round(self.cost(), 5), model=self.model)
             self.show()
@@ -470,9 +591,9 @@ class Job:
 
 
 def run(m: Matter, task: str, name: str, room: str, path=None) -> dict:
-    if task != "mentions":
-        raise ValueError(f"no task {task!r}: the one task is mentions")
-    job = Job(m, name, room, list(path or []))
+    if task not in TASKS:
+        raise ValueError(f"no task {task!r}: the tasks are {', '.join(TASKS)}")
+    job = Job(m, name, room, list(path or []), task=task)
 
     def stop(*_):
         # between turns this ends the loop; in the middle of a request it ends the request

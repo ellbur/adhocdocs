@@ -101,9 +101,11 @@ Each room is drawn as a small graph on a grid of labelled cells:
   so until it has, its dates cell is a "…".
 - **A faint line at the foot** says how to go further: ask Claude about
   *this*. There is no button to copy a prompt: *this* is the room.
-- **Workers** ([WORKERS.md](WORKERS.md)): in a person's room the
-  Documents "…" can also be handed to an agent (Claude Haiku), which looks for the
-  documents that mention them while the user walks on. Its "…" spins and
+- **Workers** ([WORKERS.md](WORKERS.md)): the Documents "…" can also be
+  handed to an agent (Claude Haiku), which looks while the user walks on:
+  in a person's room for the documents that mention them, in a
+  document's for the documents about the same events, in a question's or
+  an issue's for the documents that bear on it. Its "…" spins and
   counts, its room's node carries a ring wherever it's drawn, and what it
   finds is joined to the room as it goes.
 - **A document's room** opens the document in the pane beside the map (or

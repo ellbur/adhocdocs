@@ -20,7 +20,7 @@ use tao::event_loop::EventLoopProxy;
 use crate::UserEvent;
 
 pub const MAX: usize = 3;
-const TASKS: &[&str] = &["mentions"];
+const TASKS: &[&str] = &["mentions", "related", "bears"];
 
 /// key ("map/room/task") -> the worker's process ID
 #[derive(Clone, Default)]

@@ -249,3 +249,100 @@ def test_looking_again_finds_only_whats_new(m, monkeypatch, capsys):
     assert w["state"] == "done" and w["found"] == 1 + found_again and w["found_last"] == found_again
     done = [json.loads(x) for x in capsys.readouterr().out.splitlines()][-1]
     assert done["type"] == "done" and done["before"] == 1 and done["found"] == found_again
+
+
+# -- the other tasks: a document's related documents, and what bears on a question -------------------
+
+def doc_named(m, query, name):
+    from adhocdocs.search import Options, Searcher
+    s = Searcher(m, Options())
+    header, items = s.finish(*s.keyword(query))
+    return next(it["loc"] for it in items if (it.get("doc") or {}).get("name") == name)
+
+
+def test_a_documents_related_documents(m, monkeypatch):
+    dock = doc_named(m, '"Dock 4 check"', "2026-03-10_RE_dock-4-check-PO-BMS-26-0112.eml")
+    explore.add(m, "t", dock, frm=DANA)
+    room = explore.find(explore.load(m, "t")[1], dock)["room"]
+    seen = {}
+
+    def look(msgs):
+        seen["r"] = results(msgs)[0]
+        return [call("found", 2, id=seen["r"]["results"][0]["id"], how="the same PO, from Harrowgate's side",
+                     bears_on_map=True)]
+    script = Script([[call("search", 1, query='"PO-BMS-26-0112"')], look, [call("done", 3, summary="-")]])
+    monkeypatch.setattr(__import__("anthropic"), "Anthropic", script)
+    w = worker.run(m, "related", "t", room, ["The missing pallet"])
+    assert w["state"] == "done" and w["found"] == 1
+    # it was given the document's own words, to find what identifies its events
+    first = script.requests[0]
+    intro = first["messages"][0]["content"]
+    assert "<document>" in intro and "PO-BMS-26-0112" in intro and "same events" in intro
+    assert "about the same events" in first["system"] and "same events" in first["tools"][2]["description"]
+    # the document itself is never a result; hits in the headers count here (a PO number in a subject)
+    assert "only_in_headers" not in seen["r"]
+    job = worker.Job(Matter(m.root), "t", room, task="related")
+    job.context()
+    out = job.search('"PO-BMS-26-0112" OR "Dock 4"')
+    assert out["results"] and dock.removeprefix("doc:") not in {job.docs[x["id"]].doc for x in out["results"]}
+    rooms = explore.load(m, "t")[1]
+    x = next(x for x in rooms[room]["exits"] if x.get("by") == worker.BY)
+    assert x["rel"] == "same events" and rooms[x["to"]]["ref"] != dock
+    assert (room, "same events", True) in explore.adjacency(rooms)[x["to"]]
+    assert explore.summary(*explore.load(m, "t"))["work"][-1]["what"] == "documents about the same events"
+
+
+def test_what_bears_on_a_question(m, monkeypatch):
+    explore.add(m, "t", "question:Who signed for the pallet?", frm=DANA, graph=False,
+                note="The carrier's receipt says TK")
+    room = explore.find(explore.load(m, "t")[1], "question:Who signed for the pallet?")["room"]
+    script = Script([[call("search", 1, query="signed OR TK")],
+                     lambda msgs: [call("found", 2, id=first_id(msgs), how="says who signed", bears_on_map=True)],
+                     [call("done", 3, summary="-")]])
+    monkeypatch.setattr(__import__("anthropic"), "Anthropic", script)
+    w = worker.run(m, "bears", "t", room)
+    assert w["found"] == 1
+    intro = script.requests[0]["messages"][0]["content"]
+    assert "The question: Who signed for the pallet?" in intro and "receipt says TK" in intro
+    rooms = explore.load(m, "t")[1]
+    x = next(x for x in rooms[room]["exits"] if x.get("by") == worker.BY)
+    assert x["rel"] == "bears on it"
+    assert (room, "bears on", True) in explore.adjacency(rooms)[x["to"]]
+
+
+def test_a_task_is_for_its_own_rooms(m, monkeypatch):
+    monkeypatch.setattr(__import__("anthropic"), "Anthropic", Script([]))
+    room = explore.find(explore.load(m, "t")[1], DANA)["room"]
+    with pytest.raises(explore.ExploreError, match="no doc room"):
+        worker.run(m, "related", "t", room)
+    with pytest.raises(ValueError, match="the tasks are"):
+        worker.run(m, "dates", "t", room)
+
+
+def test_a_privileged_document_isnt_read(m, monkeypatch):
+    dock = doc_named(m, '"Dock 4 check"', "2026-03-10_RE_dock-4-check-PO-BMS-26-0112.eml")
+    explore.add(m, "t", dock, frm=DANA)
+    annotations.write(m, "user:u", {"op": "define-tag", "tag": privscreen.PRIVILEGED})
+    annotations.write(m, "user:u", {"op": "tag", "tag": privscreen.PRIVILEGED, "target": {"doc": dock.removeprefix("doc:")}})
+    room = explore.find(explore.load(m, "t")[1], dock)["room"]
+    job = worker.Job(Matter(m.root), "t", room, task="related")
+    with pytest.raises(explore.ExploreError, match="privilege"):
+        job.context()
+
+
+def test_each_rooms_cell_offers_its_own_task(m):
+    import base64
+    dock = doc_named(m, '"Dock 4 check"', "2026-03-10_RE_dock-4-check-PO-BMS-26-0112.eml")
+    explore.add(m, "t", dock, frm=DANA)
+    explore.add(m, "t", "question:Who signed for the pallet?", frm=DANA, graph=False)
+    header, rooms = explore.load(m, "t")
+    html = base64.b64decode(explore.render(header, rooms)["index.html"]).decode()
+
+    def section(ref):
+        rid = explore.find(rooms, ref)["room"]
+        sec = html[html.index(f'data-room="{rid}"'):]
+        return sec[:sec.index("</section>")]
+    d, q, p = section(dock), section("question:Who signed for the pallet?"), section(DANA)
+    assert 'data-worker="related"' in d and 'data-work-what="documents about the same events as “' in d
+    assert 'data-worker="bears"' in q and 'data-work-one="document that bears on “Who signed for the pallet?”"' in q
+    assert 'data-worker="mentions"' in p and 'data-work-what="documents that mention Dana Okafor"' in p
