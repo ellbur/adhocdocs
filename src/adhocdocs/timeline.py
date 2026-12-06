@@ -17,11 +17,19 @@ shows, not one that happened when it was written); ``"date_from":
 "document"`` marks an item placed at its document's date as approximate.
 ``graph timeline`` makes such a list from an entity's links.
 
-Lanes are horizontal bands: the list's own groups (``analyze threads
---list`` groups by thread), or a document field (custodian, sender, kind),
-or none. Long stretches with nothing in them are cut out of the axis and
-shown as a break, so documents years apart don't spread over a mile of
-screen. Items without a date are listed after the timeline.
+Lanes: the list's own groups (``analyze threads --list`` groups by
+thread), or a document field (custodian, sender, kind), or none. Long
+stretches with nothing in them are cut out of the axis and shown as a
+break, so documents years apart don't spread over a mile of screen. Items
+without a date are listed after the timeline.
+
+Two layouts (#128), the viewer's switch between them: vertical, the
+default (a pane is often tall and narrow), where time runs down the page
+and lanes are columns, and a day with several items is drawn taller,
+so they stack under it instead of overlapping; and horizontal, where time
+runs across and lanes are bands. Each item is in the HTML once, with its
+place in both (CSS variables), so selecting and stepping work the same in
+either.
 """
 
 import base64
@@ -34,6 +42,8 @@ SCALES = {"day": 140.0, "week": 24.0, "month": 5.0, "year": 0.5}     # pixels pe
 LANES = ("group", "custodian", "from", "kind", "none")
 MAX_WIDTH = 2400        # "auto" picks the finest scale that fits in this
 CHIP_W, ROW_H, LABEL_W, BREAK_W, AXIS_H = 150, 22, 120, 56, 30
+# vertical: the date column's width, a column's, its lane label's height, a break's height
+V_AXIS_W, V_COL_W, V_HEAD_H, V_BREAK_H, V_GAP = 100, 210, 26, 34, 600
 MAX_ITEMS = 5000
 
 
@@ -157,6 +167,59 @@ def _ticks(a: date, b: date, px: float):
             d = d.replace(year=d.year + 1)
 
 
+def vertical(dated: list[dict], lane_names: list, px: float) -> dict:
+    """The vertical layout: each item's (vx, vy), the date ticks, breaks and size.
+
+    A day is at least as tall as its items, stacked in their lane's column, so a busy day pushes
+    the next one down: the distance between days is the scale's, or more where it has to be. A
+    gap of more than ``V_GAP`` pixels is cut out, as in the horizontal layout."""
+    col = {ln: V_AXIS_W + i * V_COL_W for i, ln in enumerate(lane_names)}
+    days = list(dict.fromkeys(e["date"] for e in dated))
+    count: dict = {}
+    for e in dated:
+        k = (e["date"], e["lane"])
+        e["k"] = count.get(k, 0)
+        count[k] = e["k"] + 1
+    need = {d: 0 for d in days}
+    for (d, _), n in count.items():
+        need[d] = max(need[d], n * ROW_H + 4)
+    y_of, runs, breaks = {}, [], []
+    y = end = V_HEAD_H + 8
+    prev = None
+    for d in days:
+        if prev is not None:
+            gap = (d - prev).days * px
+            if gap > V_GAP:
+                breaks.append((end, (d - prev).days))
+                y = end + V_BREAK_H
+                runs.append([d])
+            else:
+                y = max(y + gap, end)
+                runs[-1].append(d)
+        else:
+            runs.append([d])
+        y_of[d] = y
+        end = y + need[d]
+        prev = d
+    for e in dated:
+        e["vx"], e["vy"] = col[e["lane"]], y_of[e["date"]] + e["k"] * ROW_H
+
+    def at(d, run):          # a date between two of the run's days: in proportion
+        for a, b in zip(run, run[1:]):
+            if a <= d <= b:
+                return y_of[a] + (y_of[b] - y_of[a]) * (d - a).days / max(1, (b - a).days)
+        return y_of[run[0]] if d <= run[0] else y_of[run[-1]]
+    ticks, last = [], -1e9
+    for run in runs:
+        for d, text in _ticks(run[0], run[-1], px):
+            ty = at(d, run)
+            if ty - last >= 18:
+                ticks.append((ty, text))
+                last = ty
+    return {"ticks": ticks, "breaks": breaks, "width": V_AXIS_W + max(1, len(lane_names)) * V_COL_W + 10,
+            "height": end + 20, "col": col}
+
+
 def timeline_html(m, path, lanes="auto", scale="auto", title=None) -> tuple[dict, list[str], dict]:
     """(files, sequence, summary): the pane's HTML, its items' locators in
     date order, and what was shown. ``path`` is a list file, or its
@@ -198,6 +261,7 @@ def timeline_html(m, path, lanes="auto", scale="auto", title=None) -> tuple[dict
         lane_top[ln] = y
         y += max(1, len(rows_end[ln])) * ROW_H + 10
     height = y
+    v = vertical(dated, lane_names, px)
 
     out = [f"<h2>{html.escape(title or header.get('title') or 'Timeline')}</h2>"]
     span = f"{dated[0]['date']} – {dated[-1]['date']}" if dated else "no dates"
@@ -205,8 +269,12 @@ def timeline_html(m, path, lanes="auto", scale="auto", title=None) -> tuple[dict
     out.append(f'<p class="adhoc-query">{len(es)} items · {span}{lanes_note}'
                + (f" · {len(undated)} undated" if undated else "")
                + (f" · only the first {MAX_ITEMS}" if truncated else "") + "</p>")
-    out.append(f'<div class="adhoc-tl" style="width:{width:.0f}px">')
-    out.append(f'<div class="adhoc-tl-axis" style="width:{width:.0f}px;height:{AXIS_H}px">')
+    # the viewer's switch (shell.js: data-tl-orient), and the timeline in both layouts; vertical unless it's told otherwise
+    out.append('<p class="adhoc-tl-orient"><button data-tl-orient="v" title="Time runs down the page">Vertical</button>'
+               '<button data-tl-orient="h" title="Time runs across the page">Horizontal</button></p>')
+    out.append(f'<div class="adhoc-tl" data-orient="v" style="--w:{width:.0f}px;--h:{height}px;'
+               f'--vw:{v["width"]:.0f}px;--vh:{v["height"]:.0f}px">')
+    out.append(f'<div class="adhoc-tl-axis h" style="width:{width:.0f}px;height:{AXIS_H}px">')
     last = -1e9
     for (a, b), s in zip(segs, starts):
         for d, text in _ticks(a, b, px):
@@ -215,20 +283,31 @@ def timeline_html(m, path, lanes="auto", scale="auto", title=None) -> tuple[dict
                 out.append(f'<span class="adhoc-tl-tick" style="left:{x:.0f}px">{html.escape(text)}</span>')
                 last = x
     out.append("</div>")
-    out.append(f'<div class="adhoc-tl-body" style="height:{height}px">')
+    out.append('<div class="adhoc-tlv-head v">' + "".join(
+        f'<span class="adhoc-tl-lanelabel" style="left:{v["col"][ln]}px" title="{html.escape(str(ln))}">'
+        f'{"" if header["lanes"] == "none" else html.escape(str(ln))}</span>' for ln in lane_names) + "</div>")
+    out.append('<div class="adhoc-tl-body">')
     for ln in lane_names:
         h = max(1, len(rows_end[ln])) * ROW_H + 10
         label = "" if header["lanes"] == "none" else html.escape(str(ln))
-        out.append(f'<div class="adhoc-tl-lane" style="top:{lane_top[ln]}px;height:{h}px;width:{width:.0f}px">'
+        out.append(f'<div class="adhoc-tl-lane h" style="top:{lane_top[ln]}px;height:{h}px;width:{width:.0f}px">'
                    f'<span class="adhoc-tl-lanelabel" title="{label}">{label}</span></div>')
     for (a, b), (c, d), s in zip(segs, segs[1:], starts[1:]):
-        out.append(f'<div class="adhoc-tl-break" style="left:{s - BREAK_W + 4:.0f}px;height:{height}px">'
+        out.append(f'<div class="adhoc-tl-break h" style="left:{s - BREAK_W + 4:.0f}px;height:{height}px">'
                    f'<span>{_span((c - b).days)}</span></div>')
+    for i, ln in enumerate(lane_names):
+        out.append(f'<div class="adhoc-tlv-col v" style="left:{v["col"][ln] - 4}px;height:{v["height"]:.0f}px"></div>')
+    for ty, text in v["ticks"]:
+        out.append(f'<span class="adhoc-tlv-tick v" style="top:{ty:.0f}px">{html.escape(text)}</span>')
+    for by, days in v["breaks"]:
+        out.append(f'<div class="adhoc-tlv-break v" style="top:{by + 4:.0f}px;width:{v["width"]:.0f}px">'
+                   f'<span>{_span(days)}</span></div>')
     for e in dated:
         top = lane_top[e["lane"]] + 5 + e["row"] * ROW_H
         cls = f'adhoc-tl-item kind-{html.escape(e["kind"])}' + (" approx" if e["approx"] else "")
         out.append(f'<div class="{cls}" data-locator="{html.escape(e["loc"])}" '
-                   f'title="{html.escape(e["tip"])}" style="left:{e["x"]:.0f}px;top:{top}px">{html.escape(e["label"])}</div>')
+                   f'title="{html.escape(e["tip"])}" style="--x:{e["x"]:.0f}px;--y:{top}px;--vx:{e["vx"]}px;--vy:{e["vy"]:.0f}px">'
+                   f'{html.escape(e["label"])}</div>')
     out.append("</div></div>")
     if undated:
         out.append(f'<h3 class="adhoc-tl-undated-h">Undated ({len(undated)})</h3><div class="adhoc-tl-undated">')
@@ -239,5 +318,5 @@ def timeline_html(m, path, lanes="auto", scale="auto", title=None) -> tuple[dict
     files = {"index.html": base64.b64encode("\n".join(out).encode()).decode()}
     summary = {"items": len(es), "truncated": truncated, "dated": len(dated), "undated": len(undated), "lanes": header["lanes"],
                "lane_names": lane_names, "segments": [[str(a), str(b)] for a, b in segs],
-               "px_per_day": px, "width": round(width)}
+               "px_per_day": px, "width": round(width), "vertical": {"width": round(v["width"]), "height": round(v["height"])}}
     return files, [e["loc"] for e in es], summary
