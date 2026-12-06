@@ -118,6 +118,10 @@ else gets a tab, so width isn't used up as panes pile on:
   references among its neighbors, not in a third column.
 - Closing panes folds away what they leave: a split with one side left
   becomes that side, and its tabs join the tabs around it.
+- In a tall, narrow window (the panes' area 1.2 times taller than wide) a
+  split is drawn **one above the other** instead, and side by side again
+  once the area is wider than tall. Only the drawing changes: `view state`
+  still reports the split as it was made.
 
 For example, after Claude shows a page, the user opens two of its
 references, Claude shows a second page, and the user opens one of its

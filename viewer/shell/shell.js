@@ -281,6 +281,19 @@ const leafNode = (id) => ({ type: "pane", id });
 adhoc.tree = tabsNode();
 adhoc.tile = null;          // null: the root's tabs one at a time; or "split-v", "split-h", "grid" to tile them
 adhoc.focusStack = [];      // most recently focused last, for where focus goes when a pane closes
+adhoc.portrait = false;     // the panes' area is tall and narrow: side-by-side splits are drawn one above the other
+
+// A split as drawn: side by side ("v") becomes stacked ("h") in a portrait area.
+const splitDir = (node) => (adhoc.portrait && node.dir === "v" ? "h" : node.dir);
+// Portrait from 1.2 times taller than wide, back to landscape only once wider than tall,
+// so a window near square doesn't flip back and forth as it is resized.
+function checkPortrait() {
+  const r = $("#panes").getBoundingClientRect();
+  if (!r.width || !r.height) return false;
+  const was = adhoc.portrait;
+  adhoc.portrait = was ? r.height >= r.width : r.height > 1.2 * r.width;
+  return was !== adhoc.portrait;
+}
 
 // The nodes from the root down to a pane's leaf, or null.
 function pathTo(id, node = adhoc.tree, path = []) {
@@ -372,7 +385,7 @@ function renderTabs() {
   const build = (node, top = false) => {
     if (node.type === "pane") { const s = el("div", { class: "lt-slot" }); slots.set(node.id, s); return s; }
     if (node.type === "split") {
-      const box = el("div", { class: "lt-split " + node.dir });
+      const box = el("div", { class: "lt-split " + splitDir(node) });
       node.children.forEach((c, i) => {
         if (i) box.append(el("div", { class: "lt-splitter", onmousedown: (ev) => dragSplitter(ev, node, i, box) }));
         const cell = build(c);
@@ -381,7 +394,7 @@ function renderTabs() {
       });
       return box;
     }
-    const tiled = top && adhoc.tile;
+    const tiled = top && (adhoc.portrait && adhoc.tile === "split-v" ? "split-h" : adhoc.tile);
     if (top) strip(node, $("#tabs"));
     const body = el("div", { class: "lt-body" + (tiled ? " " + tiled : "") });
     node.children.forEach((c, i) => { if (tiled || i === node.active) body.append(build(c)); });
@@ -389,6 +402,7 @@ function renderTabs() {
     // a group of one shows no tab strip: the pane's own header says what it is
     return el("div", { class: "lt-tabs" }, ...(node.children.length > 1 ? [strip(node, el("div", { class: "lt-strip" }))] : []), body);
   };
+  checkPortrait();
   $("#layout").replaceChildren(build(adhoc.tree, true));
   adhoc.slots = slots;
   dockLayout();
@@ -412,11 +426,11 @@ function positionPanes() {
                                   width: `${Math.round(r.right - origin.left) - L}px`, height: `${Math.round(r.bottom - origin.top) - T}px` });
   }
 }
-new ResizeObserver(() => positionPanes()).observe($("#panes"));
+new ResizeObserver(() => (checkPortrait() ? renderTabs() : positionPanes())).observe($("#panes"));
 function dragSplitter(ev, node, i, box) {
   ev.preventDefault();
   const cells = [...box.children].filter((c) => !c.classList.contains("lt-splitter"));
-  const a = cells[i - 1], b = cells[i], horiz = node.dir === "v";
+  const a = cells[i - 1], b = cells[i], horiz = splitDir(node) === "v";
   const size = (e) => (horiz ? e.getBoundingClientRect().width : e.getBoundingClientRect().height);
   const pairPx = size(a) + size(b), pairW = node.sizes[i - 1] + node.sizes[i], startA = size(a);
   const start = horiz ? ev.clientX : ev.clientY;
