@@ -2708,13 +2708,19 @@ class WebPane {
       line = [`The agent couldn't look: ${job.error || "it stopped"} `,
               button("Try again", "start", { room: rid, task: job.task })];
     } else if (job && job.state === "done" && !sel) {
-      line = [`The agent found ${job.found} ${job.found === 1 ? "document" : "documents"} that `
-              + `${job.found === 1 ? "mentions" : "mention"} ${title}`
+      // a second look finds only what's new (#109)
+      const n = job.found, again = job.before > 0;
+      line = [(again && !n ? `The agent found no new documents that mention ${title}`
+               : `The agent found ${n}${again ? " more" : ""} ${n === 1 ? "document" : "documents"} that `
+                 + `${n === 1 ? "mentions" : "mention"} ${title}`)
               + (job.searches ? ` (${job.searches} ${job.searches === 1 ? "search" : "searches"})` : "")];
       st.title = job.summary || "";
     } else if (sel) {
+      const looked = sel.dataset.worked;
       line = ["Ask Claude about this to find more documents, or ",
-              button(`Let an agent look for documents that mention ${title}`, "start", { room: rid, task: sel.dataset.worker })];
+              button(`Let an agent look ${looked ? "again " : ""}for documents that mention ${title}`, "start",
+                     { room: rid, task: sel.dataset.worker }),
+              ...(looked ? [` (last looked ${looked})`] : [])];
     }
     if (line) { st.replaceChildren(...line.map((x) => typeof x === "string" ? d.createTextNode(x) : x)); st.classList.add("on"); }
   }
@@ -3393,7 +3399,7 @@ adhoc.workerEvent = (paneId, key, ev) => {
     else if (ev.step === "read") w.text = `reading “${ev.title}”`;
     else if (ev.step === "found") Object.assign(w, { found: ev.found, text: `found “${ev.title}”` });
   } else if (ev.type === "done")
-    Object.assign(w, { state: ev.state, found: ev.found, searches: ev.searches, summary: ev.summary });
+    Object.assign(w, { state: ev.state, found: ev.found, before: ev.before || 0, searches: ev.searches, summary: ev.summary });
   else if (ev.type === "error") Object.assign(w, { state: "failed", error: ev.error });
   else if (ev.type === "exit" && working(w))
     Object.assign(w, ev.code === 0 ? { state: "done" } : { state: "failed", error: w.error || ev.stderr || "it stopped" });

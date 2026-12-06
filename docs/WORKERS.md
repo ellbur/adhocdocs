@@ -16,9 +16,15 @@ The first and only task: **the documents that mention a person**.
 
 ## What the user sees
 
-1. In a person's room, the Documents cell has a "…" until a worker has
-   looked (even when the room is explored: its documents are the emails the
-   person sent and received, not the ones that talk *about* them).
+1. In a person's room, the Documents cell has a "…" (even when the room
+   is explored: its documents are the emails the person sent and received,
+   not the ones that talk *about* them). It stays after an agent has
+   looked: selecting it then offers **Let an agent look again** *(last
+   looked 2026-12-06)*, for when the matter has more documents (#109). What
+   the first look found is on the map, and searches leave out what's on the
+   map, so a second look finds only what's new; the agent is told it looked
+   before, and the status line says *found 2 more* or *found no new
+   documents*. The room's count is of every look.
 2. Selecting the "…" makes the status line offer both ways on: *Ask Claude
    about this to find more documents, or* **Let an agent look for
    documents that mention Dana Okafor**. The map says "an agent", not
@@ -90,8 +96,8 @@ The first and only task: **the documents that mention a person**.
     under the map's lock on a fresh copy (`explore.lock`), so neither saves
     over the other. A worker applies its finds after each turn.
   - The room records the job (`work.mentions`: running, done, stopped,
-    failed; what was searched, found, cost). The "…" goes once a job is
-    done, the viewer runs one job per room and task and at most three at
+    failed; what was searched, found in all and in the last look, cost).
+    The viewer runs one job per room and task at a time and at most three at
     once, and `view explore state` lists the work for Claude with a note
     not to redo it.
   - A job that says it's running but started ten minutes ago died (its

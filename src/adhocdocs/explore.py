@@ -640,9 +640,17 @@ def work_of(r: dict, task: str) -> dict | None:
 
 
 def can_work(r: dict, task: str) -> bool:
-    """Whether a worker could still do ``task`` in this room (it hasn't, or it stopped)."""
+    """Whether a worker could do ``task`` in this room: any time one isn't at it. Once one is done it
+    can look again (the matter may have more documents now: #109), and finds only what's new, since
+    what it found before is on the map, and searches leave that out."""
     w = work_of(r, task)
-    return r["kind"] in WORK_KINDS[task] and (not w or w.get("state") in ("stopped", "failed") or _stale(w))
+    return r["kind"] in WORK_KINDS[task] and (not w or w.get("state") != "running" or _stale(w))
+
+
+def worked(r: dict, task: str) -> str | None:
+    """The day a worker last finished ``task`` here, if one has."""
+    w = work_of(r, task) or {}
+    return (w.get("at") or "")[:10] or None if w.get("state") in ("done", "stopped") else None
 
 
 def _stale(w: dict) -> bool:
@@ -949,10 +957,14 @@ def _graph(rooms, adj, rid, exits):
         name = CELL[side].lower()
         tip = f"{CELL[side]} not looked for yet" if v is None else f"{v} more {name} in the matter"
         worker = work_ask if work_ask and side == "right" else None
+        looked = worker and worked(r, worker)
         if worker:
-            tip = ("more documents in the matter, and " if v else "") + f"{WORK[worker]} not looked for yet"
+            tip = ("more documents in the matter, and " if v else "") + (
+                f"an agent looked for {WORK[worker]} on {looked}; it can look again, for what's new"
+                if looked else f"{WORK[worker]} not looked for yet")
         parts.append(f'<a class="gn gask" href="#more-{name}" data-cell="{name}" data-more="{name}" '
                      + (f'data-worker="{worker}" ' if worker else "")
+                     + (f'data-worked="{looked}" ' if looked else "")
                      + f'title="{html.escape(tip)}: select this, then ask Claude about it'
                      + (", or let a worker look" if worker else "") + '"><span class="gt">…</span></a>')
     if r["kind"] in DATED and (r.get("dates") or ask_dates):

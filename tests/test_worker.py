@@ -102,10 +102,10 @@ def test_a_worker_adds_what_it_finds_to_the_map(m, monkeypatch, capsys):
     # every request is in the audit log
     from adhocdocs.audit import AuditLog, audit_dir
     assert sum(1 for e in AuditLog(audit_dir(m)).read() if e.get("source") == "worker") == 3
-    # Claude sees it was done, and the room no longer offers it
+    # Claude sees it was done; the room still offers it, to look again (#109)
     s = explore.summary(header, rooms)
     assert s["work"][0]["state"] == "done" and s["work"][0]["found"] == 1
-    assert not explore.can_work(r, "mentions")
+    assert explore.can_work(r, "mentions") and explore.worked(r, "mentions")
 
 
 def test_searches_leave_out_headers_known_documents_and_the_screen(m, monkeypatch):
@@ -190,7 +190,12 @@ def test_the_room_offers_a_worker_in_its_documents_cell(m):
     html = base64.b64decode(explore.render(*explore.load(m, "t"))["index.html"]).decode()
     sec = html[html.index(f'data-room="{room}"'):]
     sec = sec[:sec.index("</section>")]
-    assert 'data-worker' not in sec and "An agent found 2 documents" in sec
+    # done: it can look again (#109), and the "…" says when it last did
+    assert 'data-worker="mentions"' in sec and 'data-worked="2026-12-06"' in sec and "An agent found 2 documents" in sec
+    explore.set_work(m, "t", room, "mentions", state="running", since=explore._now())
+    html = base64.b64decode(explore.render(*explore.load(m, "t"))["index.html"]).decode()
+    sec = html[html.index(f'data-room="{room}"'):]
+    assert 'data-worked' not in sec[:sec.index("</section>")]
 
 
 def test_usage_totals_what_agents_used(m, monkeypatch):
@@ -213,3 +218,34 @@ def test_usage_totals_what_agents_used(m, monkeypatch):
     assert s["cost_usd"] == 0.3 and s["unpriced"] == 1
     page = usage.pane_html(m)
     assert "2,000,000" in page and "$0.30" in page and "not recorded" in page and "Claude Code" in page
+
+
+def test_looking_again_finds_only_whats_new(m, monkeypatch, capsys):
+    """A second look (#109): what the first found is on the map, so its searches leave it out;
+    the agent is told it looked before, and the room counts both looks."""
+    seen = {}
+
+    def find_first(msgs):
+        r = results(msgs)[0]["results"]
+        seen["first"] = r[0]["title"]
+        return [call("found", 2, id=r[0]["id"], how="names her", bears_on_map=True)]
+    room, _ = run(m, monkeypatch, Script([[call("search", 1, query="Okafor")], find_first]))
+    capsys.readouterr()
+    # the matter gets more documents: one that names her
+    ingest_paths(m, [CORPUS / "delacroix-m" / "2026-03-27_litigation-hold.eml"], "x", "c")
+    m = Matter(m.root)
+
+    def look_again(msgs):
+        r = results(msgs)[0]
+        seen["again"] = [x["title"] for x in r["results"]]
+        seen["known"] = r.get("on_the_map_already", 0)
+        return [call("found", 4, id=r["results"][0]["id"], how="names her too", bears_on_map=True)] if r["results"] else []
+    script = Script([[call("search", 3, query="Okafor")], look_again])
+    room, w = run(m, monkeypatch, script)
+    assert seen["first"] not in seen["again"] and seen["known"] >= 1
+    assert "looked before" in script.requests[0]["messages"][0]["content"]
+    found_again = 1 if seen["again"] else 0
+    assert [t[:15] for t in seen["again"]] == ["LITIGATION HOLD"], seen
+    assert w["state"] == "done" and w["found"] == 1 + found_again and w["found_last"] == found_again
+    done = [json.loads(x) for x in capsys.readouterr().out.splitlines()][-1]
+    assert done["type"] == "done" and done["before"] == 1 and done["found"] == found_again

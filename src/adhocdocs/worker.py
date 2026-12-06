@@ -163,6 +163,7 @@ class Job:
         self.summary = None
         self.started = time.monotonic()
         self.stop = False
+        self.before = 0                            # found by earlier looks (run)
 
     # -- the room and what it is about -------------------------------------------------------
 
@@ -344,7 +345,7 @@ class Job:
                     dr["note"], dr["by"] = self.finds[i], BY
                 added.append(dr["room"])
             w = r.setdefault("work", {}).setdefault("mentions", {})
-            w["found"] = len(self.finds)
+            w["found"] = self.before + len(self.finds)
             ex.save(self.m, self.map, header, rooms)
         self.applied.update(new)
         return added
@@ -392,7 +393,14 @@ class Job:
         if not key:
             raise RuntimeError("no Anthropic API key: add one in the launcher (or set ANTHROPIC_API_KEY)")
         intro = self.context()
-        ex.set_work(self.m, self.map, self.room, "mentions", state="running", since=ex._now(), found=0,
+        # looking again (#109): what was found before is on the map already, so this finds what's new;
+        # the room's count is of every look
+        prev = ex.work_of(ex.find(ex.load(self.m, self.map)[1], self.room) or {}, "mentions") or {}
+        self.before = int(prev.get("found") or 0)
+        if self.before:
+            intro += (f"\nAn agent looked before ({str(prev.get('at') or prev.get('since') or '')[:10]}) and found "
+                      f"{self.before}: they are among the documents on the map. Look for what's new.")
+        ex.set_work(self.m, self.map, self.room, "mentions", state="running", since=ex._now(), found=self.before,
                     model=self.model)
         emit(type="start", room=self.room, title=self.title, model=self.model)
         client = anthropic.Anthropic(api_key=key, max_retries=2, timeout=60)
@@ -438,10 +446,10 @@ class Job:
         finally:
             added = self.apply()
             w = ex.set_work(self.m, self.map, self.room, "mentions", state=state, at=ex._now(),
-                            found=len(self.finds), searched=self.searches, reads=self.reads,
+                            found=self.before + len(self.finds), found_last=len(self.finds), searched=self.searches, reads=self.reads,
                             summary=self.summary, cost_usd=round(self.cost(), 5), model=self.model)
             self.show()
-        emit(type="done", state=state, found=len(self.finds), searches=len(self.searches), reads=self.reads,
+        emit(type="done", state=state, found=len(self.finds), before=self.before, searches=len(self.searches), reads=self.reads,
              summary=self.summary, cost_usd=w["cost_usd"], tokens=self.usage)
         return w
 
