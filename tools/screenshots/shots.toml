@@ -57,3 +57,69 @@ steps = [
   { sh = "while read -r l; do view highlight \"$l\" --label 'Delegation clause: who decides arbitrability'; done < hits" },
   { key = "bracketright" },
 ]
+
+# Explore maps (docs/EXPLORE.md). The map a shot makes is taken away after it
+# (shoot.py), so each makes its own.
+[[shot]]
+name = "explore-room"
+caption = "An explore map: standing in a document's room, with its people, replies and attachment around it, and the document beside the map."
+steps = [
+  { view = ["explore", "new", "pallet",
+            "{doc:okafor-d/2026-03-12_proof-of-delivery.eml}",
+            "{doc:2026-03-10_RE_dock-4-check-PO-BMS-26-0112.eml}",
+            "{doc:receiving-discrepancy-report-RDR-0224-02.pdf}",
+            "--title", "The missing pallet",
+            "--note", "Harrowgate says it delivered the bolts on February 24; Bellwether says they never arrived. Start from either side's proof.",
+            "--about", "{doc:okafor-d/2026-03-12_proof-of-delivery.eml}", "Harrowgate's proof: the carrier's delivery record, signed \"TK\"",
+            "--about", "{doc:2026-03-10_RE_dock-4-check-PO-BMS-26-0112.eml}", "Bellwether's receiving supervisor: an unlabeled pallet sat in Q-3",
+            "--about", "{doc:receiving-discrepancy-report-RDR-0224-02.pdf}", "The receiving log for that pallet"] },
+  { click = { selector = ".gn", text = "Proof of delivery" } },
+  { pause = 0.6 },
+]
+
+[[shot]]
+name = "explore-person"
+caption = "A person's room after Claude explored it: what they sent and received, who they wrote to, and Claude's note on what matters here."
+steps = [
+  { view = ["explore", "new", "pallet",
+            "{doc:okafor-d/2026-03-12_proof-of-delivery.eml}",
+            "{doc:2026-03-10_RE_dock-4-check-PO-BMS-26-0112.eml}",
+            "{doc:receiving-discrepancy-report-RDR-0224-02.pdf}",
+            "--title", "The missing pallet",
+            "--note", "Harrowgate says it delivered the bolts on February 24; Bellwether says they never arrived. Start from either side's proof.",
+            "--about", "{doc:okafor-d/2026-03-12_proof-of-delivery.eml}", "Harrowgate's proof: the carrier's delivery record, signed \"TK\"",
+            "--about", "{doc:2026-03-10_RE_dock-4-check-PO-BMS-26-0112.eml}", "Bellwether's receiving supervisor: an unlabeled pallet sat in Q-3",
+            "--about", "{doc:receiving-discrepancy-report-RDR-0224-02.pdf}", "The receiving log for that pallet"] },
+  { view = ["explore", "add", "pallet", "tkettering@bellwethermarine.example", "--from", "doc-40bf5c1d1af2",
+            "--note", "Dock 4's receiving supervisor. The carrier's record is signed \"TK\", but he says the pallet came in unlabeled and went into quarantine bay Q-3."] },
+  { click = { selector = ".gn", text = "Dock 4 check" } },
+  { pause = 0.6 },
+  { click = { selector = ".gn", text = "Thomas Kettering" } },
+  { pause = 0.6 },
+]
+
+[[shot]]
+name = "explore-claude"
+caption = "After \"explore this\" on the carrier's receipt: Claude joined the receiving report to it and added the Dock 4 camera notes, marked new."
+steps = [
+  { view = ["explore", "new", "pallet",
+            "{doc:okafor-d/2026-03-12_proof-of-delivery.eml}",
+            "{doc:2026-03-10_RE_dock-4-check-PO-BMS-26-0112.eml}",
+            "{doc:receiving-discrepancy-report-RDR-0224-02.pdf}",
+            "--title", "The missing pallet",
+            "--note", "Harrowgate says it delivered the bolts on February 24; Bellwether says they never arrived. Start from either side's proof.",
+            "--about", "{doc:okafor-d/2026-03-12_proof-of-delivery.eml}", "Harrowgate's proof: the carrier's delivery record, signed \"TK\"",
+            "--about", "{doc:2026-03-10_RE_dock-4-check-PO-BMS-26-0112.eml}", "Bellwether's receiving supervisor: an unlabeled pallet sat in Q-3",
+            "--about", "{doc:receiving-discrepancy-report-RDR-0224-02.pdf}", "The receiving log for that pallet"] },
+  { click = { selector = ".gn", text = "Proof of delivery" } },
+  { pause = 0.6 },
+  { click = { selector = ".gn", text = "pod-TCF-889104" } },
+  { pause = 0.6 },
+  # what Claude does in the explore-map scenario
+  { view = ["explore", "add", "pallet", "doc-db291fffcc74", "--no-graph",
+            "--note", "Tri-County's delivery receipt: delivered to Dock 4 on 2/24/26 at 2:47 pm, print name TK, no exceptions."] },
+  { view = ["explore", "join", "pallet", "doc-db291fffcc74", "doc-2e76e6ff0768", "--rel", "says who wrote TK"] },
+  { view = ["explore", "add", "pallet", "{doc:dock4-camera-review-notes.txt}", "--from", "doc-db291fffcc74",
+            "--rel", "shows the signing", "--title", "Dock 4 camera review",
+            "--note", "14:46: José Ibáñez signs the driver's handheld. Kettering, whose initials those are, was at a forklift course in Chesapeake all afternoon."] },
+]

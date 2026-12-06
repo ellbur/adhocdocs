@@ -91,6 +91,9 @@ def main():
             log(f"[{i + 1}/{len(shots)}] {name}")
             work = tmp / "work" / name
             v = None
+            # what the shot adds to the workspace (an explore map) is taken away after it, so the
+            # next shot, and the scenarios replayed on the same matter, start from the same matter
+            before = set(m.workspace.rglob("*"))
             try:
                 v = Viewer(m, screen, tmp / "home" / name, shot.get("theme", "light"))
                 # parked out of the way (hovering changes things), and jumping, not gliding: see Pointer
@@ -115,6 +118,8 @@ def main():
             finally:
                 if v:
                     v.close()
+                for f in sorted(set(m.workspace.rglob("*")) - before, reverse=True):
+                    f.unlink() if f.is_file() or f.is_symlink() else f.rmdir()
     finally:
         screen.close()
 

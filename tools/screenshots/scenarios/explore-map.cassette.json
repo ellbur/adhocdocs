@@ -1,0 +1,192 @@
+{
+ "version": 1,
+ "claude_code": "2.1.325",
+ "model": "claude-opus-5-5",
+ "note": "Claude's side written in a development session (docs/SCREENSHOTS.md, Writing a recording); what the tools print, from scenario.py replay --direct --accept.",
+ "turns": [
+  {
+   "prompt": "Give me a map of the missing pallet dispute that I can explore.",
+   "response": {
+    "content": [
+     {
+      "type": "text",
+      "text": "I'll find the documents each side's account rests on."
+     },
+     {
+      "type": "tool_use",
+      "id": "toolu_replay_01",
+      "name": "Bash",
+      "input": {
+       "command": "search '(\"proof of delivery\" OR \"unlabeled pallet\" OR \"receiving discrepancy\" OR \"Dock 4 check\") -name:privileged' --by doc --limit 10 | jq -r 'select(.loc) | [.loc, .doc.name] | @tsv'",
+       "description": "Find the documents at the heart of the pallet dispute"
+      }
+     }
+    ],
+    "stop_reason": "tool_use",
+    "usage": {
+     "input_tokens": 9000,
+     "output_tokens": 120
+    }
+   },
+   "results": []
+  },
+  {
+   "response": {
+    "content": [
+     {
+      "type": "text",
+      "text": "Three make good starting points: Harrowgate's proof of delivery, and Bellwether's two records of what Dock 4 actually took in."
+     },
+     {
+      "type": "tool_use",
+      "id": "toolu_replay_02",
+      "name": "Bash",
+      "input": {
+       "command": "view explore new pallet doc:sha256:796fb3131510bc2aa1ade92a9962c718631cf0333b7e4afaf148b4f8f325cfa1 doc:sha256:40bf5c1d1af2cac9b2e9643075e5586a1309a169fec4f6815af6ea6b9ec2eadb doc:sha256:2e76e6ff0768caf49ecff6fe34e7808e3dadcaa4c7a6224ee9410bcf08daae8e --title 'The missing pallet' --note \"Harrowgate says it delivered the bolts on February 24; Bellwether says they never arrived. Start from either side's proof.\" --about doc:sha256:796fb3131510bc2aa1ade92a9962c718631cf0333b7e4afaf148b4f8f325cfa1 \"Harrowgate's proof: the carrier's delivery record, signed TK\" --about doc:sha256:40bf5c1d1af2cac9b2e9643075e5586a1309a169fec4f6815af6ea6b9ec2eadb \"Bellwether's receiving supervisor: nothing came in against the PO, but an unlabeled pallet sat in Q-3\" --about doc:sha256:2e76e6ff0768caf49ecff6fe34e7808e3dadcaa4c7a6224ee9410bcf08daae8e \"Dock 4's report on that unlabeled pallet\"",
+       "description": "Open an explore map with three starting points"
+      }
+     }
+    ],
+    "stop_reason": "tool_use",
+    "usage": {
+     "input_tokens": 9600,
+     "output_tokens": 260
+    }
+   },
+   "results": [
+    {
+     "tool_use_id": "toolu_replay_01",
+     "content": "doc:sha256:40bf5c1d1af2cac9b2e9643075e5586a1309a169fec4f6815af6ea6b9ec2eadb\t2026-03-10_RE_dock-4-check-PO-BMS-26-0112.eml\ndoc:sha256:057024757ac6819cd5dc5f5ecfb4b93789b38f62f7604c9043a11413fbae2583\t2026-03-17_RE_proof-of-delivery.eml\ndoc:sha256:76f6187eb6cc1e9784f38a442cd5686f2ff1b49dceb327069198a518b990613b\tdeposition-exhibits-kettering.csv\ndoc:sha256:796fb3131510bc2aa1ade92a9962c718631cf0333b7e4afaf148b4f8f325cfa1\t2026-03-12_proof-of-delivery.eml\ndoc:sha256:c96ac592ee6046444eadf6d279992dc642f24364f14d1f17ec0b68ea6c845644\t2026-02-24_delivered-PRO-0047-2219-6.eml\ndoc:sha256:dbce1b4a023e84a9d664c058d9ff3f3d68e24fdb2a37f20ac264d2107f2e24c1\tmemo-collection-bellwether-2026-03-18-rev.pdf\ndoc:sha256:2e76e6ff0768caf49ecff6fe34e7808e3dadcaa4c7a6224ee9410bcf08daae8e\treceiving-discrepancy-report-RDR-0224-02.pdf\ndoc:sha256:9b1d7cdbabb109c3cdb8b45c698fda42707cff02e37e2b655e030d2ded47371c\t2026-03-09_RE_INV-2026-0347_past-due.eml\ndoc:sha256:30291a073b08d30e606ed7e77913d3c542399eca421a35de8fb81bde91894f8b\t2026-03-09_RE_INV-2026-0347_past-due.eml\ndoc:sha256:37693ada6564a4862e8c15c639f44aad5729baa9c045d7d1ae33ff330a15827f\ttcfl-claim-letter-2026-04-10.pdf"
+    }
+   ]
+  },
+  {
+   "response": {
+    "content": [
+     {
+      "type": "text",
+      "text": "The map is open beside this chat, at its lobby:\n\n- **Proof of delivery**: Harrowgate's case, the carrier's record signed \"TK\".\n- **Dock 4 check**: Kettering's reply. Nothing came in against the PO, but an unlabeled pallet sat in quarantine bay Q-3.\n- **The receiving discrepancy report** on that pallet.\n\nClick one to step in. When something looks worth following, ask me to explore it."
+     }
+    ],
+    "stop_reason": "end_turn",
+    "usage": {
+     "input_tokens": 9900,
+     "output_tokens": 110
+    }
+   },
+   "results": [
+    {
+     "tool_use_id": "toolu_replay_02",
+     "content": "{\"map\": \"pallet\", \"pane\": \"p2\", \"preview\": \"p3\"}"
+    }
+   ]
+  },
+  {
+   "prompt": "Explore this: who actually signed for the pallet as TK?",
+   "response": {
+    "content": [
+     {
+      "type": "text",
+      "text": "Let me see where you are on the map."
+     },
+     {
+      "type": "tool_use",
+      "id": "toolu_replay_03",
+      "name": "Bash",
+      "input": {
+       "command": "view explore state pallet",
+       "description": "See which room the user is in"
+      }
+     }
+    ],
+    "stop_reason": "tool_use",
+    "usage": {
+     "input_tokens": 10400,
+     "output_tokens": 60
+    }
+   },
+   "results": []
+  },
+  {
+   "response": {
+    "content": [
+     {
+      "type": "text",
+      "text": "You're on the carrier's scanned proof of delivery. I'll look for who wrote \"TK\"."
+     },
+     {
+      "type": "tool_use",
+      "id": "toolu_replay_04",
+      "name": "Bash",
+      "input": {
+       "command": "search '\"wrote TK\" OR (handheld w/6 sign*) -name:privileged' --by doc --limit 6 | jq -r 'select(.loc) | [.loc, .doc.name, .hits[0].snippet.text] | @tsv'",
+       "description": "Find who signed the carrier's handheld"
+      }
+     }
+    ],
+    "stop_reason": "tool_use",
+    "usage": {
+     "input_tokens": 11200,
+     "output_tokens": 110
+    }
+   },
+   "results": [
+    {
+     "tool_use_id": "toolu_replay_03",
+     "content": "{\"map\": \"pallet\", \"title\": \"The missing pallet\", \"rooms\": 11, \"explored\": 4, \"described\": 4, \"here\": {\"room\": \"doc-db291fffcc74\", \"kind\": \"doc\", \"ref\": \"doc:sha256:db291fffcc7492ad53adb694d9da9eaeab9e06961950107ee7f0b79c117ba91e\", \"title\": \"pod-TCF-889104.pdf\", \"sub\": \"pdf · 2026-03-12 · okafor-d\", \"note\": null, \"explored\": false, \"exits\": [{\"room\": \"doc-796fb3131510\", \"title\": \"Proof of delivery — PRO 0047-2219-6 / INV-2026/0347\", \"kind\": \"doc\", \"rel\": \"attached to\", \"explored\": true}]}, \"path\": [{\"room\": \"lobby\", \"title\": \"The missing pallet\"}, {\"room\": \"doc-796fb3131510\", \"title\": \"Proof of delivery — PRO 0047-2219-6 / INV-2026/0347\"}, {\"room\": \"doc-db291fffcc74\", \"title\": \"pod-TCF-889104.pdf\"}], \"pane\": \"p2\"}"
+    }
+   ]
+  },
+  {
+   "response": {
+    "content": [
+     {
+      "type": "text",
+      "text": "Two records answer it. I'll put them on the map where you are."
+     },
+     {
+      "type": "tool_use",
+      "id": "toolu_replay_05",
+      "name": "Bash",
+      "input": {
+       "command": "view explore add pallet doc-db291fffcc74 --no-graph --note \"Tri-County's delivery receipt: delivered to Dock 4 on 2/24/26 at 2:47 pm, print name TK, no exceptions.\" && view explore join pallet doc-db291fffcc74 doc-2e76e6ff0768 --rel 'says who wrote TK' && view explore add pallet doc:sha256:25e5624399c38d7391969416721ff9b8356a8c62b559b0b03665b8a1f90211b9 --from doc-db291fffcc74 --rel 'shows the signing' --title 'Dock 4 camera review' --note \"14:46: José Ibáñez signs the driver's handheld. Kettering, whose initials those are, was at a forklift course in Chesapeake all afternoon.\"",
+       "description": "Describe the scan, then join the receiving report and add the camera notes"
+      }
+     }
+    ],
+    "stop_reason": "tool_use",
+    "usage": {
+     "input_tokens": 12000,
+     "output_tokens": 220
+    }
+   },
+   "results": [
+    {
+     "tool_use_id": "toolu_replay_04",
+     "content": "doc:sha256:2e76e6ff0768caf49ecff6fe34e7808e3dadcaa4c7a6224ee9410bcf08daae8e\treceiving-discrepancy-report-RDR-0224-02.pdf\t…in a hurry, would not wait for supervisor. — Driver had me sign his handheld, I wrote TK because Tom is the supervisor of record. Tom of…\ndoc:sha256:25e5624399c38d7391969416721ff9b8356a8c62b559b0b03665b8a1f90211b9\tdock4-camera-review-notes.txt\t…3 cage). 14:46:40 Driver and Jose Ibanez at podium. Jose signs handheld. 14:48:15 Truck departs. Camera D4-INT (interior) 14:…\ndoc:sha256:31ab1f6a4265792294758cf2730f5bb5ba04b6bc5e2a43f68e22e067f1a10a82\tdeposition-kettering-2026-04-28.pdf\t…er in a hurry, would not wait for supervisor. Driver had me sign his handheld, I wrote TK because Tom is the supervisor of record.\" Q. So…\ndoc:sha256:d90ba2d59320cd6c859b6daa9deb9d60cb1bf9f6273a576e58560c4db17169b3\tdock-receiving-log-2026-02.csv\t…LLET - NO PO REF - no packing list QUARANTINE Q-3 J. Ibáñez signed carrier handheld as TK (supervisor of record); see RDR-0224-02 RCV-26-0225-0…"
+    }
+   ]
+  },
+  {
+   "response": {
+    "content": [
+     {
+      "type": "text",
+      "text": "It wasn't Kettering. Two new exits from the scan:\n\n- **The receiving discrepancy report**, already on the map: José Ibáñez, a dock associate, wrote \"I wrote TK because Tom is the supervisor of record.\"\n- **Dock 4 camera review** (new): at 14:46 José signs the driver's handheld, while Kettering was at a forklift course in Chesapeake.\n\nSo the pallet did reach Dock 4. Whether it was Harrowgate's is the next question: the wrap only says \"HFS\"."
+     }
+    ],
+    "stop_reason": "end_turn",
+    "usage": {
+     "input_tokens": 12600,
+     "output_tokens": 150
+    }
+   },
+   "results": [
+    {
+     "tool_use_id": "toolu_replay_05",
+     "content": "{\"room\": \"doc-db291fffcc74\", \"title\": \"pod-TCF-889104.pdf\", \"explored\": false, \"exits_added\": 0, \"new_rooms\": [], \"pane\": \"p2\"}\n{\"from\": \"doc-db291fffcc74\", \"to\": \"doc-2e76e6ff0768\", \"rel\": \"says who wrote TK\", \"pane\": \"p2\"}\n{\"room\": \"doc-25e5624399c3\", \"title\": \"Dock 4 camera review\", \"explored\": true, \"exits_added\": 0, \"new_rooms\": [\"doc-25e5624399c3\"], \"pane\": \"p2\"}"
+    }
+   ]
+  }
+ ]
+}
