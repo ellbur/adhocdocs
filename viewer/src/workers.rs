@@ -20,7 +20,7 @@ use tao::event_loop::EventLoopProxy;
 use crate::UserEvent;
 
 pub const MAX: usize = 3;
-const TASKS: &[&str] = &["mentions", "related", "bears"];
+const TASKS: &[&str] = &["mentions", "related", "bears", "near"];
 
 /// key ("map/room/task") -> the worker's process ID
 #[derive(Clone, Default)]
@@ -39,6 +39,14 @@ impl Workers {
         if !TASKS.contains(&task.as_str()) {
             return json!({"error": format!("no worker task {}", task)});
         }
+        // near: the day on the room's timeline (YYYY-MM-DD), and the last of a range
+        let day = |k: &str| arg(req, k).filter(|s| s.len() == 10 && s.chars().all(|c| c.is_ascii_digit() || c == '-'));
+        let (date, until) = (day("date"), day("until"));
+        if (task == "near") != date.is_some() {
+            return json!({"error": "a date is for the near task, and it needs one"});
+        }
+        let dates: Vec<String> = date.iter().map(|d| vec!["--date".to_string(), d.clone()])
+            .chain(until.iter().map(|u| vec!["--until".to_string(), u.clone()])).flatten().collect();
         let key = format!("{}/{}/{}", map, room, task);
         let mut running = self.0.lock().unwrap();
         if running.contains_key(&key) {
@@ -59,7 +67,9 @@ impl Workers {
         }
         let child = command
             .args(rest)
-            .args(["--matter", &root.to_string_lossy(), "worker", &task, &map, &room, "--path"])
+            .args(["--matter", &root.to_string_lossy(), "worker", &task, &map, &room])
+            .args(&dates)
+            .arg("--path")
             .args(&path)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
