@@ -1,6 +1,6 @@
 # Workers: Small Agents Started From the Map
 
-*Status: a first version, one task ([`worker.py`](../src/adhocdocs/worker.py),
+*Status: a first version, three tasks ([`worker.py`](../src/adhocdocs/worker.py),
 [`workers.rs`](../viewer/src/workers.rs), the map's worker UI in
 [`shell.js`](../viewer/shell/shell.js)). See [Open questions](#open-questions).*
 
@@ -12,7 +12,19 @@ small, cheap agent (Claude Haiku) that does one such job for one room,
 started by a click on the map, while the user carries on walking. What it
 finds goes onto the map, where the user and Claude both see it.
 
-The first and only task: **the documents that mention a person**.
+A worker fills a room's Documents "…", with one task for each kind of room:
+
+| Room | Task | It looks for | Joined as (from the room / from the document) |
+|---|---|---|---|
+| a person or an entity | `mentions` | the documents that mention them: not the emails they sent or received, which the room has, but the ones that talk *about* them | "names them" / "named" |
+| a document | `related` | the documents about the same events: the same order, shipment or incident, told from another side (a log entry, a report, a later letter), beyond the document's own thread, which the room has | "same events" |
+| a question or an issue | `bears` | the documents that bear on it, whichever way they point | "bears on it" / "bears on" |
+
+Each task has its own prompt and its own context (below); the harness,
+the tools, the limits and the privilege screen are the same. The examples
+below are a person's room; the others read the same, with their own words
+("Let an agent look for documents about the same events as “Proof of
+delivery …”").
 
 ## What the user sees
 
@@ -73,23 +85,31 @@ The first and only task: **the documents that mention a person**.
   gateway uses; it never reaches the container.
 - **Its own tools, nothing else.** A worker has no shell and no files: it
   has four tools that are functions in its own process.
-  - `search(query)`: the matter's keyword search. It leaves out hits only
-    in email headers (the room has those), documents already joined to the
-    room, and copies of a document already shown (same text). It holds
+  - `search(query)`: the matter's keyword search. It leaves out documents
+    already joined to the room (and, in a document's room, the document
+    itself), and copies of a document already shown (same text). Looking
+    for mentions, it also leaves out hits only in email headers (the room
+    has those); the other tasks keep them, since a PO number in a subject
+    line is just what they look for. It holds
     back documents the privilege screen holds, counting them without even
     a snippet. It shows 15 at most, newest first, as `d1`, `d2`… so the
     model can't make up a document.
   - `read(id)`: the words around the hits in one document (2,400
     characters at most).
-  - `found(id, how, bears_on_map)`: record it. At most three that don't
+  - `found(id, how, bears_on_map)`: record it, with the task's relation. At most three that don't
     bear on what the map is about. A minor person's twelve finds were all
     potluck lists and calendar invites before this rule; now it's the three
     that say most about who they are.
   - `done(summary)`.
-- **Context, and only that.** The person (name, addresses, Claude's note
-  on them), what the map is about (its title and the note on its start),
+- **Context, and only that.** The room: a person's name, addresses and
+  Claude's note on them; a document's title, Claude's note and the first
+  3,000 characters of its text (what identifies its events, such as a PO
+  number, is in the words; a document the privilege screen holds is never
+  sent, and the job says why it can't start); a question's or issue's
+  words and Claude's note. Also the rooms next to it on the map that aren't
+  documents, what the map is about (its title and the note on its start),
   the titles of the rooms the user walked through to get here, and how many
-  documents are next to them already. Not the conversation with Claude: the
+  documents are next to it already. Not the conversation with Claude: the
   map and the path are how the worker learns what the user is after, and
   they are what Claude made the map for.
 - **Small and bounded.** Claude Haiku 5.5, effort low; 10 turns, 8
@@ -101,7 +121,7 @@ The first and only task: **the documents that mention a person**.
   - Every change to a map, by Claude (`view explore`) or a worker, is made
     under the map's lock on a fresh copy (`explore.lock`), so neither saves
     over the other. A worker applies its finds after each turn.
-  - The room records the job (`work.mentions`: running, done, stopped,
+  - The room records the job (`work.mentions`, `work.related`…: running, done, stopped,
     failed; what was searched, found in all and in the last look, cost).
     The viewer runs one job per room and task at a time and at most three at
     once, and `view explore state` lists the work for Claude with a note
@@ -147,9 +167,11 @@ The first and only task: **the documents that mention a person**.
 ## Open questions
 
 - **More tasks.** The same harness fits other search jobs: the documents
-  near a date, the replies and forwards of a document beyond its thread,
-  the people in a search's documents. Each needs its own prompt and its own
-  "…".
+  near a date (a "…" on the dates cell), the people in a search's
+  documents (its People cell). A task is a row of `TASKS` in
+  [`explore.py`](../src/adhocdocs/explore.py) (its rooms, relation and
+  words) and one in `worker.py` (its prompt and context); the viewer
+  takes its words from the "…".
 - **Judgment drift.** Haiku decides "bears on the map" from a title and a
   note; it is sometimes generous (an unrelated supplier's email because the
   person signs it). The cap keeps the cost small, and the note says why each

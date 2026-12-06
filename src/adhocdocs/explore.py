@@ -596,7 +596,7 @@ INVERSE = {"sent": "from", "from": "sent", "received": "to", "to": "received", "
            "replied to": "reply", "attachment": "attached to", "attached to": "attachment", "quoted": "quotes it",
            "quotes it": "quoted", "found": "found by", "evidence": "rests on it", "rests on this": "evidence",
            "filed under": "filed here", "filed here": "filed under", "email address": "is", "is": "email address",
-           "names them": "named", "named": "names them"}
+           "names them": "named", "named": "names them", "bears on it": "bears on", "bears on": "bears on it"}
 
 
 def inverse(rel: str | None) -> str | None:
@@ -631,8 +631,29 @@ def _read_both_ways(by) -> bool:
 
 # -- work done by the viewer's workers (worker.py) --------------------------------------------------
 
-WORK = {"mentions": "documents that mention them"}
-WORK_KINDS = {"mentions": ("person", "entity")}
+# Each task: the rooms it is for, the relation it joins what it finds by (read from the room), and how
+# to say what it looks for: of the room ("them", "it"), and of the room by name ({t}), one and many.
+# Every task fills the room's Documents cell, where its "…" is.
+TASKS = {
+    "mentions": {"kinds": ("person", "entity"), "rel": "names them",
+                 "short": ("document that mentions them", "documents that mention them"),
+                 "long": ("document that mentions {t}", "documents that mention {t}")},
+    "related": {"kinds": ("doc",), "rel": "same events",
+                "short": ("document about the same events", "documents about the same events"),
+                "long": ("document about the same events as “{t}”", "documents about the same events as “{t}”")},
+    "bears": {"kinds": ("question", "issue"), "rel": "bears on it",
+              "short": ("document that bears on it", "documents that bear on it"),
+              "long": ("document that bears on “{t}”", "documents that bear on “{t}”")},
+}
+WORK = {t: x["short"][1] for t, x in TASKS.items()}
+WORK_KINDS = {t: x["kinds"] for t, x in TASKS.items()}
+
+
+def work_words(task: str, title: str, n: int | None = None) -> str:
+    """What ``task`` looks for, in a room called ``title``: "documents that mention Dana Okafor"."""
+    one, many = TASKS[task]["long"]
+    t = title if len(title) <= 48 else title[:47].rstrip() + "…"
+    return (one if n == 1 else many).format(t=t)
 
 
 def work_of(r: dict, task: str) -> dict | None:
@@ -945,7 +966,7 @@ def _graph(rooms, adj, rid, exits):
                                    else {k: v for k, v in (r.get("more") or {}).items() if v and (k in SIDE_MAX)})
     # a worker could look for more here, or is looking (its "…" is where the viewer shows it working)
     work_ask = next((t for t in WORK if can_work(r, t) or (work_of(r, t) or {}).get("state") == "running"), None)
-    if work_ask and r["explored"]:
+    if work_ask:
         asks.setdefault("right", None)
     ask_dates = "dates" in asks or (r["kind"] == "issue" and not r.get("dates"))
     asks.pop("dates", None)
@@ -963,7 +984,8 @@ def _graph(rooms, adj, rid, exits):
                 f"an agent looked for {WORK[worker]} on {looked}; it can look again, for what's new"
                 if looked else f"{WORK[worker]} not looked for yet")
         parts.append(f'<a class="gn gask" href="#more-{name}" data-cell="{name}" data-more="{name}" '
-                     + (f'data-worker="{worker}" ' if worker else "")
+                     + (f'data-worker="{worker}" data-work-what="{html.escape(work_words(worker, r["title"]))}" '
+                        f'data-work-one="{html.escape(work_words(worker, r["title"], 1))}" ' if worker else "")
                      + (f'data-worked="{looked}" ' if looked else "")
                      + f'title="{html.escape(tip)}: select this, then ask Claude about it'
                      + (", or double-click to let an agent look" if worker else "") + '"><span class="gt">…</span></a>')
@@ -994,9 +1016,10 @@ def _work_line(r: dict) -> str:
     out = []
     for t, w in (r.get("work") or {}).items():
         n = w.get("found", 0)
+        if t not in TASKS:
+            continue
         if w.get("state") == "done":
-            out.append(f"An agent found {n} {'document' if n == 1 else 'documents'} that "
-                       f"{'mentions' if n == 1 else 'mention'} them" + (f" ({w['at'][:10]})" if w.get("at") else ""))
+            out.append(f"An agent found {n} {TASKS[t]['short'][n != 1]}" + (f" ({w['at'][:10]})" if w.get("at") else ""))
         elif w.get("state") == "stopped":
             out.append(f"An agent was stopped looking for {WORK.get(t, t)} ({n} found)")
     return " · ".join(out)

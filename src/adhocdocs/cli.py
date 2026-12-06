@@ -202,8 +202,9 @@ def adhoc(argv=None):
     s = sub.add_parser("annotate-as-user", help=argparse.SUPPRESS)
     s.add_argument("--user", required=True)
     s = sub.add_parser("worker", help="run a worker on an explore map (the viewer starts these): "
-                                      "Claude Haiku looking for documents that mention a person")
-    s.add_argument("task", choices=["mentions"])
+                                      "Claude Haiku looking for documents that mention a person, "
+                                      "are about the same events as a document, or bear on a question")
+    s.add_argument("task", choices=["mentions", "related", "bears"])
     s.add_argument("map")
     s.add_argument("room")
     s.add_argument("--path", nargs="*", default=[], help="titles of the rooms the user came through")
@@ -3224,10 +3225,12 @@ the map in the viewer, one room at a time. Don't map everything up front:
   view explore go NAME ROOM                       take the user there, when they ask you to
   view explore show NAME | ls
 
-The user can also hand a person's Documents "…" to a worker (Claude Haiku,
-in the viewer), which joins the documents that mention them to the room
-("names them", by worker:haiku). `state` lists the workers' jobs: don't
-redo one that is done or running.
+The user can also hand a room's Documents "…" to a worker (Claude Haiku,
+in the viewer), which joins what it finds to the room, by worker:haiku: in
+a person's room the documents that mention them ("names them"), in a
+document's the documents about the same events ("same events"), in a
+question's or an issue's the documents that bear on it ("bears on it").
+`state` lists the workers' jobs: don't redo one that is done or running.
 
 Each change shows again in the pane already showing the map, keeping the
 user's place; new exits are marked for them. Answer "explore this" in the
