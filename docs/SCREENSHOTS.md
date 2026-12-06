@@ -186,6 +186,11 @@ A scenario file is its steps (above) with `prompt` steps among them:
 ```toml
 caption = "Asking Claude for documents on a topic: a list beside the chat."
 
+[screen]
+size = [1600, 1000]
+chat = 0.34        # the chat's share of the width (the splitter is dragged there before the video
+                   # starts, so the viewer has more room than its usual 44%); 0 leaves it
+
 [pace]
 think = 1.2        # seconds before an answer starts
 cps = 180          # characters a second, for Claude's text
