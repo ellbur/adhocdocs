@@ -349,12 +349,20 @@ class Job:
         return added
 
     def show(self):
-        """The map again in the pane showing it, if the viewer is running."""
+        """The map again in the pane showing it, if the viewer is running.
+
+        Failing is a bug, or the viewer closed mid-job (the map has what was
+        found, for next time): either way, only for the log. The viewer copies
+        a worker's stderr to its own (run/viewer.log); not to the model, not
+        to the user."""
         from .cli import _explore_show
         try:
-            _explore_show(self.m, self.map)
-        except Exception as e:                 # the viewer closed: the map has it, for next time
-            emit(type="note", note=f"not shown: {e}")
+            r = _explore_show(self.m, self.map)
+            err = r.get("note") if isinstance(r, dict) else None    # _explore_show's "the viewer isn't running"
+        except Exception as e:
+            err = f"{type(e).__name__}: {e}"
+        if err:
+            print(f"worker {self.map}/{self.room}: map not redrawn: {err}", file=sys.stderr, flush=True)
 
     # -- the loop --------------------------------------------------------------------------------
 
