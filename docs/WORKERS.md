@@ -29,6 +29,12 @@ The first and only task: **the documents that mention a person**.
    about this to find more documents, or* **Let an agent look for
    documents that mention Dana Okafor**. The map says "an agent", not
    which model: the user needn't care (#107).
+   Two shortcuts (#110): **double-click** the "…" to start one at once,
+   or **right-click** it, the room's own card, or a neighbour's node for a
+   menu: *Let an agent look for documents that mention …* (or *Stop*, while
+   one is at it), and what a click would do. From a neighbour's node it
+   starts one for that person without walking there; how it ends is a
+   toast, since that room's status line isn't on screen.
 3. Clicking the button starts it. The "…" becomes a spinning ring with a
    count of what's been found; the status line says what it's doing
    (*searching Okafor AND pallet*, *reading "Cycle count results"*, *found

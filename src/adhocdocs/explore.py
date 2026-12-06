@@ -966,7 +966,7 @@ def _graph(rooms, adj, rid, exits):
                      + (f'data-worker="{worker}" ' if worker else "")
                      + (f'data-worked="{looked}" ' if looked else "")
                      + f'title="{html.escape(tip)}: select this, then ask Claude about it'
-                     + (", or let a worker look" if worker else "") + '"><span class="gt">…</span></a>')
+                     + (", or double-click to let an agent look" if worker else "") + '"><span class="gt">…</span></a>')
     if r["kind"] in DATED and (r.get("dates") or ask_dates):
         parts.append(_timeline(r, TL_W, ask_dates))
     kind = {"lobby": "map", "doc": "document"}.get(r["kind"], r["kind"])
