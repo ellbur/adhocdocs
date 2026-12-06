@@ -19,6 +19,7 @@ A worker fills a room's Documents "…", with one task for each kind of room:
 | a person or an entity | `mentions` | the documents that mention them: not the emails they sent or received, which the room has, but the ones that talk *about* them; filed in [clusters](#clusters) | "mention them" / "mentioned" (the cluster), "in it" / "in" (its documents) |
 | a document | `related` | the documents about the same events: the same order, shipment or incident, told from another side (a log entry, a report, a later letter), beyond the document's own thread, which the room has | "same events" |
 | a question or an issue | `bears` | the documents that bear on it, whichever way they point | "bears on it" / "bears on" |
+| a date on a document's or an issue's timeline | `near` | the documents from around the date: what happened then; filed in [clusters](#clusters) | "near it" / "near" (the cluster), "in it" / "in" (its documents) |
 
 Each task has its own prompt and its own context (below); the harness,
 the tools, the limits and the privilege screen are the same. The examples
@@ -81,6 +82,34 @@ to go further. "Explore this" in Other makes Other *this*, and Claude can
 split it by topic (`view explore add`) without the worker being asked to
 judge what topics are useful. A second look leaves out what earlier looks
 filed, and adds to the same clusters.
+
+## Around a date
+
+A date on a room's timeline can be handed to a worker too: select it and
+the status line offers "Let an agent look for documents near Feb 24,
+2026" (or right-click it, or double-click it). While it works, the date
+has a spinning ring. A week in a real matter has hundreds of documents,
+so this is where clusters matter most, and where the code does most:
+
+- **The code finds the candidates.** The documents dated within three
+  days of the date (or of a range's ends), and those whose text mentions
+  a day in that window, from the dates index (`near_docs`): "2/24" is
+  read against the document's own date, or, in an undated one, the
+  window's year. The worker's `search` looks only among these, and an
+  empty query lists them, nearest first, each saying where it mentions
+  the day (`mentions`); `read` shows the words around that mention.
+- **The clusters:** one for the room whose timeline it is ("This
+  document"), one for each issue or question next to it, and Other: what
+  else happened then. They are joined to the room ("near it") and drawn
+  in its Documents cell as groups headed with the day ("Feb 24 · This
+  document", "Feb 24 · Who signed for the pallet as TK?").
+- **One date at a time** for a room: its `work.near` records which.
+
+Real runs on the corpus, Feb 24 on the receiving discrepancy report (47
+candidates): the Dock 4 log, the carrier's POD, the shift roster,
+Kettering's emails and deposition filed under the report or the
+question; the litigation hold and the carrier's claim letter as Other.
+$0.007–0.008 a job.
 
 ## What the user sees
 
@@ -226,15 +255,17 @@ filed, and adds to the same clusters.
 
 ## Open questions
 
-- **More tasks.** The same harness fits other search jobs: the documents
-  near a date (a "…" on the dates cell), the people in a search's
-  documents (its People cell). A task is a row of `TASKS` in
+- **More tasks.** The same harness fits other search jobs: the people in
+  a search's documents (its People cell). A task is a row of `TASKS` in
   [`explore.py`](../src/adhocdocs/explore.py) (its rooms, relation and
   words) and one in `worker.py` (its prompt and context); the viewer
   takes its words from the "…".
-- **Clusters for the other tasks.** A date's documents (the next task)
-  will want the same: its focus is the room whose timeline holds it. A
-  question's own documents are already one focus.
+- **Clusters for the other tasks.** A document's related documents might
+  want them too. A question's own documents are already one focus.
+- **Dates the detector misses.** "2/24 2:47pm" isn't read as a date (the
+  time glued on), so a note saying only that isn't a candidate. Searching
+  the whole matter for the day's words would catch it, at the cost of the
+  window's precision.
 - **Judgment drift.** Haiku decides which focus a document bears on, or
   whether it bears on the map, from a title and a note; it is sometimes generous (an unrelated supplier's email because the
   person signs it). The cap keeps the cost small, and the note says why each

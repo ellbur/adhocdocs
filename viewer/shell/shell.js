@@ -2900,6 +2900,9 @@ class WebPane {
     const busy = new Set(atWork.map((w) => w.room));
     for (const a of sec.querySelectorAll('a.gn[href^="#room-"], a.gsc'))
       a.classList.toggle("busy", busy.has(a.getAttribute("href").slice(6)));
+    const nearJob = WORK.get(workKey(map, rid, "near"));
+    for (const a of sec.querySelectorAll("a.gtick[data-worker], a.gspan[data-worker]"))
+      a.classList.toggle("working", !!nearJob && working(nearJob) && nearJob.date === a.dataset.from);
     for (const a of sec.querySelectorAll("a.gask[data-worker]")) {
       const w = WORK.get(workKey(map, rid, a.dataset.worker)), on = !!w && working(w);
       if (w && !w.what) Object.assign(w, { what: a.dataset.workWhat, one: a.dataset.workOne });  // a job from before a reload
@@ -2919,6 +2922,7 @@ class WebPane {
     st.title = "";
     const job = jobs.find((w) => w.room === rid);
     const sel = this.roomMore && $("a.gask.ex-sel[data-worker]", sec);
+    const dsel = this.roomDate?.el?.dataset.worker ? nearWork(this.roomDate.el) : null;
     const button = (text, act, extra = {}) => {
       const b = d.createElement("button");
       b.textContent = text;
@@ -2932,6 +2936,9 @@ class WebPane {
     } else if (job && job.state === "failed") {
       line = [`The agent couldn't look: ${job.error || "it stopped"} `,
               button("Try again", "start", { room: rid, task: job.task })];
+    } else if (dsel) {
+      line = [`Ask Claude about this to see what happened around ${dsel.day}, or `,
+              button(`Let an agent look for ${dsel.what}`, "start", { room: rid, task: "near", date: dsel.date, until: dsel.until })];
     } else if (job && job.state === "done" && !sel) {
       // a second look finds only what's new (#109)
       const n = job.found, again = job.before > 0;
@@ -2951,6 +2958,15 @@ class WebPane {
   // The right-click menu on a map (#110): on a "…" an agent could fill, the room's own card, or a
   // neighbour's node, an agent for that room (or Stop, while one is at it); and what a click would do.
   roomMenu(t) {
+    const tick = t.closest("a.gtick[data-worker], a.gspan[data-worker]");
+    if (tick) {
+      const rid = this.roomSection(this.room)?.dataset.of || this.room, nw = nearWork(tick);
+      const job = WORK.get(workKey(this.rooms.dataset.map, rid, "near"));
+      return [job && working(job)
+        ? { label: `Stop the agent looking for ${workWhat(job)}`, onclick: () => post({ type: "worker-stop", pane: this.id, key: job.key }) }
+        : { label: `Let an agent look for ${nw.what}`, hint: "double-click", onclick: () => this.startWork(rid, "near", nw) },
+        { label: this.roomDate?.el === tick ? "Unselect" : `Select: ask Claude about ${nw.day}`, onclick: () => tick.click() }];
+    }
     const ask = t.closest("a.gask"), node = !ask && t.closest('a.gn[href^="#room-"]'), card = !ask && !node && t.closest(".gc");
     if (!ask && !node && !card) return null;
     const here = this.roomSection(this.room), rid = here?.dataset.of || this.room;
@@ -2972,15 +2988,18 @@ class WebPane {
     if (node && room !== rid) items.push({ label: `Go to ${this.roomSection(room)?.dataset.title || "it"}`, onclick: () => this.showRoom(room) });
     return items.length ? items : null;
   }
-  startWork(room, task) {
+  // near: `date` is nearWork's (a date on the timeline); the others' words are on their "…"
+  startWork(room, task, date = null) {
     const sec = this.roomSection(room), map = this.rooms.dataset.map, key = workKey(map, room, task);
-    if (WORK.get(key) && working(WORK.get(key))) return;
+    if (WORK.get(key) && working(WORK.get(key))) return toast("An agent is at work here already");
     const title = (id) => this.roomSection(id)?.dataset.title || id;
     const ask = sec?.querySelector(`a.gask[data-worker="${task}"]`);
     WORK.set(key, { key, map, room, task, pane: this.id, title: sec?.dataset.title || room,
-                    what: ask?.dataset.workWhat, one: ask?.dataset.workOne, state: "starting", found: 0, text: "starting" });
+                    what: date ? date.what : ask?.dataset.workWhat, one: date ? date.one : ask?.dataset.workOne,
+                    ...(date ? { date: date.date } : {}), state: "starting", found: 0, text: "starting" });
     this.roomMore = null;
-    post({ type: "worker-start", pane: this.id, task, map, room, path: [...this.roomBack.slice(-5), room].map(title) });
+    post({ type: "worker-start", pane: this.id, task, map, room, path: [...this.roomBack.slice(-5), room].map(title),
+           ...(date ? { date: date.date, until: date.until } : {}) });
     redrawWork();
   }
   exploreState() {
@@ -3028,7 +3047,8 @@ class WebPane {
       if (act) {
         ev.preventDefault();
         if (act.dataset.workAct === "stop") post({ type: "worker-stop", pane: this.id, key: act.dataset.key });
-        else this.startWork(act.dataset.room, act.dataset.task);
+        else this.startWork(act.dataset.room, act.dataset.task,
+                            act.dataset.date ? { ...nearWork({ dataset: { from: act.dataset.date, until: act.dataset.until } }) } : null);
         return;
       }
       if (this.rooms && ev.target.closest("[data-work-go]")) {
@@ -3095,6 +3115,14 @@ class WebPane {
     });
     d.addEventListener("dblclick", (ev) => {
       // a "…" an agent could fill: double-click starts one (#110)
+      const tick = this.rooms && ev.target.closest("a.gtick[data-worker], a.gspan[data-worker]");
+      if (tick) {                     // a date: an agent for the documents near it
+        ev.preventDefault();
+        const rid = this.roomSection(this.room)?.dataset.of || this.room;
+        const job = WORK.get(workKey(this.rooms.dataset.map, rid, "near"));
+        if (!job || !working(job)) this.startWork(rid, "near", nearWork(tick));
+        return;
+      }
       const ask = this.rooms && ev.target.closest("a.gask[data-worker]");
       if (ask) {
         ev.preventDefault();
@@ -3682,6 +3710,12 @@ const WORK = new Map();          // "map/room/task" -> {key, map, room, task, ti
 // "…" that offers it says (data-work-what, data-work-one: explore.py's work_words); "documents" if unknown.
 const workWhat = (w, n) => (n === 1 ? w?.one : w?.what) || (n === 1 ? "document" : "documents");
 const workKey = (map, room, task) => `${map}/${room}/${task}`;
+// A date on a room's timeline, handed to a worker (task "near"): what it looks for, and the date it needs
+const dayWords = (d) => new Date(d + "T12:00:00").toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
+function nearWork(el) {
+  const { from, until } = el.dataset, day = until && until !== from ? `${dayWords(from)} – ${dayWords(until)}` : dayWords(from);
+  return { date: from, until: until || from, day, what: `documents near ${day}`, one: `document near ${day}` };
+}
 const working = (w) => w.state === "starting" || w.state === "running";
 function redrawWork() {
   for (const p of adhoc.panes) if (p.rooms && p.room) p.drawRoomChrome(p.roomSection(p.room));
