@@ -2992,7 +2992,7 @@ class HomePane {
         this.ask("What are the key events, in order?"),
         this.ask("Which documents matter most, and why?")) : "");
 
-    const all = [this.documents(d), this.entities(o.entities, d), this.people(o.people, d), this.pages(o.pages), this.lists(o.lists), this.published(o.published),
+    const all = [this.documents(d), this.entities(o.entities, d), this.people(o.people, d), this.pages(o.pages), this.lists(o.lists), this.maps(o.maps || []), this.published(o.published),
                  this.tags(ann), this.productions(o.productions, o.exhibits)].filter(Boolean);
     const later = all.filter((c) => c.later), cards = all.filter((c) => !c.later);
     if (later.length) cards.push(el("section", { class: "card later" }, el("h2", {}, "Not started yet"),
@@ -3073,6 +3073,17 @@ class HomePane {
         [x.key_set ? "key set" : "", plural(x.items, "item"), fmtAgo(x.modified)].filter(Boolean).join(" · "),
         () => openPane("list", "workspace/" + x.file, this), x.question || x.query || x.file))),
       this.more(lists.length, RECENT_ROWS, "list", "List the saved lists and key sets"));
+  }
+
+  // explore maps (docs/EXPLORE.md): a click opens one at its lobby
+  maps(maps) {
+    if (!maps.length) return this.later("Maps", "a map to explore the documents from, room by room",
+      "Make me an explore map, starting from …");
+    return this.section("Maps", maps.length,
+      el("ul", { class: "rows" }, ...maps.slice(0, RECENT_ROWS).map((x) => this.row(x.title || x.name,
+        [plural(x.rooms, "room"), fmtAgo(x.modified)].filter(Boolean).join(" · "),
+        () => openPane("map", x.name, this), x.name))),
+      this.more(maps.length, RECENT_ROWS, "map", "List the explore maps"));
   }
 
   // work product published from any installation of this matter (docs/SYNC.md)
@@ -3448,6 +3459,9 @@ async function refreshAnnotations() {
 const openWaiting = new Map();
 let openSeq = 0;
 function openPane(what, ref, from) {
+  // a map already open somewhere is brought forward, not drawn twice
+  const open = what === "map" && adhoc.panes.find((p) => p.rooms?.dataset.map === ref);
+  if (open) { reveal(open.id); focus(open.id); return; }
   const id = ++openSeq;
   openWaiting.set(id, from?.id);
   toast("Opening…");

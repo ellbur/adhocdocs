@@ -89,8 +89,9 @@ what can be done with it, and how far along it is:
   most mentioned first.
 - **Email correspondents**, from the From, To and Cc lines.
 - **Work product** in the workspace: pages (`*.md`, with their quotation
-  counts), lists and key sets (`*.list.jsonl`), productions and exhibit
-  sets.
+  counts), lists and key sets (`*.list.jsonl`), explore maps
+  (`explore/*.map.jsonl`, with their room counts; [EXPLORE.md](EXPLORE.md)),
+  productions and exhibit sets.
 - **Published** work: pages and lists published from any installation of
   the matter (`work/`, [SYNC.md](SYNC.md)), and whether any are forked.
 - **Tags** with how often each is used and by whom, and the latest notes.
@@ -106,7 +107,8 @@ for pasting into Claude's prompt: the viewer still starts nothing.
 
 **A row opens what it names**, without asking Claude (#111): a document,
 a page, a list or key set, published work, a tag's documents, a kind's
-or a custodian's (the counts under Documents), every document ("open them
+or a custodian's (the counts under Documents), an explore map (at its
+lobby; one already open is brought forward), every document ("open them
 all, by date"), or the documents that mention a name the entities index
 suggested. The viewer runs `adhoc open-pane WHAT REF` on the host
 ([`view.py`](../src/adhocdocs/view.py) `pane_for`), which draws it as
