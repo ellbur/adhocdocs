@@ -3761,10 +3761,73 @@ function nearWork(el) {
 }
 // queued: started while every agent was busy (workers.rs: MAX at once); it starts when one finishes
 const working = (w) => w.state === "starting" || w.state === "queued" || w.state === "running";
+
+// -- a name looked up for its card (#135): an agent (worker.py: lookup) finds who or what it is --------
+// Started from the card, one name at a time. Looking a name up adds it to the entity list (a name the
+// user asked about is worth noticing again); the agent writes its summary and evidence there. While it
+// works, the name is marked busy wherever it is in an open document; when it's done, the marks flash.
+const LOOKUP = new Map();        // entity -> {key, pane, name, state, text}
+const JUST_LOOKED = new Set();   // entities whose marks flash, a moment after their lookup ends
+const lookupKey = (id) => `@entity/${id}/lookup`;
+const lookingUp = (id) => { const l = LOOKUP.get(id); return !!l && working(l); };
+function redrawMarks() {
+  for (const p of adhoc.panes) if (p.kind === "document" && p.info) p.drawBoxes?.();
+  entityCard.refresh();
+}
+async function lookUp(pane, x) {
+  let id = x.known ? x.entities[0] : null;
+  if (!id) {
+    // a suggestion: added to the entity list first, as the user's, named as `e` would name it
+    const name = x.kind === "person" ? x.form.replace(/^(?:Mr|Mrs|Ms|Dr|Judge|Justice)\.?\s+/, "") : x.form;
+    const kind = ENTITY_KIND[x.kind] ? x.kind : "other";
+    const same = (adhoc.annotations.entities || []).find((e) => e.name.toLowerCase() === name.toLowerCase() && e.kind === kind);
+    if (same) id = same.entity;
+    else {
+      const r = await annotate({ op: "define-entity", name, kind, aliases: x.form !== name ? [x.form] : [] });
+      id = r.events?.find((e) => e.op === "define-entity")?.entity;
+      if (!id) return;
+    }
+  }
+  if (lookingUp(id)) return;
+  const e = entityById(id);
+  LOOKUP.set(id, { key: lookupKey(id), pane: pane.id, name: e?.name || x.form, form: x.form, state: "starting", text: "starting" });
+  post({ type: "worker-start", pane: pane.id, task: "lookup", entity: id, doc: pane.info?.doc });
+  redrawMarks();
+}
+function lookupEvent(key, ev) {
+  const id = key.split("/")[1], l = LOOKUP.get(id) || LOOKUP.set(id, { key, name: id, state: "running" }).get(id);
+  if (ev.type === "start") Object.assign(l, { state: "running", name: ev.title || l.name, text: "starting" });
+  else if (ev.type === "progress")
+    l.text = ev.step === "search" ? `searching ${ev.query}` : ev.step === "read" ? `reading “${ev.title}”` : `found “${ev.title}”`;
+  else if (ev.type === "done") Object.assign(l, { state: ev.state === "done" ? "done" : "failed", error: ev.summary });
+  else if (ev.type === "error") Object.assign(l, { state: "failed", error: ev.error });
+  else if (ev.type === "exit") {
+    if (ev.dropped) LOOKUP.delete(id);
+    else if (working(l)) Object.assign(l, ev.code === 0 ? { state: "done" } : { state: "failed", error: l.error || ev.stderr || "it stopped" });
+  }
+  if (ev.type === "done" || ev.type === "error") {
+    if (l.state === "failed") toast(`The agent couldn't look up ${l.name}: ${l.error || "it stopped"}`);
+    JUST_LOOKED.add(id);
+    setTimeout(() => { JUST_LOOKED.delete(id); redrawMarks(); }, 1600);
+    refreshAnnotations().then(redrawMarks);
+  }
+  redrawMarks();
+}
 function redrawWork() {
   for (const p of adhoc.panes) if (p.rooms && p.room) p.drawRoomChrome(p.roomSection(p.room));
 }
 adhoc.workerStarted = (paneId, r) => {
+  const lk = String(r.queued || r.started || r.running || "");
+  if (lk.startsWith("@entity/")) {
+    const l = LOOKUP.get(lk.split("/")[1]);
+    if (l && r.queued && l.state === "starting") Object.assign(l, { state: "queued", text: "waiting for a free agent" });
+    return redrawMarks();
+  }
+  if (r.error && [...LOOKUP.values()].some((l) => l.state === "starting" && l.pane === paneId)) {
+    for (const [id, l] of LOOKUP) if (l.state === "starting" && l.pane === paneId) LOOKUP.delete(id);
+    toast(r.error);
+    return redrawMarks();
+  }
   const q = r.queued && WORK.get(r.queued);
   if (q && q.state === "starting") Object.assign(q, { state: "queued", text: "waiting for a free agent" });
   if (r.error) {
@@ -3774,6 +3837,7 @@ adhoc.workerStarted = (paneId, r) => {
   redrawWork();
 };
 adhoc.workerEvent = (paneId, key, ev) => {
+  if (key.startsWith("@entity/")) return lookupEvent(key, ev);
   if (ev.type === "exit" && ev.dropped) { WORK.delete(key); redrawWork(); return; }     // stopped while waiting
   const [map, room, tk] = key.split("/"), [task, date] = tk.split(":");
   const w = WORK.get(key) || WORK.set(key, { key, map, room, task, ...(date ? nearWork({ dataset: { from: date } }) : {}),
@@ -4204,7 +4268,24 @@ const entityCard = {
       ...this.connections(pane, e),
       ...(see.length ? [el("div", { class: "ec-sees" }, "See ", ...see.flatMap((a, i) => i ? [" · ", a] : [a]))] : []),
       ...(facets.length ? [el("div", { class: "ec-facets" }, ...facets.map((f) => el("span", { class: "ec-facet" + (f === adhoc.facet ? " on" : ""), title: "An issue it is filed under" }, f)))] : []),
-      el("div", { class: "ec-by" }, `added by ${who(e.by)}` + (e.edited_by && e.edited_by !== e.by ? `, edited by ${who(e.edited_by)}` : "")));
+      this.lookupLine(pane, e.entity, e),
+      el("div", { class: "ec-by" }, `added by ${who(e.by)}` + (e.edited_by && e.edited_by !== e.by
+        ? (e.looked_up?.at === e.edited_at ? ", described by an agent" : `, edited by ${who(e.edited_by)}`) : "")));
+  },
+  // an agent to look it up (#135): who or what it is, written to the entity list; or that one is at it
+  lookupLine(pane, id, e) {
+    if (!pane?.info) return "";
+    // a suggestion just looked up is an entity now, though the card shown is still the suggestion's
+    const l = id ? LOOKUP.get(id) : [...LOOKUP.values()].find((l) => working(l) && l.form && l.form === this.mention?.form);
+    if (l && working(l))
+      return el("div", { class: "ec-lookup busy" }, l.state === "queued" ? "An agent will look it up when one is free…" : `An agent is looking it up · ${l.text || "starting"}`);
+    const again = !!e?.looked_up;
+    return el("div", { class: "ec-lookup" },
+      el("button", { title: "Claude Haiku searches the matter for who or what it is, and writes it here. "
+                            + (id ? "" : "It is added to the entities. ") + "A few cents at most.",
+                     onclick: (ev) => { ev.stopPropagation(); lookUp(pane, this.mention && (!id || this.mention.entities?.includes(id)) ? this.mention : { known: true, entities: [id] }); } },
+         again ? "Look it up again" : "Look it up"),
+      again ? el("span", { class: "ec-why" }, ` an agent looked it up ${shortDate(e.looked_up.at)}`) : "");
   },
   suggestedBlock(pane, x) {
     const c = adhoc.candidates[x.key] || {};
@@ -4229,7 +4310,8 @@ const entityCard = {
     if (x.kind === "identifier" && (c.labels || x.label)) lines.push(el("div", { class: "ec-summary" }, "Called " + (c.labels || [x.label]).join(", ")));
     if (x.kind !== "term" && c.docs) lines.push(el("div", { class: "ec-why" }, c.docs === 1 ? "Only in this document" : `In ${c.docs} documents`));
     return el("div", { class: "ec-entity suggested" },
-      el("div", { class: "ec-head" }, el("span", { class: "ec-name" }, x.form), el("span", { class: "ec-kind" }, kind)), ...lines);
+      el("div", { class: "ec-head" }, el("span", { class: "ec-name" }, x.form), el("span", { class: "ec-kind" }, kind)), ...lines,
+      this.lookupLine(pane, null, null));
   },
 };
 
@@ -4245,6 +4327,9 @@ const DATE_SOURCE = { sent: "Sent", attached: "Attached to an email sent", creat
 function markClass(x) {
   if (x.isDate) return "ent date";
   if (!x.known) return "ent sug";
+  // an agent looking it up (#135): busy on the page; done, a moment's flash
+  if (x.entities.some(lookingUp)) return "ent looking";
+  if (x.entities.some((id) => JUST_LOOKED.has(id))) return "ent looked";
   return adhoc.facet && !x.entities.some((id) => inFacet("entity", id)) ? "ent muted" : "ent";
 }
 // "2026-03-09T10:14:00-05:00" -> "Mon, Mar 9, 2026, 10:14", in the time as written (no time-zone shift)

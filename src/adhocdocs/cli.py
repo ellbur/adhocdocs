@@ -204,10 +204,14 @@ def adhoc(argv=None):
     s = sub.add_parser("worker", help="run a worker on an explore map (the viewer starts these): "
                                       "Claude Haiku looking for documents that mention a person, "
                                       "are about the same events as a document, bear on a question, "
-                                      "or are from around a date on a room's timeline")
-    s.add_argument("task", choices=["mentions", "related", "bears", "near"])
-    s.add_argument("map")
-    s.add_argument("room")
+                                      "or are from around a date on a room's timeline; "
+                                      "or (lookup --entity E) who or what an entity is, for its card")
+    s.add_argument("task", choices=["mentions", "related", "bears", "near", "lookup"])
+    s.add_argument("map", nargs="?")
+    s.add_argument("room", nargs="?")
+    s.add_argument("--entity", help="lookup: the entity (e_…)")
+    s.add_argument("--doc", help="lookup: the document the user met it in")
+    s.add_argument("--user", default="user", help="lookup: who asked (user:ID)")
     s.add_argument("--date", help="near: the day, YYYY-MM-DD")
     s.add_argument("--until", help="near: the last day of a range")
     s.add_argument("--path", nargs="*", default=[], help="titles of the rooms the user came through")
@@ -441,7 +445,14 @@ def adhoc(argv=None):
     elif a.cmd == "worker":
         # Started by the viewer, on the host: progress as JSON lines on stdout (worker.py).
         from . import worker
-        worker.run(m, a.task, a.map, a.room, a.path, a.date, a.until)
+        if a.task == "lookup":
+            if not a.entity:
+                raise SystemExit("adhoc worker lookup --entity E [--doc D]")
+            worker.lookup(m, a.entity, a.doc, a.user)
+        else:
+            if not (a.map and a.room):
+                raise SystemExit(f"adhoc worker {a.task} MAP ROOM")
+            worker.run(m, a.task, a.map, a.room, a.path, a.date, a.until)
     elif a.cmd == "open-pane":
         # The viewer's overview opens what a row names, without Claude (#111): host only.
         try:

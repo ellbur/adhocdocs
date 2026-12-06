@@ -407,6 +407,8 @@ class Annotations:
                     if f in ev:
                         e[f] = ev[f]
                         e["set_by"][f], e["set_at"][f] = ev["author"], ev["at"]
+                if ev.get("agent"):             # an agent looked it up (worker.py: lookup)
+                    e["looked_up"] = {"agent": ev["agent"], "at": ev["at"], "by": ev.get("requested_by")}
                 for a in ev.get("remove_aliases", []):
                     e["alias_by"].pop(a, None)
                 for a in ([ev["name"]] if "name" in ev else []) + ev.get("add_aliases", []):
@@ -973,6 +975,8 @@ def write(m: Matter, author: str, req: dict) -> list[dict]:
     ev["author"] = author
     if req.get("requested_by"):
         ev["requested_by"] = str(req["requested_by"])
+    if req.get("agent"):                 # Claude's, done by an agent the user started (worker.py: lookup)
+        ev["agent"] = str(req["agent"])[:40]
 
     from . import pool as poolmod
     try:

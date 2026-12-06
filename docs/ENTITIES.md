@@ -29,6 +29,11 @@ In a document pane (page, flow or text mode):
   role beside the name), an organization, a defined term with what it
   means, or a document number with what the text calls it. It also says how
   many documents have it.
+- **Look it up**, on a card, has an agent (Claude Haiku) find who or what
+  the name is, without asking Claude: a suggestion is added to the entity
+  list first, and the agent writes a summary and the passages it rests on.
+  While it works the name shimmers in the document; the card then says
+  "described by an agent" ([WORKERS.md](WORKERS.md#a-name-looked-up-for-its-card)).
 - **Clicking** a mention selects it. `view selection` then reports the
   entity (or the suggestion) with the selection, so "who's this?" needs no
   more pointing.

@@ -354,6 +354,10 @@ pub fn annotation_state(root: &std::path::Path) -> Value {
                     e["aliases"] = json!(aliases);
                     e["edited_by"] = ev["author"].clone();
                     e["edited_at"] = ev["at"].clone();
+                    // an agent looked it up (worker.py: lookup)
+                    if ev["agent"].is_string() {
+                        e["looked_up"] = json!({"agent": ev["agent"], "at": ev["at"], "by": ev["requested_by"]});
+                    }
                 }
             }
             "delete-entity" => {
