@@ -385,7 +385,8 @@ function renderTabs() {
   const build = (node, top = false) => {
     if (node.type === "pane") { const s = el("div", { class: "lt-slot" }); slots.set(node.id, s); return s; }
     if (node.type === "split") {
-      const box = el("div", { class: "lt-split " + splitDir(node) });
+      // stacked for a tall window: what was opened goes on top, above the view it came from
+      const box = el("div", { class: "lt-split " + splitDir(node) + (splitDir(node) !== node.dir ? " rev" : "") });
       node.children.forEach((c, i) => {
         if (i) box.append(el("div", { class: "lt-splitter", onmousedown: (ev) => dragSplitter(ev, node, i, box) }));
         const cell = build(c);
@@ -407,6 +408,14 @@ function renderTabs() {
   adhoc.slots = slots;
   dockLayout();
   for (const p of adhoc.panes) p.root.classList.toggle("focused", p.id === adhoc.focused);
+  // a pane in a split drawn one above another lays itself out in columns, so divisions don't pile up
+  const stacked = new Set();
+  const walk = (node, inH) => {
+    if (node.type === "pane") { if (inH) stacked.add(node.id); return; }
+    node.children.forEach((c) => walk(c, inH || (node.type === "split" && splitDir(node) === "h")));
+  };
+  walk(adhoc.tree, adhoc.portrait && adhoc.tile === "split-v");
+  for (const p of adhoc.panes) p.root.classList.toggle("stacked", stacked.has(p.id));
   positionPanes();
 }
 // A window holding only the terminal shows only the terminal.
@@ -433,10 +442,11 @@ function dragSplitter(ev, node, i, box) {
   const a = cells[i - 1], b = cells[i], horiz = splitDir(node) === "v";
   const size = (e) => (horiz ? e.getBoundingClientRect().width : e.getBoundingClientRect().height);
   const pairPx = size(a) + size(b), pairW = node.sizes[i - 1] + node.sizes[i], startA = size(a);
+  const sign = box.classList.contains("rev") ? -1 : 1;      // drawn in reverse: the first cell is below
   const start = horiz ? ev.clientX : ev.clientY;
   document.body.classList.add("dragging", horiz ? "drag-v" : "drag-h");
   const move = (e) => {
-    const aPx = Math.max(120, Math.min(pairPx - 120, startA + (horiz ? e.clientX : e.clientY) - start));
+    const aPx = Math.max(120, Math.min(pairPx - 120, startA + sign * ((horiz ? e.clientX : e.clientY) - start)));
     node.sizes[i - 1] = pairW * aPx / pairPx; node.sizes[i] = pairW - node.sizes[i - 1];
     a.style.flex = `${node.sizes[i - 1]} 1 0`; b.style.flex = `${node.sizes[i]} 1 0`;
     positionPanes();
@@ -652,14 +662,17 @@ class DocumentPane {
     this.id = id; this.kind = "document"; this.info = null; this.layer = null; this.mode = null;
     this.selection = null; this.marks = []; this.highlights = []; this.sequence = null; this.visible = null; this.region = null;
     this.hlCur = null;                        // the highlight the user stepped to, if any
-    this.root = el("section", { class: "pane", "data-pane": id });
+    this.root = el("section", { class: "pane docpane", "data-pane": id });
     this.head = el("div", { class: "pane-head" });
     this.links = el("div", { class: "pane-links" });
     this.strip = el("div", { class: "pane-dates" });
     this.nav = el("div", { class: "pane-nav", hidden: "" });
     this.body = el("div", { class: "pane-body", tabindex: "0" });
     this.side = el("div", { class: "pane-side" });
-    this.root.append(this.head, this.strip, this.links, this.nav, el("div", { class: "pane-split" }, this.body, this.side));
+    // shown only when the pane is stacked (one above another in a tall window): the head's controls,
+    // the dates, links and sequence then move to the right-hand column, and this keeps the name on top
+    this.titlebar = el("div", { class: "pane-titlebar" });
+    this.root.append(this.titlebar, this.head, this.strip, this.links, this.nav, el("div", { class: "pane-split" }, this.body, this.side));
     this.body.addEventListener("scroll", () => this.onScroll());
     this.watchHover(document, this.body);
     // pages are laid out to the pane's width: lay them out again when it changes
@@ -823,6 +836,7 @@ class DocumentPane {
       groups.push([REL[rel][xs.length > 1 ? 1 : 0], xs.slice(0, 6).map((x) => [(x.name || short(x.doc)) + (x.date ? " · " + String(x.date).slice(0, 10) : ""),
         x.doc, (x.name || x.doc) + pct(x)]).concat(xs.length > 6 ? [[`+${xs.length - 6} more`, null, "Ask Claude: graph show this document --doc-links"]] : [])]);
     }
+    this.titlebar.replaceChildren(...[...this.head.children].filter((e) => e.matches(".pane-kind, .pane-title, .produced")).map((e) => e.cloneNode(true)));
     this.links.replaceChildren(...groups.map(([label, ds]) => el("span", { class: "grp" }, label + ":",
       ...ds.map(([t, d, tip]) => el("a", { title: tip || d, onclick: () => d && open(d) }, t)))),
       // all of it at once: its thread, family, copies, versions and bundles, with their parts, in a list pane

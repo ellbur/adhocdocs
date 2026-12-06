@@ -120,8 +120,12 @@ else gets a tab, so width isn't used up as panes pile on:
   becomes that side, and its tabs join the tabs around it.
 - In a tall, narrow window (the panes' area 1.2 times taller than wide) a
   split is drawn **one above the other** instead, and side by side again
-  once the area is wider than tall. Only the drawing changes: `view state`
-  still reports the split as it was made.
+  once the area is wider than tall. What was opened goes on top, above the
+  view it came from, and a document pane there lays itself out in columns
+  rather than rows: its name stays on top, and its controls, dates, related
+  documents and sequence join the notes in the right-hand column, so
+  horizontal divisions don't pile up. Only the drawing changes: `view
+  state` still reports the split as it was made.
 
 For example, after Claude shows a page, the user opens two of its
 references, Claude shows a second page, and the user opens one of its
