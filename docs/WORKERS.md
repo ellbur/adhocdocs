@@ -36,8 +36,9 @@ The first and only task: **the documents that mention a person**.
    document's note ("— an agent"). New rooms are marked ✦ as anything
    Claude adds.
 5. When it's done the status line says *The agent found 6 documents that
-   mention Dana Okafor (3 searches, $0.003)*, and its own summary is the
-   tooltip. The room's foot says so for good.
+   mention Dana Okafor (3 searches)*, and its own summary is the
+   tooltip. No price: what agents cost is in the ☰ menu's **Usage of the
+   API**, for the whole matter (#108). The room's foot says so for good.
 
 ## How it is built
 
@@ -106,6 +107,10 @@ The first and only task: **the documents that mention a person**.
 - **The record.** Each model request is a `model-request` line in the
   matter's audit log (`source: worker`, tokens, room), as the gateway
   records sessions'. The documents it adds carry `by: worker:haiku`.
+  The ☰ menu's **Usage of the API** ([`usage.py`](../src/adhocdocs/usage.py),
+  `adhoc usage`) totals these: requests, tokens and an estimated cost per
+  model, and the OpenCode gateway's requests (counted, not priced: it
+  doesn't record tokens yet).
 
 ## Why this shape
 

@@ -985,6 +985,15 @@ fn main() {
                             let _ = proxy.send_event(UserEvent::Eval(win, format!("adhoc.metaPaneReady({}, {})", id, r)));
                         });
                     }
+                    "usage-pane" => {
+                        // the ☰ menu's Usage: the host tool reads the matter's audit log (usage.py)
+                        let (root, panes, proxy, cmd) = (matter.lock().unwrap().root.clone(), panes.clone(), proxy.clone(), annotate.clone());
+                        let id = v["id"].clone();
+                        std::thread::spawn(move || {
+                            let r = api::host_pane(cmd.as_deref(), &root, "usage", &["--pane".to_string()], &panes);
+                            let _ = proxy.send_event(UserEvent::Eval(win, format!("adhoc.usagePaneReady({}, {})", id, r)));
+                        });
+                    }
                     "worker-start" => {
                         // a map's worker, started by the user's click (workers.rs)
                         let root = matter.lock().unwrap().root.clone();

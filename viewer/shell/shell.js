@@ -2710,7 +2710,7 @@ class WebPane {
     } else if (job && job.state === "done" && !sel) {
       line = [`The agent found ${job.found} ${job.found === 1 ? "document" : "documents"} that `
               + `${job.found === 1 ? "mentions" : "mention"} ${title}`
-              + (job.searches ? ` (${job.searches} ${job.searches === 1 ? "search" : "searches"}` + (job.cost != null ? `, $${job.cost.toFixed(3)})` : ")") : "")];
+              + (job.searches ? ` (${job.searches} ${job.searches === 1 ? "search" : "searches"})` : "")];
       st.title = job.summary || "";
     } else if (sel) {
       line = ["Ask Claude about this to find more documents, or ",
@@ -3278,6 +3278,7 @@ adhoc.dropped = (at, r) => {
 $("#menu-btn").addEventListener("click", (ev) => showMenu(ev.currentTarget, [
   { label: "⌂ Overview", hint: "H", onclick: () => openHome() },
   { label: "Files: hand Claude files", hint: "or drop them", onclick: () => openFiles() },
+  { label: "Usage of the API", hint: "agents, OpenCode", onclick: () => usagePane() },
   "-",
   { label: "Move this pane to a new window", hint: "W", disabled: !focusedPane(), onclick: () => focusedPane() && post({ type: "tearoff", pane: focusedPane().id }) },
   { label: "Keys", hint: "?", onclick: () => onKey({ key: "?", target: document.body, preventDefault() {} }) },
@@ -3392,7 +3393,7 @@ adhoc.workerEvent = (paneId, key, ev) => {
     else if (ev.step === "read") w.text = `reading “${ev.title}”`;
     else if (ev.step === "found") Object.assign(w, { found: ev.found, text: `found “${ev.title}”` });
   } else if (ev.type === "done")
-    Object.assign(w, { state: ev.state, found: ev.found, searches: ev.searches, summary: ev.summary, cost: ev.cost_usd });
+    Object.assign(w, { state: ev.state, found: ev.found, searches: ev.searches, summary: ev.summary });
   else if (ev.type === "error") Object.assign(w, { state: "failed", error: ev.error });
   else if (ev.type === "exit" && working(w))
     Object.assign(w, ev.code === 0 ? { state: "done" } : { state: "failed", error: w.error || ev.stderr || "it stopped" });
@@ -3459,6 +3460,18 @@ adhoc.metaPaneReady = async (id, r) => {
   p.sequence = r.sequence || null;
   // the document pane it was asked from is its preview: a row opens where the user was reading
   p.link = from && paneKind(from) === "document" ? from : addPane(new DocumentPane(newPaneId()), false, { beside: p.id }).id;
+  renderTabs();
+};
+// The ☰ menu's Usage: what this matter has used of the API key (usage.py), from the host tool
+function usagePane() {
+  const id = ++metaSeq;
+  post({ type: "usage-pane", id });
+}
+adhoc.usagePaneReady = (id, r) => {
+  if (r.error || r.refused) { toast(r.error || r.refused); return; }
+  const open = adhoc.panes.find((p) => p.kind === "usage");
+  if (open) { open.load(r.content); reveal(open.id); return; }
+  addPane(new WebPane(newPaneId(), "usage", r.content, r.title), true);
   renderTabs();
 };
 const annotateWaiting = new Map();
