@@ -370,6 +370,7 @@ def pane_for(m: Matter, what: str, ref: str) -> dict:
     tagged TAG                the documents tagged TAG
     docs FIELD:VALUE          the documents with that kind: or custodian: (docs all: every one, by date)
     search QUERY              a keyword search's documents (a name the entity index suggested)
+    map NAME                  an explore map (workspace/explore/NAME.map.jsonl), at its lobby
     """
     if what == "page":
         from . import pages
@@ -387,6 +388,13 @@ def pane_for(m: Matter, what: str, ref: str) -> dict:
         header, _ = lists.read(p)
         return {"kind": "list", "files": files, "sequence": sequence, "preview": True,
                 "title": header.get("title") or Path(ref).name.removesuffix(".list.jsonl")}
+    if what == "map":
+        from . import explore
+        if ref not in explore.names(m):
+            raise OpenError(f"there's no map {ref!r}")
+        header, rooms = explore.load(m, ref)
+        return {"kind": "explore", "files": explore.render(header, rooms), "preview": True,
+                "title": header.get("title") or ref}
     if what == "tagged":
         return _search_list(m, f"Tagged {ref}", tags=[ref])
     if what == "docs" and ref == "all":

@@ -1,7 +1,7 @@
 //! What the matter holds, for the landing page: the documents in summary,
 //! the people in their email headers, the entity list and its suggestions,
-//! and the work product in the workspace (pages, lists, productions,
-//! exhibit sets), tags and notes.
+//! and the work product in the workspace (pages, lists, explore maps,
+//! productions, exhibit sets), tags and notes.
 //!
 //! It shows state; it starts nothing. Work begins by asking Claude.
 
@@ -42,6 +42,7 @@ impl Overview {
             "people": people,
             "pages": pages,
             "lists": lists,
+            "maps": maps(&ws.join("explore")),
             "published": published(&m.root.join("work")),
             "productions": sets(&ws.join("productions"), "production.jsonl"),
             "exhibits": sets(&ws.join("exhibits"), "exhibits.jsonl"),
@@ -180,6 +181,32 @@ fn workspace_files(ws: &Path) -> (Value, Value) {
     (json!(pages), json!(lists))
 }
 
+/// The explore maps (workspace/explore/NAME.map.jsonl, see explore.py): each one's header names
+/// it, and each further line is a room; the latest changed first.
+fn maps(dir: &Path) -> Value {
+    let Ok(entries) = fs::read_dir(dir) else { return json!([]) };
+    let mut out: Vec<(u64, Value)> = entries.flatten().filter_map(|e| {
+        let file = e.file_name().to_string_lossy().to_string();
+        let name = file.strip_suffix(".map.jsonl")?.to_string();
+        let text = fs::read_to_string(e.path()).ok()?;
+        let mut lines = text.lines().filter(|l| !l.trim().is_empty());
+        let head: Value = serde_json::from_str(lines.next()?).ok()?;
+        let (mut rooms, mut explored) = (0, 0);
+        for l in lines {
+            let Ok(r) = serde_json::from_str::<Value>(l) else { continue };
+            if r.get("room").is_some() {
+                rooms += 1;
+                if r["explored"] == true { explored += 1; }
+            }
+        }
+        let modified = e.metadata().ok().and_then(|m| m.modified().ok())
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs()).unwrap_or(0);
+        Some((modified, json!({"name": name, "title": head["title"], "rooms": rooms, "explored": explored, "modified": modified})))
+    }).collect();
+    out.sort_by(|a, b| b.0.cmp(&a.0));
+    json!(out.into_iter().map(|(_, v)| v).collect::<Vec<_>>())
+}
+
 pub(crate) fn walk(root: &Path, dir: &Path, depth: usize, out: &mut Vec<(String, u64, std::path::PathBuf)>) {
     if depth > MAX_DEPTH || out.len() >= MAX_FILES {
         return;
@@ -295,6 +322,23 @@ mod tests {
         assert_eq!(lists[0]["title"], "Hot");
         assert_eq!(lists[0]["items"], 2);
         assert_eq!(lists[0]["key_set"], true);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn explore_maps() {
+        let dir = std::env::temp_dir().join(format!("adhoc-overview-maps-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("pallet.map.jsonl"), "{\"map\": \"pallet\", \"title\": \"The missing pallet\"}\n\
+            {\"room\": \"lobby\", \"explored\": true}\n{\"room\": \"doc-1\"}\n").unwrap();
+        fs::write(dir.join("pallet.map.lock"), "").unwrap();
+        let m = maps(&dir);
+        assert_eq!(m.as_array().unwrap().len(), 1);
+        assert_eq!(m[0]["name"], "pallet");
+        assert_eq!(m[0]["title"], "The missing pallet");
+        assert_eq!(m[0]["rooms"], 2);
+        assert_eq!(m[0]["explored"], 1);
+        assert_eq!(maps(&dir.join("none")), json!([]));
         fs::remove_dir_all(&dir).unwrap();
     }
 

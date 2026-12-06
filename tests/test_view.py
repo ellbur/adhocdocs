@@ -174,8 +174,14 @@ def test_the_overview_opens_what_a_row_names(m):
     assert 0 < len(emails) < len(docs)                      # the attachments aren't emails
     assert len(view.pane_for(m, "docs", "all")["sequence"]) == len(docs)
     assert view.pane_for(m, "search", "Okafor")["sequence"]
+    # an explore map, at its lobby (#112)
+    from adhocdocs import explore
+    explore.new(m, "pallet", ["doc:" + docs[0]], title="The pallet")
+    r = view.pane_for(m, "map", "pallet")
+    assert r["kind"] == "explore" and r["title"] == "The pallet" and r["preview"]
+    assert 'data-map="pallet"' in base64.b64decode(r["files"]["index.html"]).decode()
     # nothing outside the work product, and only the filters the overview uses
     for what, ref in [("page", "matter.toml"), ("page", "workspace/../matter.toml"), ("list", "/etc/passwd"),
-                      ("list", "workspace/lists/none.list.jsonl"), ("docs", "date:2026"), ("docs", "kind:a b"), ("x", "y")]:
+                      ("list", "workspace/lists/none.list.jsonl"), ("docs", "date:2026"), ("docs", "kind:a b"), ("map", "none"), ("map", "../x"), ("x", "y")]:
         with pytest.raises(view.OpenError):
             view.pane_for(m, what, ref)
