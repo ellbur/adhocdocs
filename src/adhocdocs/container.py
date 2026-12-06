@@ -60,7 +60,7 @@ BRIDGE_PORT = 7100
 # image is labelled with it at build time. A source fingerprint is labelled
 # too, so an image built before a change is still recognisably out of date if
 # the number wasn't bumped.
-SETUP_VERSION = 1
+SETUP_VERSION = 2
 SETUP_LABEL = "org.adhocdocs.setup-version"
 FINGERPRINT_LABEL = "org.adhocdocs.setup-fingerprint"
 SETUP_RECORD = "container.json"          # <matter>/run: what the matter last ran

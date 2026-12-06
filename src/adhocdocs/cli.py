@@ -2736,6 +2736,11 @@ the card would be empty or out of date. `view card --at LOC` shows the
 card for the mention or date at LOC; with neither, the selection's. It
 stays until the user moves on (Escape, a click, another name).
 
+Exploring: for an overview that isn't one long list, `view explore new`
+starts a map with a few anchors that the user walks room by room; when they
+say "explore this", `view explore state` says where they are and `view
+explore add` adds rooms there (`view explore --help`).
+
 Timelines: `view timeline FILE` shows a list file's items by date, in
 lanes (--lanes group, custodian, from, kind). For a chronology, give items
 their own fields "date" (YYYY-MM-DD, YYYY-MM or YYYY) and "event" (the
@@ -2918,6 +2923,22 @@ def view(argv=None):
     s.add_argument("--title")
     s.add_argument("--pane", help="replace this pane's content")
     s.add_argument("--preview", metavar="DOC_PANE", help="a document pane to follow the selection, in any window")
+    s = sub.add_parser("explore", help="a map the user explores room by room, and you add rooms to where they ask "
+                                       "(docs/EXPLORE.md): new, add, join, show, state, ls",
+                       description=EXPLORE_HELP, formatter_class=argparse.RawDescriptionHelpFormatter)
+    s.add_argument("action", choices=["new", "add", "join", "more", "date", "go", "show", "state", "ls"])
+    s.add_argument("map", nargs="?", help="the map's name (a file explore/NAME.map.jsonl in the workspace)")
+    s.add_argument("refs", nargs="*", help="new: the anchors; add: the room; join: the two rooms")
+    s.add_argument("--from", dest="from_", metavar="ROOM", help="add: the room it is an exit of (where the user is)")
+    s.add_argument("--rel", help="add, join: how the two are related, in a few words")
+    s.add_argument("--title", help="new: the map's title; add: the room's")
+    s.add_argument("--note", help="new: a line for the lobby; add: your description of the room")
+    s.add_argument("--about", nargs=2, action="append", metavar=("ANCHOR", "TEXT"), help="new: a description of an anchor")
+    s.add_argument("--no-graph", action="store_true", help="don't fill the room's exits from the matter")
+    s.add_argument("--replace", action="store_true", help="new: start the map again")
+    s.add_argument("--until", metavar="DAY", help="date: the last day of a range")
+    s.add_argument("--no-show", action="store_true", help="change the map without showing it (show it after)")
+    s.add_argument("--pane", help="show it in this pane (default: the pane showing the map, else a new one)")
     s = sub.add_parser("facet", help="show the user one issue (a facet: ann --help), dimming what isn't filed under it")
     s.add_argument("facet", nargs="?", help="omit, or --clear, for every issue")
     s.add_argument("--clear", action="store_true")
@@ -2967,6 +2988,9 @@ def view(argv=None):
 
     if a.cmd == "serve":
         viewmod.serve(m, a.name, a.command)
+        return
+    if a.cmd == "explore":
+        _explore(m, a)
         return
     c = {"cmd": a.cmd}
     if a.cmd == "card":
@@ -3096,6 +3120,122 @@ def view(argv=None):
     if a.cmd == "meta":
         result["meta"] = shown
     out(result)
+
+
+EXPLORE_HELP = """\
+Explore the matter with the user, room by room (docs/EXPLORE.md). A room is
+an entity, a person (an email address), a document, an issue, a search, a
+list or an open question; its exits are the rooms next to it. The user walks
+the map in the viewer, one room at a time. Don't map everything up front:
+
+  view explore new NAME A B C --title "…" --about A "why start here"
+        a lobby with a few anchors (documents make good ones), each with its
+        exits filled from the matter (links, evidence, email headers, replies)
+  view explore state NAME
+        where the user is ("here": the room, its exits) and the path they took.
+        When they say "explore this", this is what "this" means
+  view explore add NAME REF --from ROOM --rel "…" --note "…"
+        add a room joined to ROOM (or describe and explore one the map has):
+        REF is an entity, a document, an email address, issue:NAME,
+        search:QUERY, list:FILE or question:TEXT. Its exits are filled from
+        the matter unless --no-graph. Describe what you found in --note
+  view explore more NAME ROOM CELL
+        the next rooms of one cell (people, documents, topics, dates) from
+        the matter: what "this" means when the user selected a cell's "…"
+        (state says so, under "this"). Explores ROOM if it isn't yet
+  view explore date NAME ROOM YYYY-MM-DD --note "what happened" [--until DAY]
+        a date on a room's timeline (documents and issues): the matter
+        dates documents itself; an issue's dates are yours to find
+  view explore join NAME ROOM ROOM --rel "…"     an exit you found between two rooms
+  view explore go NAME ROOM                       take the user there, when they ask you to
+  view explore show NAME | ls
+
+Each change shows again in the pane already showing the map, keeping the
+user's place; new exits are marked for them. Answer "explore this" in the
+map, a room or two at a time, with a note saying what is there, not with
+a long list. Rooms far from where the user stands are folded, so the map
+can grow without crowding them.
+"""
+
+
+def _explore(m, a):
+    from . import explore as ex
+    by = "claude"
+    if a.action == "ls":
+        for n in ex.names(m):
+            out(ex.summary(*ex.load(m, n)))
+        return
+    if not a.map:
+        raise ValueError(f"view explore {a.action} needs a map name")
+    if a.action == "new":
+        if not a.refs:
+            raise ValueError("view explore new NAME ANCHOR…: give a few anchors")
+        ex.new(m, a.map, a.refs, a.title, a.note, dict(a.about or []), by, not a.no_graph, a.replace)
+        result = {"map": a.map}
+    elif a.action == "add":
+        if len(a.refs) != 1:
+            raise ValueError("view explore add NAME REF: one room at a time")
+        result = ex.add(m, a.map, a.refs[0], a.from_, a.rel, a.title, a.note, by, not a.no_graph)
+    elif a.action == "join":
+        if len(a.refs) != 2:
+            raise ValueError("view explore join NAME ROOM ROOM")
+        result = ex.join(m, a.map, a.refs[0], a.refs[1], a.rel, by)
+    elif a.action == "more":
+        if len(a.refs) != 2:
+            raise ValueError("view explore more NAME ROOM CELL (people, documents or topics)")
+        result = ex.more(m, a.map, a.refs[0], a.refs[1], by=by)
+    elif a.action == "date":
+        if len(a.refs) != 2 or not a.note:
+            raise ValueError("view explore date NAME ROOM YYYY-MM-DD --note \"what happened\"")
+        result = ex.add_date(m, a.map, a.refs[0], a.refs[1], a.note, a.until, by)
+    elif a.action == "go":
+        if len(a.refs) != 1:
+            raise ValueError("view explore go NAME ROOM")
+        header, rooms = ex.load(m, a.map)
+        r = ex.find(rooms, a.refs[0])
+        if r is None:
+            raise ValueError(f"no room {a.refs[0]!r} in map {a.map}")
+        pane = a.pane or _explore_pane(m, a.map)[0]
+        if not pane:
+            pane = _explore_show(m, a.map)["pane"]
+        out(viewmod.command(m, {"cmd": "explore-go", "pane": pane, "room": r["room"]}))
+        return
+    elif a.action == "state":
+        header, rooms = ex.load(m, a.map)
+        pane, here = _explore_pane(m, a.map)
+        out({**ex.summary(header, rooms, here), "pane": pane})
+        return
+    else:
+        result = {"map": a.map}
+    if a.action == "show" or not a.no_show:
+        result.update(_explore_show(m, a.map, a.pane))
+    out(result)
+
+
+def _explore_pane(m, name):
+    """The pane showing a map, and where the user is in it."""
+    try:
+        st = viewmod.command(m, {"cmd": "state"})
+    except viewmod.NotRunning:
+        return None, None
+    for p in st.get("panes", []):
+        x = p.get("explore") or {}
+        if x.get("map") == name:
+            return p["id"], x
+    return None, None
+
+
+def _explore_show(m, name, pane=None):
+    from . import explore as ex
+    header, rooms = ex.load(m, name)
+    files = ex.render(header, rooms)
+    pane = pane or _explore_pane(m, name)[0]
+    c = {"cmd": "pane", "kind": "explore", "files": files, "title": header.get("title") or name}
+    c.update({"update": pane} if pane else {"preview_new": True})
+    try:
+        return viewmod.command(m, c)
+    except viewmod.NotRunning:
+        return {"note": "the viewer isn't running: view explore show NAME when it is"}
 
 
 # -- graph ---------------------------------------------------------------------------------

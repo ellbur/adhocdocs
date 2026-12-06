@@ -95,6 +95,7 @@ body.dock-only #dock { flex: 1; width: auto !important; }
 .lt-body.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); grid-auto-rows: 1fr; gap: 4px; }
 .lt-split { display: flex; min-width: 0; min-height: 0; }
 .lt-split.h { flex-direction: column; }
+.lt-split.h.rev { flex-direction: column-reverse; }
 .lt-splitter { flex: 0 0 6px; cursor: col-resize; }
 .lt-split.h > .lt-splitter { cursor: row-resize; }
 .lt-splitter:hover { background: var(--line); border-radius: 3px; }
@@ -158,6 +159,27 @@ body.drag-h { cursor: row-resize; }
 .pane-side .ann.hl-item.current { border-color: var(--hl-edge); background: var(--hl); }
 .pane-body { flex: 1; overflow: auto; position: relative; min-height: 0; }
 .pane-split { flex: 1; display: flex; min-height: 0; }
+/* stacked (one pane above another): the name on top, everything else in the right-hand column */
+.pane-titlebar { display: none; }
+.pane.stacked.docpane { display: grid; grid-template-columns: minmax(0, 1fr) 240px; grid-template-rows: auto auto auto auto auto 1fr; }
+.pane.stacked.docpane > .pane-titlebar { grid-column: 1 / -1; grid-row: 1; display: flex; align-items: center; gap: 8px; min-width: 0;
+  padding: 6px 10px; border-bottom: 1px solid var(--line); background: var(--head); }
+.pane.stacked.docpane > .pane-titlebar .pane-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.pane.stacked.docpane > .pane-split { display: contents; }
+.pane.stacked.docpane > .pane-split > .pane-body { grid-column: 1; grid-row: 2 / -1; min-height: 0; }
+.pane.stacked.docpane > .pane-head, .pane.stacked.docpane > .pane-dates, .pane.stacked.docpane > .pane-links, .pane.stacked.docpane > .pane-nav,
+.pane.stacked.docpane > .pane-split > .pane-side { grid-column: 2; border-left: 1px solid var(--line); min-width: 0; background: var(--head); }
+.pane.stacked.docpane > .pane-nav { grid-row: 2; flex-wrap: wrap; gap: 4px 10px; }   /* first, as in a wide window: it stays put */
+.pane.stacked.docpane > .pane-head { grid-row: 3; }
+.pane.stacked.docpane > .pane-dates { grid-row: 4; }
+.pane.stacked.docpane > .pane-links { grid-row: 5; }
+.pane.stacked.docpane > .pane-split > .pane-side { grid-row: 6; width: auto; min-height: 0; }
+.pane.stacked.docpane > .pane-head > .pane-kind, .pane.stacked.docpane > .pane-head > .pane-title, .pane.stacked.docpane > .pane-head > .produced { display: none; }
+.pane.stacked.docpane > .pane-head .status { margin-left: 0; white-space: normal; }
+.pane.stacked.docpane > .pane-links .partof { margin-left: 0; }
+.pane.stacked.docpane > .pane-nav button { white-space: nowrap; }
+.pane.stacked.docpane > .pane-nav .nav-group { flex-wrap: wrap; gap: 4px; }
+.pane.stacked.docpane > .pane-nav .nav-pos { min-width: 0; }
 .pane-side { width: 240px; flex: none; border-left: 1px solid var(--line); overflow: auto; padding: 6px; font-size: 12px; background: var(--head); }
 .pane-side .side-h { font-size: 10.5px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; color: var(--muted); margin: 4px 2px 6px; }
 .pane-side .side-h:not(:first-child) { margin-top: 12px; }
@@ -597,3 +619,109 @@ ul.rows.files-rows .row .main { white-space: normal; overflow: visible; }
 .adhoc-graph-edge.kind-despite { stroke: var(--bad); stroke-width: 1.8; opacity: 1; }
 .adhoc-graph-label.kind-despite rect { stroke: var(--bad); }
 .adhoc-graph-label.kind-despite text { fill: var(--bad); font-weight: 600; }
+
+/* -- explore maps (explore.py, docs/EXPLORE.md): one room at a time, drawn as a small graph -- */
+.ex { padding: 2px 4px 16px; font-size: 13px; --gnode: var(--head); --gedge: color-mix(in srgb, var(--muted) 70%, transparent); }
+:root[data-theme="dark"] .ex { --gnode: color-mix(in srgb, var(--pane) 82%, white); }
+.ex-room[hidden] { display: none; }
+.ex { position: relative; }        /* a room leaving is drawn over the one arriving, for a moment */
+.ex-nav { display: flex; gap: 8px; align-items: baseline; font-size: 12px; color: var(--muted); margin: 0 0 4px; min-width: 0; }
+.ex-nav a { color: var(--accent); text-decoration: none; cursor: pointer; font-size: 14px; }
+.ex-nav a.ex-disabled { color: var(--muted); pointer-events: none; opacity: .4; }
+.ex-path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1; }
+.ex-path a { font-size: 12px; }
+.ex-path b { color: var(--ink); font-weight: 600; }
+.ex-newcount { color: var(--accent); white-space: nowrap; }
+/* the graph, laid out in px by explore.py and scaled down by the viewer when the pane is narrower */
+.gwrap { position: relative; margin: 0 auto 8px; }
+.gedges { position: absolute; left: 0; top: 0; overflow: visible; }
+.gin { position: absolute; left: 0; top: 0; }
+/* the user's earlier rooms, two steps away: small chips, coloured by kind, placed where there's room */
+svg.gsec { position: absolute; left: 0; top: 0; width: 1px; height: 1px; overflow: visible; }
+svg.gsec line { stroke: var(--gedge); stroke-width: 1.3; stroke-dasharray: 2 3; }
+.gsc { position: absolute; box-sizing: border-box; height: 20px; max-width: 108px; padding: 0 7px; display: inline-flex; align-items: center;
+  font-size: 10.5px; line-height: 1; color: var(--ink); text-decoration: none; white-space: nowrap; border-radius: 10px;
+  border: 1px dotted color-mix(in srgb, var(--k, var(--muted)) 75%, var(--line));
+  background: color-mix(in srgb, var(--k, var(--muted)) 14%, var(--pane)); }
+.gsc span { overflow: hidden; text-overflow: ellipsis; }
+.gsc:hover { border-style: solid; border-color: var(--accent); }
+.gsc.k-doc { --k: var(--accent); }
+.gsc.k-person, .gsc.k-entity { --k: var(--ent); }
+.gsc.k-search, .gsc.k-list, .gsc.k-issue, .gsc.k-lobby { --k: var(--date); }
+.gsc.k-question { --k: #a45cc7; }
+.gedges line { stroke: var(--gedge); stroke-linecap: square; }
+.gedges line.stub { stroke-linecap: butt; }
+.gcell { position: absolute; font-size: 10px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); font-weight: 600; white-space: nowrap; }
+.gcell.r { transform: translateX(-100%); }
+.gel { position: absolute; z-index: 3; font-size: 10px; line-height: 12px; padding: 0 4px; color: var(--muted); background: var(--pane);
+  border-radius: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; box-sizing: border-box; }
+.gel.r { transform: translateX(-100%); }
+.gel.c { transform: translateX(-50%); }
+.gn { position: absolute; box-sizing: border-box; padding: 3px 9px; display: flex; flex-direction: column; justify-content: center;
+  background: var(--gnode); color: var(--ink); text-decoration: none; border: 1px solid var(--line); border-radius: 6px;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, .14); overflow: hidden; }
+a.gn:hover { border-color: var(--accent); box-shadow: 0 2px 6px rgba(0, 0, 0, .2); }
+.gn .gt { font-weight: 600; font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 1.3; }
+.gn .gs { color: var(--muted); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 1.3; }
+/* the kind, by colour: a tinted node and border */
+.gn.k-doc { --k: var(--accent); }
+.gn.k-person, .gn.k-entity { --k: var(--ent); }
+.gn.k-search, .gn.k-list, .gn.k-issue, .gn.k-lobby { --k: var(--date); }
+.gn.k-question { --k: #a45cc7; }
+.gn[class*=" k-"]:not(.gc) { background: color-mix(in srgb, var(--k) 14%, var(--gnode)); border-color: color-mix(in srgb, var(--k) 60%, var(--line)); }
+.gn.gc .gk { color: var(--k, var(--accent)); }
+.gn.unexplored { border-style: dashed; box-shadow: none; }
+.gn.unexplored .gt { font-weight: 500; }
+a.gn.ex-new { border-color: var(--accent); }
+a.gn.ex-new .gt::after { content: " ✦"; color: var(--accent); }
+a.gn.ex-from { outline: 2px dotted var(--muted); outline-offset: 2px; }
+a.gn.ex-from .gt::before { content: "◀ "; color: var(--accent); }
+.gn.gmore { border-style: dashed; box-shadow: none; align-items: center; color: var(--muted); background: transparent; }
+.gn.gmore .gt { font-weight: 500; font-size: 12px; }
+/* "…": more of the cell, not on the map yet; selected, it is what "this" means */
+.gn.gask { border-style: dashed; box-shadow: none; align-items: center; background: transparent; color: var(--muted); cursor: pointer; }
+.gn.gask .gt { font-size: 18px; font-weight: 700; line-height: 1; letter-spacing: 1px; }
+a.gn.gask:hover { color: var(--accent); }
+a.gn.gask.ex-sel { border: 2px solid var(--accent); background: var(--accent-soft); color: var(--accent); }
+/* the room the user is in: unmistakably the focus */
+.gn.gc { justify-content: flex-start; padding: 6px 11px; border: 2.5px solid var(--accent); background: var(--pane);
+  box-shadow: 0 0 0 4px var(--accent-soft), 0 4px 14px rgba(0, 0, 0, .22); cursor: pointer; z-index: 2; }
+.gn.gc .gk { font-size: 9.5px; letter-spacing: .07em; text-transform: uppercase; color: var(--accent); font-weight: 700; }
+.gn.gc .gt { font-size: 14px; white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.gn.gc .gs { display: none; }
+.gn.gc .gnote { margin-top: 2px; font-size: 11.5px; line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical; overflow: hidden; }
+.gn.gc .gnote i { color: var(--muted); font-style: normal; }
+.gn.gc .gnone { color: var(--muted); font-style: italic; }
+/* clicked: the whole of it, over the graph */
+.gn.gc.open { height: auto !important; z-index: 5; }
+.gn.gc.open .gt, .gn.gc.open .gnote { display: block; -webkit-line-clamp: unset; overflow: visible; }
+.gn.gc.open .gs { display: block; white-space: normal; margin-top: 2px; }
+/* "+N more": the whole cell, as a grid */
+.ex-gridhead { font-size: 13px; margin: 4px 0 10px; }
+.ex-gridhead span { color: var(--muted); font-weight: normal; }
+.ggrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 8px; }
+.gn.gcell { position: relative; left: auto !important; top: auto !important; width: auto !important; height: auto !important; min-height: 42px; }
+.gn .gr { font-size: 10px; color: var(--muted); }
+.gn .gr:empty { display: none; }
+/* the dates cell: a little timeline under the graph */
+.gtl { position: absolute; }
+.gtl .gcell { position: absolute; }
+.gtl-axis { position: absolute; height: 0; border-top: 1.5px solid var(--gedge); }
+.gtick { position: absolute; width: 3px; margin-left: -1.5px; border-radius: 2px; background: var(--date); cursor: pointer; }
+.gtick::after { content: ""; position: absolute; inset: -4px -5px; }     /* easier to hit */
+.gtick.own { background: var(--accent); width: 5px; margin-left: -2.5px; }
+.gtick.claude { background: #a45cc7; }
+.gspan { position: absolute; height: 6px; border-radius: 3px; background: color-mix(in srgb, var(--date) 55%, transparent); cursor: pointer; }
+.gspan.claude { background: color-mix(in srgb, #a45cc7 55%, transparent); }
+.gtick:hover, .gspan:hover { outline: 2px solid var(--accent); outline-offset: 1px; }
+.gtick.ex-sel, .gspan.ex-sel { outline: 2px solid var(--accent); outline-offset: 2px; }
+.gtl-brk { position: absolute; transform: translateX(-50%); font-size: 13px; line-height: 14px; color: var(--muted); cursor: help; }
+.gtl-gap { position: absolute; transform: translateX(-50%); font-size: 9.5px; color: var(--muted); font-style: italic; white-space: nowrap; }
+.gtl-l { position: absolute; transform: translateX(-50%); font-size: 10px; color: var(--muted); white-space: nowrap; }
+.gtl-l.own { color: var(--accent); }
+/* a faint line at the foot of the pane: how to go further from here */
+.ex-status { position: fixed; left: 0; right: 0; bottom: 0; padding: 4px 12px; font-size: 11.5px; color: var(--muted);
+  background: var(--pane); border-top: 1px solid var(--line); opacity: .8; text-align: center; }
+.ex-status.on { color: var(--accent); opacity: 1; }
+.ex { padding-bottom: 32px; }

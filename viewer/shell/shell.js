@@ -281,6 +281,19 @@ const leafNode = (id) => ({ type: "pane", id });
 adhoc.tree = tabsNode();
 adhoc.tile = null;          // null: the root's tabs one at a time; or "split-v", "split-h", "grid" to tile them
 adhoc.focusStack = [];      // most recently focused last, for where focus goes when a pane closes
+adhoc.portrait = false;     // the panes' area is tall and narrow: side-by-side splits are drawn one above the other
+
+// A split as drawn: side by side ("v") becomes stacked ("h") in a portrait area.
+const splitDir = (node) => (adhoc.portrait && node.dir === "v" ? "h" : node.dir);
+// Portrait from 1.2 times taller than wide, back to landscape only once wider than tall,
+// so a window near square doesn't flip back and forth as it is resized.
+function checkPortrait() {
+  const r = $("#panes").getBoundingClientRect();
+  if (!r.width || !r.height) return false;
+  const was = adhoc.portrait;
+  adhoc.portrait = was ? r.height >= r.width : r.height > 1.2 * r.width;
+  return was !== adhoc.portrait;
+}
 
 // The nodes from the root down to a pane's leaf, or null.
 function pathTo(id, node = adhoc.tree, path = []) {
@@ -372,7 +385,8 @@ function renderTabs() {
   const build = (node, top = false) => {
     if (node.type === "pane") { const s = el("div", { class: "lt-slot" }); slots.set(node.id, s); return s; }
     if (node.type === "split") {
-      const box = el("div", { class: "lt-split " + node.dir });
+      // stacked for a tall window: what was opened goes on top, above the view it came from
+      const box = el("div", { class: "lt-split " + splitDir(node) + (splitDir(node) !== node.dir ? " rev" : "") });
       node.children.forEach((c, i) => {
         if (i) box.append(el("div", { class: "lt-splitter", onmousedown: (ev) => dragSplitter(ev, node, i, box) }));
         const cell = build(c);
@@ -381,7 +395,7 @@ function renderTabs() {
       });
       return box;
     }
-    const tiled = top && adhoc.tile;
+    const tiled = top && (adhoc.portrait && adhoc.tile === "split-v" ? "split-h" : adhoc.tile);
     if (top) strip(node, $("#tabs"));
     const body = el("div", { class: "lt-body" + (tiled ? " " + tiled : "") });
     node.children.forEach((c, i) => { if (tiled || i === node.active) body.append(build(c)); });
@@ -389,10 +403,19 @@ function renderTabs() {
     // a group of one shows no tab strip: the pane's own header says what it is
     return el("div", { class: "lt-tabs" }, ...(node.children.length > 1 ? [strip(node, el("div", { class: "lt-strip" }))] : []), body);
   };
+  checkPortrait();
   $("#layout").replaceChildren(build(adhoc.tree, true));
   adhoc.slots = slots;
   dockLayout();
   for (const p of adhoc.panes) p.root.classList.toggle("focused", p.id === adhoc.focused);
+  // a pane in a split drawn one above another lays itself out in columns, so divisions don't pile up
+  const stacked = new Set();
+  const walk = (node, inH) => {
+    if (node.type === "pane") { if (inH) stacked.add(node.id); return; }
+    node.children.forEach((c) => walk(c, inH || (node.type === "split" && splitDir(node) === "h")));
+  };
+  walk(adhoc.tree, adhoc.portrait && adhoc.tile === "split-v");
+  for (const p of adhoc.panes) p.root.classList.toggle("stacked", stacked.has(p.id));
   positionPanes();
 }
 // A window holding only the terminal shows only the terminal.
@@ -412,17 +435,18 @@ function positionPanes() {
                                   width: `${Math.round(r.right - origin.left) - L}px`, height: `${Math.round(r.bottom - origin.top) - T}px` });
   }
 }
-new ResizeObserver(() => positionPanes()).observe($("#panes"));
+new ResizeObserver(() => (checkPortrait() ? renderTabs() : positionPanes())).observe($("#panes"));
 function dragSplitter(ev, node, i, box) {
   ev.preventDefault();
   const cells = [...box.children].filter((c) => !c.classList.contains("lt-splitter"));
-  const a = cells[i - 1], b = cells[i], horiz = node.dir === "v";
+  const a = cells[i - 1], b = cells[i], horiz = splitDir(node) === "v";
   const size = (e) => (horiz ? e.getBoundingClientRect().width : e.getBoundingClientRect().height);
   const pairPx = size(a) + size(b), pairW = node.sizes[i - 1] + node.sizes[i], startA = size(a);
+  const sign = box.classList.contains("rev") ? -1 : 1;      // drawn in reverse: the first cell is below
   const start = horiz ? ev.clientX : ev.clientY;
   document.body.classList.add("dragging", horiz ? "drag-v" : "drag-h");
   const move = (e) => {
-    const aPx = Math.max(120, Math.min(pairPx - 120, startA + (horiz ? e.clientX : e.clientY) - start));
+    const aPx = Math.max(120, Math.min(pairPx - 120, startA + sign * ((horiz ? e.clientX : e.clientY) - start)));
     node.sizes[i - 1] = pairW * aPx / pairPx; node.sizes[i] = pairW - node.sizes[i - 1];
     a.style.flex = `${node.sizes[i - 1]} 1 0`; b.style.flex = `${node.sizes[i]} 1 0`;
     positionPanes();
@@ -638,7 +662,7 @@ class DocumentPane {
     this.id = id; this.kind = "document"; this.info = null; this.layer = null; this.mode = null;
     this.selection = null; this.marks = []; this.highlights = []; this.sequence = null; this.visible = null; this.region = null;
     this.hlCur = null;                        // the highlight the user stepped to, if any
-    this.root = el("section", { class: "pane", "data-pane": id });
+    this.root = el("section", { class: "pane docpane", "data-pane": id });
     this.head = el("div", { class: "pane-head" });
     this.links = el("div", { class: "pane-links" });
     this.strip = el("div", { class: "pane-dates" });
@@ -646,8 +670,12 @@ class DocumentPane {
     this.body = el("div", { class: "pane-body", tabindex: "0" });
     this.side = el("div", { class: "pane-side" });
     // the stepping bar goes first: everything under it (head, dates, links) changes height from one
-    // document to the next, and the Prev/Next buttons must stay put while clicking through
-    this.root.append(this.nav, this.head, this.strip, this.links, el("div", { class: "pane-split" }, this.body, this.side));
+    // document to the next, and the Prev/Next buttons must stay put while clicking through.
+    // The title bar shows only when the pane is stacked (one above another in a tall window): the
+    // head's controls, the dates, links and sequence then move to the right-hand column, and it
+    // keeps the name on top.
+    this.titlebar = el("div", { class: "pane-titlebar" });
+    this.root.append(this.titlebar, this.nav, this.head, this.strip, this.links, el("div", { class: "pane-split" }, this.body, this.side));
     this.body.addEventListener("scroll", () => this.onScroll());
     this.watchHover(document, this.body);
     // pages are laid out to the pane's width: lay them out again when it changes
@@ -811,6 +839,7 @@ class DocumentPane {
       groups.push([REL[rel][xs.length > 1 ? 1 : 0], xs.slice(0, 6).map((x) => [(x.name || short(x.doc)) + (x.date ? " · " + String(x.date).slice(0, 10) : ""),
         x.doc, (x.name || x.doc) + pct(x)]).concat(xs.length > 6 ? [[`+${xs.length - 6} more`, null, "Ask Claude: graph show this document --doc-links"]] : [])]);
     }
+    this.titlebar.replaceChildren(...[...this.head.children].filter((e) => e.matches(".pane-kind, .pane-title, .produced")).map((e) => e.cloneNode(true)));
     this.links.replaceChildren(...groups.map(([label, ds]) => el("span", { class: "grp" }, label + ":",
       ...ds.map(([t, d, tip]) => el("a", { title: tip || d, onclick: () => d && open(d) }, t)))),
       // all of it at once: its thread, family, copies, versions and bundles, with their parts, in a list pane
@@ -2154,10 +2183,39 @@ class DocumentPane {
 
 // -- web panes (lists, pages, Claude's panes) --------------------------------------------------
 
+// -- explore maps: laying out a room, for the way the user came (explore.py writes what is in it) --
+
+const GEO = { W: 158, H: 42, GAP: 13, WT: 150, WM: 72, CW: 212, CH: 104, GX: 40, GY: 34, PAD: 26, LBL: 24, TRUNK: 20, WA: 56 };
+const CAP = { left: 4, right: 4, top: 2, bottom: 2 };              // a cell drawn there shows this many, then "+N more"
+const CELL_HOME = { people: "left", documents: "right", topics: "top", questions: "bottom" };
+const CELL_LABEL = { people: "People", documents: "Documents", topics: "Topics", questions: "Questions" };
+const VEC = { left: [-1, 0], right: [1, 0], top: [0, -1], bottom: [0, 1] };
+const posOf = ([x, y]) => (x < 0 ? "left" : x > 0 ? "right" : y < 0 ? "top" : "bottom");
+const OPPOSITE = { left: "right", right: "left", top: "bottom", bottom: "top" };
+// the eight ways to turn or mirror the cells (on screen, y down)
+const TURNS = [([x, y]) => [x, y], ([x, y]) => [-x, y], ([x, y]) => [x, -y], ([x, y]) => [-x, -y],
+               ([x, y]) => [y, x], ([x, y]) => [-y, -x], ([x, y]) => [-y, x], ([x, y]) => [y, -x]];
+// Where the cells go so that the room the user came from (in cell `cell`) is on side `side`: of the
+// turns that do it, the one that moves fewest cells from their usual places.
+function orientFor(cell, side) {
+  let best = null;
+  for (const t of TURNS) {
+    const o = Object.fromEntries(Object.entries(CELL_HOME).map(([c, p]) => [c, posOf(t(VEC[p]))]));
+    if (o[cell] !== side) continue;
+    const moved = Object.keys(o).filter((c) => o[c] !== CELL_HOME[c]).length;
+    if (!best || moved < best.moved) best = { o, moved };
+  }
+  return best ? best.o : { ...CELL_HOME };
+}
+
 class WebPane {
   constructor(id, kind, content, title) {
     this.id = id; this.kind = kind; this.content = content; this._title = title; this.link = null;
     this.selected = []; this.form = {}; this.sequence = null; this.cursor = -1;
+    // an explore map (data-rooms, docs/EXPLORE.md): the room shown, the way back, every step taken,
+    // the rooms seen, and the rooms that came with the last update and haven't been visited
+    this.rooms = null; this.room = null; this.roomBack = []; this.roomPath = []; this.roomsSeen = new Set();
+    this.roomsKnown = null; this.roomsNew = new Set();
     this.root = el("section", { class: "pane", "data-pane": id });
     this.head = el("div", { class: "pane-head" }, el("span", { class: "pane-title" }, title || kind), el("span", { class: "status" }));
     this.frame = el("iframe", { class: "web" });
@@ -2170,10 +2228,450 @@ class WebPane {
   state() {
     return { id: this.id, kind: this.kind, title: this._title, link: this.link,
       selection: this.selected.map((s) => parseLoc(s)), position: this.cursor >= 0 ? this.cursor + 1 : null,
-      length: this.items().length, form: this.form, sequence: this.sequence ? { length: this.sequence.length } : null };
+      length: this.items().length, form: this.form, sequence: this.sequence ? { length: this.sequence.length } : null,
+      ...(this.rooms ? { explore: this.exploreState() } : {}) };
   }
   doc() { return this.frame.contentDocument; }
-  items() { return this.doc() ? [...this.doc().querySelectorAll("[data-locator]")] : []; }
+  // the rows to move through: in a map, only the room shown
+  items() {
+    if (!this.doc()) return [];
+    const all = [...this.doc().querySelectorAll("[data-locator]")];
+    return this.rooms ? all.filter((x) => !x.closest("section[data-room]")?.hidden) : all;
+  }
+
+  // -- explore maps: one room at a time ---------------------------------------------------------
+  // The map's HTML holds every room; this shows the current one, moves on #room-ID links,
+  // and keeps the room and the path when Claude adds rooms (the content is replaced).
+  wireRooms(d) {
+    const box = d.querySelector("[data-rooms]");
+    this.rooms = box;
+    if (!box) return;
+    const ids = [...box.querySelectorAll("section[data-room]")].map((x) => x.dataset.room);
+    if (this.roomsKnown) for (const i of ids) if (!this.roomsKnown.has(i)) this.roomsNew.add(i);
+    this.roomsKnown = new Set(ids);
+    const start = ids.includes(this.room) ? this.room : ids.includes(box.dataset.start) ? box.dataset.start : ids[0];
+    if (start) this.showRoom(start, false);       // the same room again isn't a step
+    d.defaultView.addEventListener("resize", () => this.fitRoom());
+  }
+  roomSection(id) { return this.rooms?.querySelector(`section[data-room="${CSS.escape(id)}"]`) || null; }
+  showRoom(id, push = true) {
+    const sec = this.roomSection(id);
+    if (!sec) return toast("That room isn't on the map");
+    // moving: which way (where the room was drawn, seen from here), and the new room turned so the
+    // room left behind is on the side it was left by; then the drawing slides there
+    const old = this.room && this.room !== id ? this.roomSection(this.room) : null;
+    const shot = old && !old.hidden && !old.dataset.of && !sec.dataset.of ? this.snapshot(old) : null;
+    const way = shot && this.wayTo(old, id);
+    if (this.room !== id) {
+      const back = sec.querySelector(`.gin > a.gn[data-cell][href="#room-${CSS.escape(this.room || "")}"]`);
+      this.roomOrient = way && back ? orientFor(back.dataset.cell, OPPOSITE[way]) : sec.dataset.of ? this.roomOrient : null;
+    }
+    if (push && this.room && this.room !== id) this.roomBack.push(this.room);
+    if (this.room && this.room !== id) this.roomFrom = this.room;
+    if (this.room !== id) { this.roomPath.push(id); if (this.roomPath.length > 200) this.roomPath.shift(); }
+    if (this.room !== id) this.roomMore = this.roomDate = null;     // a selected "…" or date belongs to its room
+    this.room = id;
+    this.roomsSeen.add(id);
+    this.roomsNew.delete(id);
+    const top = old ? old.offsetTop : 0;
+    for (const x of this.rooms.querySelectorAll("section[data-room]")) x.hidden = x !== sec;
+    this.drawRoomChrome(sec);
+    this.layoutRoom(sec);
+    this.drawSecondaries(sec);
+    this.fitRoom();
+    if (shot) this.slide(old, sec, shot, way, top);
+    this.cursor = -1; this.selected = [];
+    // a document's room shows the document beside the map: the map is for finding, the pane for reading
+    if (push && paneExists(this.link)) this.openRoomDoc(sec);
+    this.doc().scrollingElement && (this.doc().scrollingElement.scrollTop = 0);
+    changed();
+  }
+  // a document room's document in the pane linked to the map, or a new one beside it if that was closed
+  openRoomDoc(sec) {
+    if (sec?.dataset.kind !== "doc" || sec.dataset.of) return;
+    this.openRoomLoc(sec.dataset.ref);
+  }
+  openRoomLoc(loc) {
+    if (paneExists(this.link)) {
+      if (pane(this.link)) reveal(this.link);
+      Promise.resolve(callPane(this.link, "seqOpen", { items: [loc], position: 0, from: this.id }, loc)).catch(() => {});
+    } else openFromPane(this, loc, true, false);
+  }
+  // Where each room is drawn now (the room itself, its neighbours, the chips), on screen.
+  snapshot(sec) {
+    const out = new Map(), gin = sec.querySelector(".gin");
+    if (!gin) return out;
+    const c = gin.querySelector(".gc");
+    if (c) out.set(sec.dataset.room, c.getBoundingClientRect());
+    for (const a of gin.querySelectorAll('a.gn[href^="#room-"], a.gsc')) {
+      const id = a.getAttribute("href").slice(6);
+      if (a.style.display !== "none" && !id.includes("--")) out.set(id, a.getBoundingClientRect());
+    }
+    return out;
+  }
+  // which way room `id` lies from the room drawn in `sec`: the side of its cell, or of its chip
+  wayTo(sec, id) {
+    const a = sec.querySelector(`.gin a[href="#room-${CSS.escape(id)}"]`), c = sec.querySelector(".gin .gc");
+    if (!a || !c || a.style.display === "none") return null;
+    if (a.dataset.cell) return (this.roomOrient || CELL_HOME)[a.dataset.cell] || null;
+    const r = a.getBoundingClientRect(), q = c.getBoundingClientRect();
+    const dx = r.left + r.width / 2 - (q.left + q.width / 2), dy = r.top + r.height / 2 - (q.top + q.height / 2);
+    return Math.abs(dx) > Math.abs(dy) ? (dx < 0 ? "left" : "right") : (dy < 0 ? "top" : "bottom");
+  }
+  // The move, animated: what is in both drawings glides from its old place to its new one, the old
+  // drawing slides away from the way the user went and fades, the rest of the new one comes in from
+  // that way, and its edges fade in last. Nothing, if the system asks for less motion.
+  slide(old, sec, shot, way, top) {
+    const win = this.doc().defaultView;
+    clearTimeout(this.slideTimer);
+    this.slideDone?.();
+    if (win.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const [vx, vy] = way ? VEC[way] : [0, 0], MS = 340, ease = "cubic-bezier(.3,.7,.3,1)";
+    const g = sec.querySelector(".gwrap"), z = parseFloat(g.style.zoom) || 1;
+    const fresh = this.snapshot(sec), moved = [], arrived = [];
+    // the old drawing stays for a moment, over the new, without what moves into the new
+    Object.assign(old.style, { position: "absolute", left: "0", right: "0", top: top + "px", pointerEvents: "none", zIndex: "0" });
+    old.hidden = false;
+    Object.assign(sec.style, { position: "relative", zIndex: "1" });
+    const gone = [];
+    for (const e of old.querySelectorAll(".gin .gc, .gin a[href^='#room-']")) {
+      const id = e.classList.contains("gc") ? old.dataset.room : e.getAttribute("href").slice(6);
+      if (fresh.has(id)) { e.style.visibility = "hidden"; gone.push(e); }
+    }
+    for (const e of old.querySelectorAll(".ex-nav, .ex-status")) { e.style.visibility = "hidden"; gone.push(e); }
+    const gin = sec.querySelector(".gin"), base = gin.getBoundingClientRect();
+    for (const e of gin.children) {
+      const id = e.classList.contains("gc") ? sec.dataset.room : e.matches("a[href^='#room-']") ? e.getAttribute("href").slice(6) : null;
+      const was = id && shot.get(id);
+      if (was && e.style.display !== "none") {
+        // its own place and size, moved from the old ones: the words reflow rather than stretch
+        const to = { left: e.style.left, top: e.style.top, width: e.style.width, height: e.style.height };
+        Object.assign(e.style, { left: (was.left - base.left) / z + "px", top: (was.top - base.top) / z + "px",
+                                 width: was.width / z + "px", height: was.height / z + "px", zIndex: "4" });
+        e.dataset.to = JSON.stringify(to);
+        moved.push(e);
+      } else {
+        Object.assign(e.style, { opacity: "0", transform: `translate(${vx * 36}px, ${vy * 36}px)` });
+        arrived.push(e);
+      }
+    }
+    old.getBoundingClientRect();                                        // the starting places, before the move
+    Object.assign(old.style, { transition: `opacity ${MS}ms ${ease}, transform ${MS}ms ${ease}`, opacity: "0",
+                               transform: `translate(${-vx * 60}px, ${-vy * 60}px)` });
+    const props = ["left", "top", "width", "height"].map((k) => `${k} ${MS}ms ${ease}`).join(", ");
+    for (const e of moved) { Object.assign(e.style, { transition: props }, JSON.parse(e.dataset.to)); delete e.dataset.to; }
+    for (const e of arrived) {
+      const late = e.tagName.toLowerCase() === "svg" ? MS * 0.55 : MS * 0.2;
+      Object.assign(e.style, { transition: `opacity ${MS * 0.8}ms ease ${late}ms, transform ${MS}ms ${ease} ${late}ms`, opacity: "", transform: "" });
+    }
+    this.slideDone = () => {
+      this.slideDone = null;
+      old.hidden = old !== this.roomSection(this.room);
+      for (const k of ["position", "left", "right", "top", "pointerEvents", "zIndex", "transition", "opacity", "transform"]) old.style[k] = "";
+      for (const k of ["position", "zIndex"]) sec.style[k] = "";
+      for (const e of gone) e.style.visibility = "";
+      for (const e of [...moved, ...arrived]) for (const k of ["transition", "transform", "transformOrigin", "opacity", "zIndex"]) e.style[k] = "";
+    };
+    this.slideTimer = setTimeout(() => this.slideDone?.(), MS * 1.6);
+  }
+  // A room's graph, laid out: its cells where this.roomOrient puts them (the room the user came from
+  // on the side they came from), as many of each as fit there, then "+N more", and right-angled edges.
+  layoutRoom(sec) {
+    const g = sec?.querySelector(".gwrap"), gin = g?.querySelector(".gin");
+    if (!gin) return;
+    const d = this.doc(), NS = "http://www.w3.org/2000/svg", { W, H, GAP, WT, WM, CW, CH, GX, GY, PAD, LBL, TRUNK, WA } = GEO;
+    const orient = this.roomOrient || CELL_HOME, cellAt = {};
+    for (const [c, p] of Object.entries(orient)) cellAt[p] = c;
+    gin.querySelectorAll(".gen").forEach((e) => e.remove());
+    const svg = gin.querySelector("svg.gedges");
+    svg.replaceChildren();
+    const all = { left: [], right: [], top: [], bottom: [] }, asks = {};
+    for (const a of gin.querySelectorAll(":scope > a.gn[data-cell]")) {
+      const p = orient[a.dataset.cell] || "top";
+      if (a.classList.contains("gask")) asks[p] = a; else all[p].push(a);
+    }
+    const from = this.roomFrom && "#room-" + this.roomFrom, shown = {}, more = {}, n = {};
+    for (const p of Object.keys(all)) {
+      const xs = all[p], i = xs.findIndex((a) => a.getAttribute("href") === from);
+      if (i >= CAP[p]) xs.unshift(...xs.splice(i, 1));           // where the user came from is always drawn
+      shown[p] = xs.length <= CAP[p] + 1 ? xs : xs.slice(0, CAP[p]);
+      for (const a of xs) a.style.display = shown[p].includes(a) ? "" : "none";
+      more[p] = xs.length - shown[p].length;
+      n[p] = shown[p].length + (more[p] ? 1 : 0) + (asks[p] ? 1 : 0);
+    }
+    const stack = (p) => n[p] * H + Math.max(n[p] - 1, 0) * GAP;
+    const rowW = (p) => shown[p].length * WT + (more[p] ? WM : 0) + (asks[p] ? WA : 0) + Math.max(n[p] - 1, 0) * GAP;
+    const midH = Math.max(CH, stack("left"), stack("right")), wide = Math.max(rowW("top"), rowW("bottom"));
+    let x = PAD + (n.left ? W + GX : 0);
+    const centerCol = Math.max(x, PAD + (wide - CW) / 2), leftX = centerCol - GX - W, rightX = centerCol + CW + GX;
+    let width = Math.max(n.right ? rightX + W : centerCol + CW, centerCol + (CW + wide) / 2) + PAD;
+    const topY = n.top ? PAD / 2 + LBL + 8 : null;
+    const midY = (n.top ? topY + H + GY : PAD / 2) + LBL;
+    const bottomY = n.bottom ? midY + midH + GY : null;
+    let height = (n.bottom ? bottomY + H + LBL + 8 : midY + midH) + PAD / 2;
+    const cx = centerCol, cy = midY + (midH - CH) / 2, cmx = cx + CW / 2, cmy = cy + CH / 2;
+    const put = (e, x, y, w, h) => Object.assign(e.style, { left: x + "px", top: y + "px", width: w + "px", height: h + "px" });
+    const gen = (tag, cls, text, x, y, attrs = {}) => {
+      const e = d.createElement(tag);
+      e.className = cls + " gen";
+      if (text) e.textContent = text;
+      Object.assign(e.style, { left: x + "px", top: y + "px" });
+      for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+      gin.append(e);
+      return e;
+    };
+    const line = (x1, y1, x2, y2, w = 1.8, dash = false) => {
+      const l = d.createElementNS(NS, "line");
+      for (const [k, v] of Object.entries({ x1, y1, x2, y2, "stroke-width": w })) l.setAttribute(k, v);
+      if (dash) { l.setAttribute("stroke-dasharray", "3 3"); l.setAttribute("class", "stub"); }
+      svg.append(l);
+    };
+    const tag = (a, x, y, align) => {
+      if (!a.dataset.rel) return;
+      const t = gen("span", "gel " + align, a.dataset.rel, x, y, { title: a.dataset.rel });
+      t.style.maxWidth = W - 24 + "px";
+    };
+    const moreNode = (p, x, y, w) => {
+      const a = gen("a", "gn gmore", "", x, y, { href: `#room-${sec.dataset.room}--${cellAt[p]}`, title: `${more[p]} more: show them all` });
+      a.append(Object.assign(d.createElement("span"), { className: "gt", textContent: `+${more[p]} more` }));
+      put(a, x, y, w, H);
+    };
+    for (const p of ["left", "right"]) {
+      if (!n[p]) continue;
+      const nx = p === "left" ? leftX : rightX, y0 = midY + (midH - stack(p)) / 2;
+      gen("span", "gcell", CELL_LABEL[cellAt[p]], nx, y0 - LBL);
+      const trunk = p === "left" ? cx - TRUNK : cx + CW + TRUNK, ends = [cmy];
+      const near = p === "left" ? nx + W : nx;
+      let k = 0;
+      for (const a of shown[p]) {
+        const ny = y0 + k++ * (H + GAP), ey = ny + H / 2;
+        put(a, nx, ny, W, H);
+        ends.push(ey);
+        line(near, ey, trunk, ey, Number(a.dataset.weight) || 1.8);
+        tag(a, p === "left" ? nx + W - 8 : nx + 8, ny - 7, p === "left" ? "r" : "l");
+      }
+      if (more[p]) {
+        const my = y0 + k++ * (H + GAP);
+        moreNode(p, nx, my, W);
+        ends.push(my + H / 2);
+        line(near, my + H / 2, trunk, my + H / 2, 1.4);
+      }
+      if (asks[p]) {
+        const ay = y0 + k * (H + GAP), ax = p === "left" ? nx + W - WA : nx;
+        put(asks[p], ax, ay, WA, H);
+        ends.push(ay + H / 2);
+        line(p === "left" ? ax + WA : ax, ay + H / 2, trunk, ay + H / 2, 1.4, true);
+      }
+      line(p === "left" ? cx : cx + CW, cmy, trunk, cmy, 2.2);
+      line(trunk, Math.min(...ends), trunk, Math.max(...ends), 2.2);
+    }
+    for (const p of ["top", "bottom"]) {
+      if (!n[p]) continue;
+      const ny = p === "top" ? topY : bottomY, x0 = centerCol + (CW - rowW(p)) / 2;
+      gen("span", "gcell", CELL_LABEL[cellAt[p]], x0, p === "top" ? ny - LBL + 4 : ny + H + 6);
+      const trunk = p === "top" ? cy - TRUNK : cy + CH + TRUNK, ends = [cmx], near = p === "top" ? ny + H : ny;
+      let mx = x0;
+      for (const a of shown[p]) {
+        put(a, mx, ny, WT, H);
+        const ex = mx + WT / 2;
+        ends.push(ex);
+        line(ex, near, ex, trunk, Number(a.dataset.weight) || 1.8);
+        tag(a, ex, near - 7, "c");
+        mx += WT + GAP;
+      }
+      if (more[p]) {
+        moreNode(p, mx, ny, WM);
+        ends.push(mx + WM / 2);
+        line(mx + WM / 2, near, mx + WM / 2, trunk, 1.4);
+        mx += WM + GAP;
+      }
+      if (asks[p]) {
+        put(asks[p], mx, ny, WA, H);
+        ends.push(mx + WA / 2);
+        line(mx + WA / 2, near, mx + WA / 2, trunk, 1.4, true);
+      }
+      line(cmx, p === "top" ? cy : cy + CH, cmx, trunk, 2.2);
+      line(Math.min(...ends), trunk, Math.max(...ends), trunk, 2.2);
+    }
+    const c = gin.querySelector(".gc");
+    put(c, cx, cy, CW, CH);
+    // the dates, under everything
+    const tl = gin.querySelector(".gtl");
+    if (tl) {
+      const tw = parseFloat(tl.style.width), th = parseFloat(tl.style.height);
+      width = Math.max(width, tw + 2 * PAD);
+      Object.assign(tl.style, { left: (width - tw) / 2 + "px", top: height - PAD / 2 + 8 + "px" });
+      height += th + 8;
+    }
+    svg.setAttribute("width", width); svg.setAttribute("height", height);
+    svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
+    g.dataset.w = width; g.dataset.h = height;
+    Object.assign(g.style, { width: width + "px", height: height + "px" });
+  }
+  // The user's earlier rooms two steps away, as small chips beside the neighbour that leads to them,
+  // so where they came from stays in sight. Their place says nothing about their kind (the colour
+  // does): each goes in the free space nearest its neighbour, inside the drawing if it can.
+  drawSecondaries(sec) {
+    const g = sec?.querySelector(".gwrap"), gin = g?.querySelector(".gin");
+    if (!gin) return;
+    const d = this.doc(), NS = "http://www.w3.org/2000/svg";
+    gin.querySelectorAll(".gsc, svg.gsec").forEach((e) => e.remove());
+    const W0 = Number(g.dataset.w), H0 = Number(g.dataset.h);
+    Object.assign(g.style, { width: W0 + "px", height: H0 + "px", zoom: "1" });
+    Object.assign(gin.style, { left: "0px", top: "0px" });
+    g.dataset.wNow = W0;
+    if (sec.dataset.of) return;
+    const here = this.room, shown = new Map();
+    for (const a of gin.querySelectorAll('a.gn[href^="#room-"]')) shown.set(a.getAttribute("href").slice(6), a);
+    const recent = [...new Set([...this.roomPath].reverse())].filter((r) => r !== here);
+    const rank = (r) => { const i = recent.indexOf(r); return i < 0 ? 1e9 : i; };
+    const picks = [], perP = new Map();
+    for (const sid of recent.slice(0, 10)) {
+      if (picks.length >= 4) break;
+      if (shown.has(sid)) continue;
+      const ps = (this.roomSection(sid)?.dataset.adj || "").split(" ").filter((p) => shown.has(p) && (perP.get(p) || 0) < 2);
+      if (!ps.length) continue;
+      const p = ps.sort((a, b) => rank(a) - rank(b))[0];
+      perP.set(p, (perP.get(p) || 0) + 1);
+      picks.push([sid, p]);
+    }
+    if (!picks.length) return;
+    // what is already drawn, in the drawing's px
+    const base = gin.getBoundingClientRect();
+    const box = (e) => { const r = e.getBoundingClientRect(); return { x: r.left - base.left, y: r.top - base.top, w: r.width, h: r.height }; };
+    const obstacles = [...gin.children].filter((e) => e.tagName.toLowerCase() !== "svg").map(box).filter((r) => r.w && r.h);
+    for (const l of gin.querySelectorAll("svg.gedges line")) {         // the edges already drawn, as thin boxes
+      const [x1, y1, x2, y2] = ["x1", "y1", "x2", "y2"].map((k) => Number(l.getAttribute(k)));
+      obstacles.push({ x: Math.min(x1, x2) - 1, y: Math.min(y1, y2) - 1, w: Math.abs(x2 - x1) + 2, h: Math.abs(y2 - y1) + 2, edge: true });
+    }
+    const hit = (a, b, m = 0) => a.x < b.x + b.w + m && b.x < a.x + a.w + m && a.y < b.y + b.h + m && b.y < a.y + a.h + m;
+    // the edge: out of the neighbour's nearer side, then (if need be) a turn into the chip
+    const route = (P, c) => {
+      const pcx = P.x + P.w / 2, pcy = P.y + P.h / 2, ccx = c.x + c.w / 2, ccy = c.y + c.h / 2;
+      const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+      if (c.x >= P.x + P.w || c.x + c.w <= P.x) {             // beside it
+        const sx = c.x >= P.x + P.w ? P.x + P.w : P.x, ex = c.x >= P.x + P.w ? c.x : c.x + c.w;
+        const y = clamp(ccy, P.y + 6, P.y + P.h - 6);
+        if (y >= c.y + 3 && y <= c.y + c.h - 3) return [[sx, y, ex, y]];
+        return [[sx, y, ccx, y], [ccx, y, ccx, ccy < y ? c.y + c.h : c.y]];
+      }
+      const x = clamp(ccx, P.x + 8, P.x + P.w - 8), sy = ccy < pcy ? P.y : P.y + P.h;
+      return [[x, sy, x, ccy < pcy ? c.y + c.h : c.y]];
+    };
+    const sameBox = (a, b) => Math.abs(a.x - b.x) < 1 && Math.abs(a.y - b.y) < 1 && Math.abs(a.w - b.w) < 1;
+    const crosses = ([x1, y1, x2, y2], r) => {
+      const seg = { x: Math.min(x1, x2), y: Math.min(y1, y2), w: Math.abs(x2 - x1) || 1, h: Math.abs(y2 - y1) || 1 };
+      return r.edge ? hit(seg, r) : hit(seg, r, 3);
+    };
+    const svg = d.createElementNS(NS, "svg");
+    svg.setAttribute("class", "gsec");
+    const placed = [];
+    for (const [sid, pid] of picks) {
+      const ssec = this.roomSection(sid), P = box(shown.get(pid));
+      const a = d.createElement("a");
+      a.className = `gsc k-${ssec.dataset.kind}` + (ssec.dataset.explored === "1" ? "" : " unexplored");
+      a.href = "#room-" + sid;
+      const t = ssec.dataset.title.replace(/^\s*((re|aw|sv|fwd?|wg)\s*:\s*)+/i, "");
+      a.title = `${ssec.dataset.title} · you were here · next to ${this.roomSection(pid)?.dataset.title || pid}`;
+      a.append(Object.assign(d.createElement("span"), { textContent: t }));
+      gin.append(a);
+      const cw = Math.ceil(a.getBoundingClientRect().width), ch = Math.ceil(a.getBoundingClientRect().height);
+      let best = null;
+      for (let y = -ch - 40; y <= H0 + 40; y += 6) for (let x = -cw - 60; x <= W0 + 60; x += 6) {
+        const c = { x, y, w: cw, h: ch };
+        if (obstacles.some((o) => hit(c, o, 7))) continue;
+        const gx = Math.max(P.x - (x + cw), x - (P.x + P.w), 0), gy = Math.max(P.y - (y + ch), y - (P.y + P.h), 0);
+        let score = Math.hypot(gx, gy);
+        if (gx + gy < 12) continue;                                   // room for an edge
+        if (gx + gy < 16) score += 10 * (16 - gx - gy);               // and enough of one to see
+        score += 4 * (Math.max(0, -x) + Math.max(0, x + cw - W0) + Math.max(0, -y) + Math.max(0, y + ch - H0));
+        const segs = route(P, c);
+        if (obstacles.some((o) => !o.edge && !sameBox(o, P) && segs.some((sg) => crosses(sg, o)))) score += 400;
+        score += 30 * obstacles.filter((o) => o.edge && segs.some((sg) => crosses(sg, o))).length;
+        if (!best || score < best.score) best = { score, c, segs };
+      }
+      if (!best) { a.remove(); continue; }
+      Object.assign(a.style, { left: best.c.x + "px", top: best.c.y + "px" });
+      obstacles.push(best.c);
+      placed.push(best.c);
+      for (const [x1, y1, x2, y2] of best.segs) {
+        const l = d.createElementNS(NS, "line");
+        for (const [k, v] of Object.entries({ x1, y1, x2, y2 })) l.setAttribute(k, v);
+        svg.append(l);
+      }
+    }
+    gin.prepend(svg);
+    // grow the drawing to hold what went outside it, shifting it right or down for what went left or up
+    const minX = Math.min(0, ...placed.map((c) => c.x - 6)), minY = Math.min(0, ...placed.map((c) => c.y - 6));
+    const maxX = Math.max(W0, ...placed.map((c) => c.x + c.w + 6)), maxY = Math.max(H0, ...placed.map((c) => c.y + c.h + 6));
+    Object.assign(gin.style, { left: -minX + "px", top: -minY + "px" });
+    Object.assign(g.style, { width: maxX - minX + "px", height: maxY - minY + "px" });
+    g.dataset.wNow = maxX - minX;
+  }
+  // the drawing is laid out in px: scaled down to the pane's width, never up
+  fitRoom() {
+    const g = this.room && this.roomSection(this.room)?.querySelector(".gwrap");
+    if (!g) return;
+    const avail = this.doc().documentElement.clientWidth - 24, w = Number(g.dataset.wNow || g.dataset.w) || g.offsetWidth;
+    g.style.zoom = String(Math.min(1, avail / w));
+  }
+  roomBackTo() {
+    const id = this.roomBack.pop();
+    if (id) this.showRoom(id, false);
+    else toast("This is where you started");
+  }
+  // the parts that depend on the walk, not the map: the path (only the last few steps, so it
+  // never crowds the room), what's new since Claude last added rooms, and the back link
+  drawRoomChrome(sec) {
+    const d = this.doc(), title = (id) => this.roomSection(id)?.dataset.title || id;
+    const link = (id) => { const a = d.createElement("a"); a.href = "#room-" + id; a.textContent = title(id); return a; };
+    const trail = [...this.roomBack, this.room];
+    const path = $("[data-room-path]", sec);
+    if (path) {
+      const shown = trail.slice(-4), parts = [];
+      if (trail.length > shown.length) { const s = d.createElement("span"); s.textContent = "…"; s.title = `${trail.length - shown.length} earlier`; parts.push(s); }
+      shown.forEach((id, i) => {
+        if (i === shown.length - 1) { const b = d.createElement("b"); b.textContent = title(id); parts.push(b); }
+        else parts.push(link(id));
+      });
+      path.replaceChildren(...parts.flatMap((x, i) => i ? [d.createTextNode(" › "), x] : [x]));
+    }
+    const back = $("[data-room-back]", sec);
+    if (back) back.classList.toggle("ex-disabled", !this.roomBack.length);
+    // the room the user just left, among this one's neighbours: where they came from
+    for (const a of sec.querySelectorAll("a.gn")) {
+      const from = !!this.roomFrom && a.getAttribute("href") === "#room-" + this.roomFrom;
+      a.classList.toggle("ex-from", from);
+      if (from) a.title = "where you came from · " + a.title.replace(/^where you came from · /, "");
+    }
+    const fresh = [...this.roomsNew].filter((x) => !this.roomsSeen.has(x));
+    for (const a of this.rooms.querySelectorAll('a[href^="#room-"]'))
+      a.classList.toggle("ex-new", fresh.includes(a.getAttribute("href").slice(6)));
+    // what's new *here*: new rooms elsewhere on the map wait until the user is next to them
+    const here = new Set([...sec.querySelectorAll("a.gn.ex-new")].map((a) => a.getAttribute("href")));
+    // a selected "…": "this" is more of its cell, and the status line says so
+    for (const a of sec.querySelectorAll("a.gask")) a.classList.toggle("ex-sel", this.roomMore === a.dataset.more);
+    for (const a of sec.querySelectorAll("a.gtick, a.gspan")) a.classList.toggle("ex-sel", this.roomDate?.el === a);
+    const st = $(".ex-status", sec);
+    if (st) {
+      st.dataset.plain ??= st.textContent;
+      const day = this.roomDate && new Date(this.roomDate.date + "T12:00:00").toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
+      st.textContent = this.roomMore ? `Ask Claude about this to find more ${this.roomMore}`
+        : this.roomDate ? `Ask Claude about this to see what happened around ${day}` : st.dataset.plain;
+      st.classList.toggle("on", !!(this.roomMore || this.roomDate));
+    }
+    const nw = $("[data-room-new]", sec);
+    if (nw) nw.textContent = here.size ? `✦ ${here.size} new here` : "";
+  }
+  exploreState() {
+    const sec = this.room && this.roomSection(this.room);
+    return { map: this.rooms.dataset.map, room: sec?.dataset.of || this.room, ...(sec?.dataset.of ? { showing: this.room } : {}),
+             ...(this.roomMore ? { more: this.roomMore } : {}),
+             ...(this.roomDate ? { date: { date: this.roomDate.date, what: this.roomDate.what, ...(this.roomDate.loc ? { loc: this.roomDate.loc } : {}) } } : {}),
+             title: sec?.dataset.title, kind: sec?.dataset.kind, ref: sec?.dataset.ref, explored: sec?.dataset.explored === "1",
+             path: this.roomPath.slice(-30), back: this.roomBack.slice(-10),
+             new: [...this.roomsNew].filter((x) => !this.roomsSeen.has(x)) };
+  }
 
   wire() {
     themeFrame(this.frame);
@@ -2186,6 +2684,38 @@ class WebPane {
       if (a && a.getAttribute("href").startsWith("loc:")) {
         ev.preventDefault();
         openFromPane(this, a.getAttribute("href").slice(4), true, false, a.dataset.mode);
+        return;
+      }
+      // a suggestion to copy for Claude (the viewer never prompts Claude itself)
+      const ask = ev.target.closest("[data-ask]");
+      if (ask) { ev.preventDefault(); askClaude(ask.dataset.ask); return; }
+      // a cell's "…": select it (or unselect), so "this" is more of that cell
+      if (a && this.rooms && a.classList.contains("gask")) {
+        ev.preventDefault();
+        this.roomMore = this.roomMore === a.dataset.more ? null : a.dataset.more;
+        this.roomDate = null;
+        this.drawRoomChrome(this.roomSection(this.room));
+        changed();
+        return;
+      }
+      // a date on the timeline: its words in the document beside, and it is "this"
+      if (a && this.rooms && (a.classList.contains("gtick") || a.classList.contains("gspan"))) {
+        ev.preventDefault();
+        const same = this.roomDate?.el === a;
+        this.roomDate = same ? null : { el: a, date: a.dataset.date, what: a.dataset.what, loc: a.dataset.loc || null };
+        this.roomMore = null;
+        if (!same && a.dataset.loc) this.openRoomLoc(a.dataset.loc);
+        this.drawRoomChrome(this.roomSection(this.room));
+        changed();
+        return;
+      }
+      const gc = this.rooms && ev.target.closest(".gc");
+      // the room's whole title and note; for a document, the document again too
+      if (gc) { gc.classList.toggle("open"); this.openRoomDoc(gc.closest("section[data-room]")); return; }
+      if (a && this.rooms && /^#(room-|back$)/.test(a.getAttribute("href"))) {
+        ev.preventDefault();
+        const h = a.getAttribute("href");
+        if (h === "#back") this.roomBackTo(); else this.showRoom(decodeURIComponent(h.slice(6)));
         return;
       }
       if (a && a.getAttribute("href").startsWith("#")) {
@@ -2230,6 +2760,7 @@ class WebPane {
     d.addEventListener("input", record);
     const seq = d.querySelector("[data-sequence]");
     if (seq && !this.sequence) this.sequence = [...seq.querySelectorAll("[data-locator]")].map((x) => x.dataset.locator);
+    this.wireRooms(d);
     fillAttributes(d);
     this.markVisited();
     changed();
@@ -3453,6 +3984,15 @@ const commands = {
     entityCard.pin(p, { ...x, claude: true }, r ? [r.left, r.bottom - 14] : [innerWidth / 2, innerHeight / 3]);
     return { pane: p.id, ...(x.isDate ? { date: x.resolved } : { entity: c.entity || x.entities?.[0] || null }),
              mention: { doc: p.info.doc, layer: e.layer, select: { char: [x.start, x.end] } }, text: e.cps.slice(x.start, x.end).join("") };
+  },
+  // take the user to a room of an explore map (when they ask to be taken there)
+  async "explore-go"(c) {
+    const p = pane(c.pane);
+    if (!p?.rooms) throw new Error("no explore map in pane " + c.pane);
+    if (!p.roomSection(c.room)) throw new Error("no room " + c.room + " in the map shown");
+    reveal(p.id);
+    p.showRoom(c.room);
+    return { pane: p.id, ...p.exploreState() };
   },
   async "clear-highlights"(c) {
     for (const p of c.pane ? [pane(c.pane)] : adhoc.panes) if (p?.kind === "document") p.clearHighlights();
