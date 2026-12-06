@@ -194,6 +194,26 @@ def test_the_overview_opens_what_a_row_names(m):
     assert r["room"].startswith("ent-") and r["title"] == "Dana Okafor"
     with pytest.raises(view.OpenError):
         view.pane_for(m, "about", "person:nobody@nowhere.example")
+    # a document's Explore button: a map that starts from it, the same one the next time (#134)
+    r = view.pane_for(m, "from", "doc:" + docs[1])
+    header, rooms = explore.load(m, r["map"])
+    assert r["map"].startswith("from-") and rooms[r["room"]]["ref"] == "doc:" + docs[1] and rooms[r["room"]]["explored"]
+    assert header["from"] == "doc:" + docs[1] and [x["to"] for x in rooms["lobby"]["exits"]] == [r["room"]]
+    assert (view.pane_for(m, "from", "doc:" + docs[1])["map"]) == r["map"]
+    # a room of a map in a tab of its own: a copy of the map that starts there (#131)
+    explore.add(m, "pallet", "question:Who signed?", frm="doc:" + docs[0], by="claude")
+    _, old = explore.load(m, "pallet")
+    q = explore.find(old, "question:Who signed?")["room"]
+    explore.set_work(m, "pallet", q, "bears", state="running")
+    r = view.pane_for(m, "branch", f"pallet/{q}", by="user:u")
+    header, rooms = explore.load(m, r["map"])
+    assert r["room"] == q and r["title"] == "Who signed?" and header["from"] == {"map": "pallet", "room": q}
+    assert [x["to"] for x in rooms["lobby"]["exits"]] == [q] and set(old) == set(rooms)
+    assert "work" not in rooms[q]                         # the agent at work writes to the old map
+    assert explore.load(m, "pallet")[1][q]["work"]["bears"]["state"] == "running"
+    assert view.pane_for(m, "branch", f"pallet/{q}")["map"] != r["map"]     # each a map of its own
+    with pytest.raises(view.OpenError):
+        view.pane_for(m, "branch", "pallet/no-such-room")
     # nothing outside the work product, and only the filters the overview uses
     for what, ref in [("page", "matter.toml"), ("page", "workspace/../matter.toml"), ("list", "/etc/passwd"),
                       ("list", "workspace/lists/none.list.jsonl"), ("docs", "date:2026"), ("docs", "kind:a b"), ("map", "none"), ("map", "../x"), ("x", "y")]:

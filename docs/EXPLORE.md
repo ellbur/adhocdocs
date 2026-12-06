@@ -117,6 +117,15 @@ Each room is drawn as a small graph on a grid of labelled cells:
 - **A document's room** opens the document in the pane beside the map (or
   above it, in a tall window). Clicking the room in the middle shows it
   again, after the user has moved on in that pane or closed it.
+- **Explore from a document**: the document view's **Explore** button
+  opens a map that starts from it, `from-NAME`, at its room, in a tab of
+  its own; the next time, the same map (#134).
+- **A room in a new tab**: right-click a room (the one in the middle, a
+  neighbour, or a group's heading) for **Open in a new tab**, or
+  Ctrl-click it (⌘ on a Mac). The new tab has a new map: a copy of this
+  one, every room Claude and the agents added, whose lobby leads only to
+  that room and which is titled for it. The two maps go their own ways
+  from there; an agent at work stays with the old one (#131).
 - **What's new** after Claude adds rooms is marked ✦ until visited, and the
   nav counts what is new *here*.
 - **Moving is animated** (a third of a second; none if the system asks for
