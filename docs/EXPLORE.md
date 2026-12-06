@@ -66,7 +66,15 @@ Each room is drawn as a small graph on a grid of labelled cells:
   in an email's room the sender is "from"; in the sender's room the email
   is "sent". Replies and attachments are spelled out, not shown as "RE:".
 - **Where the user came from** stays visible as a neighbour, marked ◀ with
-  a dotted outline. Two steps on, it is out of sight like anything else.
+  a dotted outline.
+- **Earlier rooms two steps away** are small chips: a short title, coloured
+  by kind, dotted, joined by a thin dashed edge to the neighbour that leads
+  to them. Only rooms on the user's recent path, at most four, two per
+  neighbour. A chip's place says nothing about its kind (the colour does):
+  the viewer puts it in the free space nearest its neighbour, inside the
+  drawing if it can (the empty corners beside the Topics row) and without
+  its edge crossing a node, and grows the drawing only when there is no
+  room. So after two steps the start is still in sight.
 - **A dashed node** hasn't been explored yet. Entering it shows what it is.
 - **A "…" node** in a cell stands for more of that cell than the map has:
   the room isn't explored yet (nothing has been looked for), or the matter
@@ -172,7 +180,8 @@ The pieces:
 - **The rendering** is static HTML: one `<section data-room="ID">` per
   room, every room drawn around itself as described above: positioned
   `<a class="gn" href="#room-ID">` nodes over an SVG of edges, laid out in
-  `explore.py`.
+  `explore.py`. Each room carries its neighbours (`data-adj`), and the
+  viewer draws the chips for earlier rooms, since only it knows the path.
 - **The viewer** shows only the current room of a pane with `data-rooms`.
   A link to another room switches to it with history instead of scrolling.
   When the content is replaced (Claude added rooms) the pane **keeps the

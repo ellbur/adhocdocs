@@ -112,6 +112,10 @@ def test_what_is_far_from_the_room_stays_folded(m, monkeypatch):
     assert 'data-rooms data-map="t" data-start="lobby"' in doc
     assert doc.count(f'data-room="{anchor["room"]}"') == 1
     here = room_html(doc, anchor["room"])
+    # with its neighbours, both ways, for the viewer to find the user's earlier rooms two steps away
+    adj = re.search(r'data-adj="([^"]*)"', here).group(1).split()
+    assert "lobby" in adj and set(docs) <= set(adj) and len(adj) == len(set(adj))
+    assert '<div class="gin">' in here
     nodes = re.findall(r'<a class="gn ([^"]*)" href="#room-([^"]+)"', here)
     # its own exits as nodes, one edge each to the room, and no more of a side than fit: the rest are "+N"
     drawn_docs = [rid for cls, rid in nodes if "k-doc" in cls]

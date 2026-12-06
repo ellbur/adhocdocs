@@ -626,6 +626,20 @@ ul.rows.files-rows .row .main { white-space: normal; overflow: visible; }
 /* the graph, laid out in px by explore.py and scaled down by the viewer when the pane is narrower */
 .gwrap { position: relative; margin: 0 auto 8px; }
 .gedges { position: absolute; left: 0; top: 0; overflow: visible; }
+.gin { position: absolute; left: 0; top: 0; }
+/* the user's earlier rooms, two steps away: small chips, coloured by kind, placed where there's room */
+svg.gsec { position: absolute; left: 0; top: 0; width: 1px; height: 1px; overflow: visible; }
+svg.gsec line { stroke: var(--gedge); stroke-width: 1.3; stroke-dasharray: 2 3; }
+.gsc { position: absolute; box-sizing: border-box; height: 20px; max-width: 108px; padding: 0 7px; display: inline-flex; align-items: center;
+  font-size: 10.5px; line-height: 1; color: var(--ink); text-decoration: none; white-space: nowrap; border-radius: 10px;
+  border: 1px dotted color-mix(in srgb, var(--k, var(--muted)) 75%, var(--line));
+  background: color-mix(in srgb, var(--k, var(--muted)) 14%, var(--pane)); }
+.gsc span { overflow: hidden; text-overflow: ellipsis; }
+.gsc:hover { border-style: solid; border-color: var(--accent); }
+.gsc.k-doc { --k: var(--accent); }
+.gsc.k-person, .gsc.k-entity { --k: var(--ent); }
+.gsc.k-search, .gsc.k-list, .gsc.k-issue, .gsc.k-lobby { --k: var(--date); }
+.gsc.k-question { --k: #a45cc7; }
 .gedges line { stroke: var(--gedge); stroke-linecap: square; }
 .gedges line.stub { stroke-linecap: butt; }
 .gcell { position: absolute; font-size: 10px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); font-weight: 600; white-space: nowrap; }

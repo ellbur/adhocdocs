@@ -992,9 +992,10 @@ def _graph(rooms, adj, rid, exits):
     center = (f'<div class="gn gc k-{r["kind"]}" tabindex="0" title="{tip}" '
               f'style="left:{cx}px;top:{cy}px;width:{CW}px;min-height:{CH}px;height:{CH}px">{inner}</div>')
     svg = f'<svg class="gedges" width="{width}" height="{height}" viewBox="0 0 {width} {height}">{"".join(lines)}</svg>'
-    return (f'<div class="gwrap" data-w="{width}" style="width:{width}px;height:{height}px">'
-            f'{svg}{"".join(boxes)}{"".join(labels)}{center}'
-            f'{_timeline(r, PAD, tl, width - 2 * PAD, ask_dates) if tl is not None else ""}</div>'), sides, shown
+    # .gin holds the drawing so the viewer can shift it, when it places the user's earlier rooms around it
+    return (f'<div class="gwrap" data-w="{width}" data-h="{height}" style="width:{width}px;height:{height}px">'
+            f'<div class="gin">{svg}{"".join(boxes)}{"".join(labels)}{center}'
+            f'{_timeline(r, PAD, tl, width - 2 * PAD, ask_dates) if tl is not None else ""}</div></div>'), sides, shown
 
 
 def _room_html(header, rooms, adj, rid) -> str:
@@ -1007,7 +1008,10 @@ def _room_html(header, rooms, adj, rid) -> str:
     hint = ("Not explored yet: ask Claude to explore this" if not r["explored"]
             else "Ask Claude about this to explore further")
     attrs = " ".join(f'data-{k}="{html.escape(str(r[k]))}"' for k in ("kind", "ref", "title"))
-    out = [f'<section class="ex-room" data-room="{rid}" id="room-{rid}" {attrs} data-explored="{int(r["explored"])}">'
+    # its neighbours, for the viewer to find the user's earlier rooms two steps away
+    near = " ".join(dict.fromkeys(o for o, _, _ in exits))
+    out = [f'<section class="ex-room" data-room="{rid}" id="room-{rid}" {attrs} data-explored="{int(r["explored"])}" '
+           f'data-adj="{near}">'
            f'{nav}{graph}<div class="ex-status">{hint}</div></section>']
     # what didn't fit in a cell: its own view, every node of the cell as a grid, reached from "+N more"
     for side, xs in sides.items():

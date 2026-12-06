@@ -2238,6 +2238,7 @@ class WebPane {
     this.roomsNew.delete(id);
     for (const x of this.rooms.querySelectorAll("section[data-room]")) x.hidden = x !== sec;
     this.drawRoomChrome(sec);
+    this.drawSecondaries(sec);
     this.fitRoom();
     this.cursor = -1; this.selected = [];
     // a document's room shows the document beside the map: the map is for finding, the pane for reading
@@ -2256,11 +2257,111 @@ class WebPane {
       Promise.resolve(callPane(this.link, "seqOpen", { items: [loc], position: 0, from: this.id }, loc)).catch(() => {});
     } else openFromPane(this, loc, true, false);
   }
+  // The user's earlier rooms two steps away, as small chips beside the neighbour that leads to them,
+  // so where they came from stays in sight. Their place says nothing about their kind (the colour
+  // does): each goes in the free space nearest its neighbour, inside the drawing if it can.
+  drawSecondaries(sec) {
+    const g = sec?.querySelector(".gwrap"), gin = g?.querySelector(".gin");
+    if (!gin) return;
+    const d = this.doc(), NS = "http://www.w3.org/2000/svg";
+    gin.querySelectorAll(".gsc, svg.gsec").forEach((e) => e.remove());
+    const W0 = Number(g.dataset.w), H0 = Number(g.dataset.h);
+    Object.assign(g.style, { width: W0 + "px", height: H0 + "px", zoom: "1" });
+    Object.assign(gin.style, { left: "0px", top: "0px" });
+    g.dataset.wNow = W0;
+    if (sec.dataset.of) return;
+    const here = this.room, shown = new Map();
+    for (const a of gin.querySelectorAll('a.gn[href^="#room-"]')) shown.set(a.getAttribute("href").slice(6), a);
+    const recent = [...new Set([...this.roomPath].reverse())].filter((r) => r !== here);
+    const rank = (r) => { const i = recent.indexOf(r); return i < 0 ? 1e9 : i; };
+    const picks = [], perP = new Map();
+    for (const sid of recent.slice(0, 10)) {
+      if (picks.length >= 4) break;
+      if (shown.has(sid)) continue;
+      const ps = (this.roomSection(sid)?.dataset.adj || "").split(" ").filter((p) => shown.has(p) && (perP.get(p) || 0) < 2);
+      if (!ps.length) continue;
+      const p = ps.sort((a, b) => rank(a) - rank(b))[0];
+      perP.set(p, (perP.get(p) || 0) + 1);
+      picks.push([sid, p]);
+    }
+    if (!picks.length) return;
+    // what is already drawn, in the drawing's px
+    const base = gin.getBoundingClientRect();
+    const box = (e) => { const r = e.getBoundingClientRect(); return { x: r.left - base.left, y: r.top - base.top, w: r.width, h: r.height }; };
+    const obstacles = [...gin.children].filter((e) => e.tagName.toLowerCase() !== "svg").map(box).filter((r) => r.w && r.h);
+    for (const l of gin.querySelectorAll("svg.gedges line")) {         // the edges already drawn, as thin boxes
+      const [x1, y1, x2, y2] = ["x1", "y1", "x2", "y2"].map((k) => Number(l.getAttribute(k)));
+      obstacles.push({ x: Math.min(x1, x2) - 1, y: Math.min(y1, y2) - 1, w: Math.abs(x2 - x1) + 2, h: Math.abs(y2 - y1) + 2, edge: true });
+    }
+    const hit = (a, b, m = 0) => a.x < b.x + b.w + m && b.x < a.x + a.w + m && a.y < b.y + b.h + m && b.y < a.y + a.h + m;
+    // the edge: out of the neighbour's nearer side, then (if need be) a turn into the chip
+    const route = (P, c) => {
+      const pcx = P.x + P.w / 2, pcy = P.y + P.h / 2, ccx = c.x + c.w / 2, ccy = c.y + c.h / 2;
+      const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+      if (c.x >= P.x + P.w || c.x + c.w <= P.x) {             // beside it
+        const sx = c.x >= P.x + P.w ? P.x + P.w : P.x, ex = c.x >= P.x + P.w ? c.x : c.x + c.w;
+        const y = clamp(ccy, P.y + 6, P.y + P.h - 6);
+        if (y >= c.y + 3 && y <= c.y + c.h - 3) return [[sx, y, ex, y]];
+        return [[sx, y, ccx, y], [ccx, y, ccx, ccy < y ? c.y + c.h : c.y]];
+      }
+      const x = clamp(ccx, P.x + 8, P.x + P.w - 8), sy = ccy < pcy ? P.y : P.y + P.h;
+      return [[x, sy, x, ccy < pcy ? c.y + c.h : c.y]];
+    };
+    const sameBox = (a, b) => Math.abs(a.x - b.x) < 1 && Math.abs(a.y - b.y) < 1 && Math.abs(a.w - b.w) < 1;
+    const crosses = ([x1, y1, x2, y2], r) => {
+      const seg = { x: Math.min(x1, x2), y: Math.min(y1, y2), w: Math.abs(x2 - x1) || 1, h: Math.abs(y2 - y1) || 1 };
+      return r.edge ? hit(seg, r) : hit(seg, r, 3);
+    };
+    const svg = d.createElementNS(NS, "svg");
+    svg.setAttribute("class", "gsec");
+    const placed = [];
+    for (const [sid, pid] of picks) {
+      const ssec = this.roomSection(sid), P = box(shown.get(pid));
+      const a = d.createElement("a");
+      a.className = `gsc k-${ssec.dataset.kind}` + (ssec.dataset.explored === "1" ? "" : " unexplored");
+      a.href = "#room-" + sid;
+      const t = ssec.dataset.title.replace(/^\s*((re|aw|sv|fwd?|wg)\s*:\s*)+/i, "");
+      a.title = `${ssec.dataset.title} · you were here · next to ${this.roomSection(pid)?.dataset.title || pid}`;
+      a.append(Object.assign(d.createElement("span"), { textContent: t }));
+      gin.append(a);
+      const cw = Math.ceil(a.getBoundingClientRect().width), ch = Math.ceil(a.getBoundingClientRect().height);
+      let best = null;
+      for (let y = -ch - 40; y <= H0 + 40; y += 6) for (let x = -cw - 60; x <= W0 + 60; x += 6) {
+        const c = { x, y, w: cw, h: ch };
+        if (obstacles.some((o) => hit(c, o, 7))) continue;
+        const gx = Math.max(P.x - (x + cw), x - (P.x + P.w), 0), gy = Math.max(P.y - (y + ch), y - (P.y + P.h), 0);
+        let score = Math.hypot(gx, gy);
+        if (gx + gy < 12) continue;                                   // room for an edge
+        if (gx + gy < 16) score += 10 * (16 - gx - gy);               // and enough of one to see
+        score += 4 * (Math.max(0, -x) + Math.max(0, x + cw - W0) + Math.max(0, -y) + Math.max(0, y + ch - H0));
+        const segs = route(P, c);
+        if (obstacles.some((o) => !o.edge && !sameBox(o, P) && segs.some((sg) => crosses(sg, o)))) score += 400;
+        score += 30 * obstacles.filter((o) => o.edge && segs.some((sg) => crosses(sg, o))).length;
+        if (!best || score < best.score) best = { score, c, segs };
+      }
+      if (!best) { a.remove(); continue; }
+      Object.assign(a.style, { left: best.c.x + "px", top: best.c.y + "px" });
+      obstacles.push(best.c);
+      placed.push(best.c);
+      for (const [x1, y1, x2, y2] of best.segs) {
+        const l = d.createElementNS(NS, "line");
+        for (const [k, v] of Object.entries({ x1, y1, x2, y2 })) l.setAttribute(k, v);
+        svg.append(l);
+      }
+    }
+    gin.prepend(svg);
+    // grow the drawing to hold what went outside it, shifting it right or down for what went left or up
+    const minX = Math.min(0, ...placed.map((c) => c.x - 6)), minY = Math.min(0, ...placed.map((c) => c.y - 6));
+    const maxX = Math.max(W0, ...placed.map((c) => c.x + c.w + 6)), maxY = Math.max(H0, ...placed.map((c) => c.y + c.h + 6));
+    Object.assign(gin.style, { left: -minX + "px", top: -minY + "px" });
+    Object.assign(g.style, { width: maxX - minX + "px", height: maxY - minY + "px" });
+    g.dataset.wNow = maxX - minX;
+  }
   // the drawing is laid out in px: scaled down to the pane's width, never up
   fitRoom() {
     const g = this.room && this.roomSection(this.room)?.querySelector(".gwrap");
     if (!g) return;
-    const avail = this.doc().documentElement.clientWidth - 24, w = Number(g.dataset.w) || g.offsetWidth;
+    const avail = this.doc().documentElement.clientWidth - 24, w = Number(g.dataset.wNow || g.dataset.w) || g.offsetWidth;
     g.style.zoom = String(Math.min(1, avail / w));
   }
   roomBackTo() {
