@@ -40,7 +40,7 @@ from pathlib import Path
 from .matter import Matter
 from .portable import locked
 
-KINDS = ("lobby", "entity", "person", "doc", "issue", "search", "list", "question")
+KINDS = ("lobby", "entity", "person", "doc", "issue", "search", "list", "question", "cluster")
 EXITS_FILLED = 24       # exits taken from the matter for one room; Claude can add more
 MATTER_MAX = 200        # a search's or list's documents looked at, at most
 
@@ -596,7 +596,9 @@ INVERSE = {"sent": "from", "from": "sent", "received": "to", "to": "received", "
            "replied to": "reply", "attachment": "attached to", "attached to": "attachment", "quoted": "quotes it",
            "quotes it": "quoted", "found": "found by", "evidence": "rests on it", "rests on this": "evidence",
            "filed under": "filed here", "filed here": "filed under", "email address": "is", "is": "email address",
-           "names them": "named", "named": "names them", "bears on it": "bears on", "bears on": "bears on it"}
+           "names them": "named", "named": "names them", "bears on it": "bears on", "bears on": "bears on it",
+           "mention them": "mentioned", "mentioned": "mention them", "in it": "in", "in": "in it",
+           "about": "about it", "about it": "about"}
 
 
 def inverse(rel: str | None) -> str | None:
@@ -696,6 +698,58 @@ def set_work(m: Matter, name: str, room: str, task: str, **fields) -> dict:
     return w
 
 
+# -- clusters: what a worker found next to a room, grouped by what it bears on ----------------------
+#
+# A worker looking for the documents that mention a person files each one under a cluster: one for
+# each focus room (an issue, question, search or list next to the person, or else the map's subject)
+# and one "other", for the person's broader role. A cluster is a room ("Dana Okafor · The missing
+# pallet"), joined to the person, to its focus and to its documents; the person's room draws its
+# clusters as groups in its Documents cell (shell.js: layoutRoom), and a cluster's own room is where
+# to go for all of it, or to ask Claude to split it.
+
+FOCUS_KINDS = ("issue", "question", "search", "list")
+
+
+def focus_rooms(rooms: dict, room: dict, most: int = 3) -> list[dict]:
+    """What a room's documents could be clustered by: the issues, questions, searches and lists next
+    to it on the map; with none, the map's subject (its lobby)."""
+    adj = adjacency(rooms)[room["room"]]
+    out = [rooms[o] for o, _, _ in adj if rooms[o]["kind"] in FOCUS_KINDS]
+    if not out and "lobby" in rooms:
+        out = [rooms["lobby"]]
+    return list({r["room"]: r for r in out}.values())[:most]
+
+
+def clusters_of(rooms: dict, room: dict) -> list[dict]:
+    """A room's clusters: focus ones in the order made, "other" last."""
+    xs = [rooms[x["to"]] for x in room["exits"] if x["to"] in rooms and rooms[x["to"]]["kind"] == "cluster"
+          and rooms[x["to"]].get("of") == room["room"]]
+    return sorted(xs, key=lambda c: c.get("focus") is None)
+
+
+def cluster_docs(rooms: dict, c: dict) -> list[str]:
+    return [x["to"] for x in c["exits"] if x["to"] in rooms and rooms[x["to"]]["kind"] == "doc"]
+
+
+def cluster_room(rooms: dict, owner: dict, focus: dict | None, by: str) -> dict:
+    """The cluster of ``owner``'s documents that bear on ``focus`` (None: the others), made if the map
+    hasn't it, and joined to its owner and its focus."""
+    key = focus["room"] if focus else "other"
+    rid = f"c-{owner['room']}-{key}"
+    if rid not in rooms:
+        about = (focus["title"] if focus else "other")
+        rooms[rid] = {"room": rid, "kind": "cluster", "ref": f"cluster:{owner['room']}/{key}",
+                      "title": f"{owner['title']} · {about}", "sub": "", "of": owner["room"],
+                      "focus": focus["room"] if focus else None, "explored": True, "exits": [], "by": by,
+                      "note": (f"Documents that mention {owner['title']} and bear on {focus['title']}" if focus else
+                               f"Documents that mention {owner['title']}, about other things: who they are, "
+                               "what else they do. Ask Claude to explore this to split it by topic")}
+        _join(owner, rooms[rid], "mention them", by)
+        if focus and focus["kind"] != "lobby":      # the map's subject: the lobby isn't cluttered with every cluster
+            _join(rooms[rid], focus, "about", by)
+    return rooms[rid]
+
+
 def summary(header: dict, rooms: dict, here: dict | None = None) -> dict:
     out = {"map": header["map"], "title": header.get("title"), "rooms": len(rooms),
            "explored": sum(1 for r in rooms.values() if r["explored"]),
@@ -747,7 +801,9 @@ def summary(header: dict, rooms: dict, here: dict | None = None) -> dict:
 # hold more than the map has (the room isn't explored, or the matter had more
 # than were taken) ends in a "…" node the user can select, to ask for them.
 SIDE = {"person": "left", "entity": "left", "doc": "right", "search": "top", "list": "top", "issue": "top",
-        "lobby": "top", "question": "bottom"}
+        "lobby": "top", "question": "bottom", "cluster": "top"}
+GROUP_MAX = 8                   # a cluster's documents written into its owner's room (the viewer shows 2,
+                                # or 6 once its pile is opened, then the pile); all of them in its own room
 SIDE_MAX = {"left": 4, "right": 4, "top": 2, "bottom": 2}      # nodes drawn in a cell drawn there (shell.js too)
 CELL = {"left": "People", "right": "Documents", "top": "Topics", "bottom": "Questions"}
 H = 42                          # a node's height (the layout itself is the viewer's: shell.js, layoutRoom)
@@ -779,6 +835,8 @@ def _short(r: dict, rel: str | None = None) -> str:
     """The one line under a node's title: what is needed to choose it."""
     if r["kind"] == "doc":
         return _date(r) or (r.get("sub") or "").split(" · ")[0]
+    if r["kind"] == "cluster":
+        return r.get("sub") or ""
     if r["kind"] == "person":
         return (r.get("sub") or "").split(" · ")[0] if "@" in (r.get("sub") or "") and r["title"] != r["ref"][7:] else ""
     return ""
@@ -926,7 +984,7 @@ def _timeline(r: dict, w: int, ask: bool) -> str:
     return "".join(out)
 
 
-def _node(rooms, o, rel, cell, extra_short="", extra_cls="") -> str:
+def _node(rooms, o, rel, cell, extra_short="", extra_cls="", group=None) -> str:
     """A neighbour's node: what it is, and its relation to the room. Where it
     goes is the viewer's (it lays the room out for the way the user came)."""
     r = rooms[o]
@@ -936,6 +994,7 @@ def _node(rooms, o, rel, cell, extra_short="", extra_cls="") -> str:
     inner = (f'<span class="gt">{html.escape(_label(r))}</span>'
              + (f'<span class="gs">{html.escape(short)}</span>' if short else ""))
     return (f'<a class="{cls}" href="#room-{r["room"]}" data-cell="{cell}"'
+            + (f' data-group="{html.escape(group)}"' if group else "")
             + (f' data-rel="{html.escape(rel)}"' if rel else "")
             + f' data-weight="{_weight(rel)}" title="{html.escape(tip)}">{inner}</a>')
 
@@ -952,6 +1011,10 @@ def _graph(rooms, adj, rid, exits):
     sides: dict[str, list] = {k: [] for k in SIDE_MAX}
     for e in exits:
         sides[SIDE.get(rooms[e[0]]["kind"], "top")].append(e)
+    # the room's own clusters are drawn as groups in its Documents cell, not as topics
+    owned = clusters_of(rooms, r)
+    mine = {c["room"] for c in owned}
+    sides["top"] = [e for e in sides["top"] if e[0] not in mine]
     for xs in sides.values():
         # explored and described first, then what the matter suggested (already ranked)
         xs.sort(key=lambda e: (not rooms[e[0]]["explored"], not rooms[e[0]].get("note")))
@@ -973,6 +1036,9 @@ def _graph(rooms, adj, rid, exits):
     parts = ['<svg class="gedges"></svg>']
     for side, xs in sides.items():
         cell = CELL[side].lower()
+        if side == "right" and owned:
+            parts += _groups(rooms, r, xs, owned, whose)
+            continue
         parts += [_node(rooms, o, rel, cell, whose.get(o, "")) for o, rel, _ in xs]
     for side, v in asks.items():
         name = CELL[side].lower()
@@ -991,7 +1057,7 @@ def _graph(rooms, adj, rid, exits):
                      + (", or double-click to let an agent look" if worker else "") + '"><span class="gt">…</span></a>')
     if r["kind"] in DATED and (r.get("dates") or ask_dates):
         parts.append(_timeline(r, TL_W, ask_dates))
-    kind = {"lobby": "map", "doc": "document"}.get(r["kind"], r["kind"])
+    kind = {"lobby": "map", "doc": "document", "cluster": "documents"}.get(r["kind"], r["kind"])
     note = r.get("note") or ""
     who = "" if not note else (" — Claude" if r.get("by", "claude") == "claude" else " — " + _author(r["by"]))
     inner = (f'<span class="gk">{kind}</span><span class="gt">{html.escape(r["title"])}</span>'
@@ -1002,6 +1068,33 @@ def _graph(rooms, adj, rid, exits):
     parts.append(f'<div class="gn gc k-{r["kind"]}" tabindex="0" title="{tip}">{inner}</div>')
     # .gin holds the drawing so the viewer can shift it, when it places the user's earlier rooms around it
     return f'<div class="gwrap"><div class="gin">{"".join(parts)}</div></div>', sides
+
+
+def _groups(rooms, r, direct, owned, whose) -> list[str]:
+    """A Documents cell drawn as groups: the room's own documents, then each of its clusters, each
+    under a heading. A heading leads to the whole group: a cluster's room, or the cell's own list
+    (the "+N more" view, when the cell has one)."""
+    out = []
+
+    def head(gid, text, n, href):
+        what = f'{html.escape(text)} <span>{n}</span>'
+        attrs = f'class="ghead" data-cell="documents" data-group="{gid}" data-total="{n}"'
+        if not href:
+            return f'<span {attrs}>{what}</span>'
+        tip = f'{text}: all {n} {"document" if n == 1 else "documents"}'
+        return f'<a {attrs} href="{href}" title="{html.escape(tip)}">{what}</a>'
+    if direct:
+        grid = len(direct) > min(SIDE_MAX.values()) + 1
+        own = "Sent and received" if all(rel in ("sent", "received") for _, rel, _ in direct) else "Next to them"
+        out.append(head("here", own if r["kind"] in ("person", "entity") else "On the map", len(direct),
+                        f'#room-{r["room"]}--documents' if grid else ""))
+        out += [_node(rooms, o, rel, "documents", whose.get(o, ""), group="here") for o, rel, _ in direct]
+    for c in owned:
+        docs = cluster_docs(rooms, c)
+        focus = rooms.get(c.get("focus") or "")
+        out.append(head(c["room"], focus["title"] if focus else "Other", len(docs), f'#room-{c["room"]}'))
+        out += [_node(rooms, d, None, "documents", group=c["room"]) for d in docs[:GROUP_MAX]]
+    return out
 
 
 def _author(by) -> str:

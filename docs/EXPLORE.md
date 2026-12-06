@@ -108,6 +108,12 @@ Each room is drawn as a small graph on a grid of labelled cells:
   an issue's for the documents that bear on it. Its "…" spins and
   counts, its room's node carries a ring wherever it's drawn, and what it
   finds is joined to the room as it goes.
+- **Clusters**: a person's search files what it finds by what it bears on:
+  one group for each issue, question, search or list next to them, and
+  one Other. The person's Documents cell draws each group under a
+  heading, two boxes and then a pile that opens when clicked; a heading,
+  or a pile still left after opening, goes to the cluster's own room
+  ([WORKERS.md](WORKERS.md#clusters)).
 - **A document's room** opens the document in the pane beside the map (or
   above it, in a tall window). Clicking the room in the middle shows it
   again, after the user has moved on in that pane or closed it.

@@ -2,6 +2,7 @@
 looking for the documents that mention a person, started from the viewer.
 The model is scripted here; everything else (the search, the screen, the
 map, the audit log) is the real thing."""
+import base64
 import json
 from pathlib import Path
 from types import SimpleNamespace as NS
@@ -77,23 +78,29 @@ def first_id(messages):
 def test_a_worker_adds_what_it_finds_to_the_map(m, monkeypatch, capsys):
     script = Script([[call("search", 1, query="Okafor")],
                      lambda msgs: [call("found", 2, id=first_id(msgs), how="asks her about the receipt",
-                                        bears_on_map=True)],
+                                        cluster="f1")],
                      [call("done", 3, summary="one document")]])
     room, w = run(m, monkeypatch, script)
     assert w["state"] == "done" and w["found"] == 1 and w["summary"] == "one document"
     assert w["searched"] == ["Okafor"] and w["cost_usd"] > 0
     header, rooms = explore.load(m, "t")
     r = rooms[room]
-    x = next(x for x in r["exits"] if x.get("by") == worker.BY)
-    doc = rooms[x["to"]]
-    assert x["rel"] == "names them" and doc["kind"] == "doc"
-    assert doc["note"] == "asks her about the receipt" and doc["by"] == worker.BY
-    # from the document's room the relation reads the other way
-    assert (room, "named", True) in explore.adjacency(rooms)[doc["room"]]
-    # the model was told who, and what the map is about, and how the user got here
+    # filed in a cluster: with nothing else next to her, the map's subject is the focus
+    (c,) = explore.clusters_of(rooms, r)
+    assert c["kind"] == "cluster" and c["title"] == "Dana Okafor · The missing pallet" and c["sub"] == "1 document"
+    assert (c["room"], "mention them", False) in explore.adjacency(rooms)[room]
+    (d,) = explore.cluster_docs(rooms, c)
+    doc = rooms[d]
+    assert doc["kind"] == "doc" and doc["note"] == "asks her about the receipt" and doc["by"] == worker.BY
+    # from the document's room the cluster reads the other way; the lobby isn't cluttered with it
+    assert (c["room"], "in", True) in explore.adjacency(rooms)[d]
+    assert not any(x["to"] == "lobby" for x in c["exits"])
+    # the model was told who, and what the map is about, and how the user got here, and the clusters
     first = script.requests[0]
     intro = first["messages"][0]["content"]
     assert "Dana Okafor" in intro and "The missing pallet" in intro and "pallet hadn't come" in intro
+    assert "f1: The missing pallet (the map's subject)" in intro and "other: none of these" in intro
+    assert first["tools"][2]["input_schema"]["properties"]["cluster"]["enum"] == ["f1", "other"]
     assert first["model"] == worker.MODEL and first["output_config"] == {"effort": "low"}
     # progress for the viewer, one JSON object a line
     lines = [json.loads(x) for x in capsys.readouterr().out.splitlines()]
@@ -134,15 +141,16 @@ def test_searches_leave_out_headers_known_documents_and_the_screen(m, monkeypatc
     assert held not in {d.doc for d in job2.docs.values()}
 
 
-def test_unrelated_mentions_are_capped(m, monkeypatch):
-    job = worker.Job(m, "t", explore.find(explore.load(m, "t")[1], DANA)["room"], limits=worker.Limits(aside=1))
+def test_each_cluster_has_its_own_budget(m, monkeypatch):
+    job = worker.Job(m, "t", explore.find(explore.load(m, "t")[1], DANA)["room"], limits=worker.Limits(other=1))
     job.context()
     out = job.search("Okafor OR Dana OR pallet OR invoice OR Harrowgate")
     ids = [x["id"] for x in out["results"]]
     assert len(ids) >= 2
-    assert "recorded" in job.found(ids[0], "potluck list", relevant=False)
-    assert "error" in job.found(ids[1], "birthday note", relevant=False)
-    assert "recorded" in job.found(ids[1], "asks about the pallet", relevant=True)
+    assert "recorded" in job.found(ids[0], "potluck list", cluster="other")
+    assert "error" in job.found(ids[1], "birthday note", cluster="other")
+    assert "recorded" in job.found(ids[1], "asks about the pallet", cluster="f1")
+    assert "error" in job.found(ids[1], "asks about the pallet", cluster="f7")
     assert "error" in job.read("d999")
 
 
@@ -151,7 +159,7 @@ def test_claude_and_a_worker_change_the_map_at_once(m, monkeypatch):
     def claude():
         explore.add(m, "t", "question:Who signed for it?", frm=DANA, graph=False)
     script = Script([[call("search", 1, query="Okafor")],
-                     lambda msgs: [call("found", 2, id=first_id(msgs), how="names her", bears_on_map=True)],
+                     lambda msgs: [call("found", 2, id=first_id(msgs), how="names her", cluster="f1")],
                      [call("done", 3, summary="-")]], during={2: claude, 3: claude})
     room, w = run(m, monkeypatch, script)
     rooms = explore.load(m, "t")[1]
@@ -163,7 +171,7 @@ def test_a_stopped_worker_keeps_what_it_found(m, monkeypatch):
     def stop():
         raise worker.Stopped
     script = Script([[call("search", 1, query="Okafor")],
-                     lambda msgs: [call("found", 2, id=first_id(msgs), how="names her", bears_on_map=True)]],
+                     lambda msgs: [call("found", 2, id=first_id(msgs), how="names her", cluster="f1")]],
                     during={3: stop})
     room, w = run(m, monkeypatch, script)
     assert w["state"] == "stopped" and w["found"] == 1
@@ -180,7 +188,6 @@ def test_no_key_says_so(m, monkeypatch):
 
 
 def test_the_room_offers_a_worker_in_its_documents_cell(m):
-    import base64
     html = base64.b64decode(explore.render(*explore.load(m, "t"))["index.html"]).decode()
     room = explore.find(explore.load(m, "t")[1], DANA)["room"]
     sec = html[html.index(f'data-room="{room}"'):]
@@ -331,7 +338,6 @@ def test_a_privileged_document_isnt_read(m, monkeypatch):
 
 
 def test_each_rooms_cell_offers_its_own_task(m):
-    import base64
     dock = doc_named(m, '"Dock 4 check"', "2026-03-10_RE_dock-4-check-PO-BMS-26-0112.eml")
     explore.add(m, "t", dock, frm=DANA)
     explore.add(m, "t", "question:Who signed for the pallet?", frm=DANA, graph=False)
@@ -346,3 +352,54 @@ def test_each_rooms_cell_offers_its_own_task(m):
     assert 'data-worker="related"' in d and 'data-work-what="documents about the same events as “' in d
     assert 'data-worker="bears"' in q and 'data-work-one="document that bears on “Who signed for the pallet?”"' in q
     assert 'data-worker="mentions"' in p and 'data-work-what="documents that mention Dana Okafor"' in p
+
+
+def test_what_touches_a_focus_comes_first_and_says_so(m, monkeypatch):
+    # a search next to Dana: what it finds is "about" it, and listed before the rest
+    explore.add(m, "t", 'search:"Q-3"', frm=DANA, graph=False)
+    job = worker.Job(m, "t", explore.find(explore.load(m, "t")[1], DANA)["room"])
+    intro = job.context()
+    assert 'f1: Search: "Q-3"\n' in intro and "for each focus" in intro
+    out = job.search('"Dock 4"')
+    abouts = [bool(x.get("about")) for x in out["results"]]
+    assert True in abouts and False in abouts
+    assert abouts == sorted(abouts, reverse=True)
+    x = next(x for x in out["results"] if x.get("about"))
+    assert x["about"] == ["f1"]
+
+
+def test_a_persons_room_draws_its_clusters_as_groups(m, monkeypatch):
+    explore.add(m, "t", "question:Who signed for the pallet?", frm=DANA, graph=False)
+    room = explore.find(explore.load(m, "t")[1], DANA)["room"]
+    job = worker.Job(m, "t", room)
+    job.context()
+    ids = [x["id"] for x in job.search('"Dock 4"')["results"]]
+    assert len(ids) == 2                 # the test matter is small: her own two emails are next to her already
+    for i, c in zip(ids, ["f1", "other"]):
+        assert "recorded" in job.found(i, "names her", cluster=c)
+    job.apply()
+    header, rooms = explore.load(m, "t")
+    q = explore.find(rooms, "question:Who signed for the pallet?")
+    focus, other = explore.clusters_of(rooms, rooms[room])
+    assert focus["focus"] == q["room"] and other["focus"] is None
+    assert len(explore.cluster_docs(rooms, focus)) == 1 and len(explore.cluster_docs(rooms, other)) == 1
+    # the question's room leads to its cluster, "about it"
+    assert (focus["room"], "about it", True) in explore.adjacency(rooms)[q["room"]]
+    html = base64.b64decode(explore.render(header, rooms)["index.html"]).decode()
+    sec = html[html.index(f'id="room-{room}"'):]
+    sec = sec[:sec.index("</section>")]
+    # a heading for each group, leading to the cluster's room; the documents in their group
+    assert f'class="ghead" data-cell="documents" data-group="{focus["room"]}" data-total="1" href="#room-{focus["room"]}"' in sec
+    assert 'data-group="here"' in sec and ">Other <span>1</span>" in sec
+    assert sec.count(f'data-group="{focus["room"]}"') == 1 + 1
+    # the clusters aren't drawn as topics as well
+    assert f'class="gn k-cluster' not in sec
+    # the cluster's own room: its documents, its person and its question
+    csec = html[html.index(f'id="room-{focus["room"]}"'):]
+    csec = csec[:csec.index("</section>")]
+    assert csec.count('class="gn k-doc') == 1 and f'href="#room-{room}"' in csec and f'href="#room-{q["room"]}"' in csec
+    # a second look leaves out what the first filed
+    job2 = worker.Job(m, "t", room)
+    job2.context()
+    filed = {job.docs[i].doc for i in ids}
+    assert filed <= job2.known

@@ -3227,10 +3227,15 @@ the map in the viewer, one room at a time. Don't map everything up front:
 
 The user can also hand a room's Documents "…" to a worker (Claude Haiku,
 in the viewer), which joins what it finds to the room, by worker:haiku: in
-a person's room the documents that mention them ("names them"), in a
-document's the documents about the same events ("same events"), in a
-question's or an issue's the documents that bear on it ("bears on it").
+a person's room the documents that mention them, in a document's the
+documents about the same events ("same events"), in a question's or an
+issue's the documents that bear on it ("bears on it").
 `state` lists the workers' jobs: don't redo one that is done or running.
+A person's finds are filed in clusters: rooms of kind cluster, one for
+each issue, question, search or list next to them ("about" it) and one
+"other" (their broader role), joined to the person ("mention them") and
+to their documents ("in it"). Asked to explore a cluster, split it: add
+topic rooms --from it and join its documents to them.
 
 Each change shows again in the pane already showing the map, keeping the
 user's place; new exits are marked for them. Answer "explore this" in the

@@ -16,7 +16,7 @@ A worker fills a room's Documents "…", with one task for each kind of room:
 
 | Room | Task | It looks for | Joined as (from the room / from the document) |
 |---|---|---|---|
-| a person or an entity | `mentions` | the documents that mention them: not the emails they sent or received, which the room has, but the ones that talk *about* them | "names them" / "named" |
+| a person or an entity | `mentions` | the documents that mention them: not the emails they sent or received, which the room has, but the ones that talk *about* them; filed in [clusters](#clusters) | "mention them" / "mentioned" (the cluster), "in it" / "in" (its documents) |
 | a document | `related` | the documents about the same events: the same order, shipment or incident, told from another side (a log entry, a report, a later letter), beyond the document's own thread, which the room has | "same events" |
 | a question or an issue | `bears` | the documents that bear on it, whichever way they point | "bears on it" / "bears on" |
 
@@ -25,6 +25,62 @@ the tools, the limits and the privilege screen are the same. The examples
 below are a person's room; the others read the same, with their own words
 ("Let an agent look for documents about the same events as “Proof of
 delivery …”").
+
+## Clusters
+
+In a real matter, the documents that mention a person are mostly beside
+the point: what the user wants are the ones about the issue that brought
+them there. But sometimes they want the person's broader role, to know
+who this is. So a person's search files what it finds in **clusters**:
+
+- **One for each focus**: the issues, questions, searches and lists next
+  to the person on the map (at most three); with none, the map's subject.
+- **One "Other"**, for the rest: who they are and what else they do.
+
+The code, not the model, does most of the sorting. Each focus touches
+documents on the map already: a search's hits, a list's rows, the
+documents next to an issue or to its entities. A search result that
+touches a focus says so (`about: ["f1"]`), and those come first. The
+model's job is only to pick from a fixed list (`f1`, `f2`…, `other`),
+which is within Haiku's reach; finer groups within Other are Claude's
+(below). Each cluster has its own budget: 12 for a focus, 4 for Other.
+
+A cluster is a room (kind `cluster`, "Thomas Kettering · Who signed for
+the pallet as TK?"), joined to its person ("mention them"), to its focus
+("about") and to its documents ("in it"). It isn't joined to the map's
+lobby, which would fill up with every person's clusters. The person's
+room doesn't draw its clusters as nodes: its Documents cell is drawn in
+groups instead:
+
+```
+ Sent and received 17   Who signed for the pallet… 5   Other 4
+ ┌──────────────────┐   ┌──────────────────┐           ┌─────────────────┐
+ │ Dock 4 check …   │   │ Deposition …     │           │ Fantasy league  │
+ └──────────────────┘   └──────────────────┘           └─────────────────┘
+ ┌──────────────────┐   ┌──────────────────┐            ...
+ │ Proof of deliv…  │   │ Response to dem… │
+ └──────────────────┘   └──────────────────┘
+ ┌──────────────+14─┐   ┌───────────────+2─┐
+ │ LITIGATION HOLD  │┐  │ Pickup order …   │┐     a pile: its top card, and
+ └──────────────────┘│┐ └──────────────────┘│┐    the cards under it peeking out
+  └──────────────────┘│  └──────────────────┘│
+   └──────────────────┘   └──────────────────┘
+```
+
+- **A heading** for each group, with its count: clicked, the group's own
+  room (a cluster's room, or the "+N more" list of the documents sent and
+  received).
+- **The first two documents** as boxes, each its own room as ever.
+- **The rest as a pile**: the top card drawn whole, the ones under it as
+  edges, and a "+N" badge. Clicked, the pile opens to six boxes and a
+  smaller pile; clicked again (it still has more), it goes to the
+  group's room, like the heading.
+
+The cluster's room is where to go for all of it, and where to ask Claude
+to go further. "Explore this" in Other makes Other *this*, and Claude can
+split it by topic (`view explore add`) without the worker being asked to
+judge what topics are useful. A second look leaves out what earlier looks
+filed, and adds to the same clusters.
 
 ## What the user sees
 
@@ -96,10 +152,13 @@ delivery …”").
     model can't make up a document.
   - `read(id)`: the words around the hits in one document (2,400
     characters at most).
-  - `found(id, how, bears_on_map)`: record it, with the task's relation. At most three that don't
-    bear on what the map is about. A minor person's twelve finds were all
-    potluck lists and calendar invites before this rule; now it's the three
-    that say most about who they are.
+  - `found(id, how, …)`: record it. For a person, with the cluster it goes
+    in (`cluster`: `f1`, `f2`…, or `other`, an enum in the tool's schema),
+    each cluster with its own budget. For the other tasks, with whether it
+    bears on what the map is about (`bears_on_map`): at most three that
+    don't. A minor person's twelve finds were all potluck lists and
+    calendar invites before a cap; now Other is the few that say most
+    about who they are.
   - `done(summary)`.
 - **Context, and only that.** The room: a person's name, addresses and
   Claude's note on them; a document's title, Claude's note and the first
@@ -113,7 +172,8 @@ delivery …”").
   map and the path are how the worker learns what the user is after, and
   they are what Claude made the map for.
 - **Small and bounded.** Claude Haiku 5.5, effort low; 10 turns, 8
-  searches, 8 reads, 12 finds, 3 minutes. A limit reached is said in the
+  searches, 8 reads, 12 finds (a person's: 12 a focus, 4 Other, 20 in
+  all), 3 minutes. A limit reached is said in the
   tool result, so the model wraps up rather than being cut off. Real runs
   on the corpus: 2–6 searches, 6–15 seconds, 7–30k input tokens, **$0.001–
   0.004 a job**.
@@ -172,8 +232,11 @@ delivery …”").
   [`explore.py`](../src/adhocdocs/explore.py) (its rooms, relation and
   words) and one in `worker.py` (its prompt and context); the viewer
   takes its words from the "…".
-- **Judgment drift.** Haiku decides "bears on the map" from a title and a
-  note; it is sometimes generous (an unrelated supplier's email because the
+- **Clusters for the other tasks.** A date's documents (the next task)
+  will want the same: its focus is the room whose timeline holds it. A
+  question's own documents are already one focus.
+- **Judgment drift.** Haiku decides which focus a document bears on, or
+  whether it bears on the map, from a title and a note; it is sometimes generous (an unrelated supplier's email because the
   person signs it). The cap keeps the cost small, and the note says why each
   is there, so the user can judge. A stronger model at the end, or Claude
   reading the worker's finds, could prune.
