@@ -616,6 +616,7 @@ ul.rows.files-rows .row .main { white-space: normal; overflow: visible; }
 .ex { padding: 2px 4px 16px; font-size: 13px; --gnode: var(--head); --gedge: color-mix(in srgb, var(--muted) 70%, transparent); }
 :root[data-theme="dark"] .ex { --gnode: color-mix(in srgb, var(--pane) 82%, white); }
 .ex-room[hidden] { display: none; }
+.ex { position: relative; }        /* a room leaving is drawn over the one arriving, for a moment */
 .ex-nav { display: flex; gap: 8px; align-items: baseline; font-size: 12px; color: var(--muted); margin: 0 0 4px; min-width: 0; }
 .ex-nav a { color: var(--accent); text-decoration: none; cursor: pointer; font-size: 14px; }
 .ex-nav a.ex-disabled { color: var(--muted); pointer-events: none; opacity: .4; }

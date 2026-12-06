@@ -2180,6 +2180,31 @@ class DocumentPane {
 
 // -- web panes (lists, pages, Claude's panes) --------------------------------------------------
 
+// -- explore maps: laying out a room, for the way the user came (explore.py writes what is in it) --
+
+const GEO = { W: 158, H: 42, GAP: 13, WT: 150, WM: 72, CW: 212, CH: 104, GX: 40, GY: 34, PAD: 26, LBL: 24, TRUNK: 20, WA: 56 };
+const CAP = { left: 4, right: 4, top: 2, bottom: 2 };              // a cell drawn there shows this many, then "+N more"
+const CELL_HOME = { people: "left", documents: "right", topics: "top", questions: "bottom" };
+const CELL_LABEL = { people: "People", documents: "Documents", topics: "Topics", questions: "Questions" };
+const VEC = { left: [-1, 0], right: [1, 0], top: [0, -1], bottom: [0, 1] };
+const posOf = ([x, y]) => (x < 0 ? "left" : x > 0 ? "right" : y < 0 ? "top" : "bottom");
+const OPPOSITE = { left: "right", right: "left", top: "bottom", bottom: "top" };
+// the eight ways to turn or mirror the cells (on screen, y down)
+const TURNS = [([x, y]) => [x, y], ([x, y]) => [-x, y], ([x, y]) => [x, -y], ([x, y]) => [-x, -y],
+               ([x, y]) => [y, x], ([x, y]) => [-y, -x], ([x, y]) => [-y, x], ([x, y]) => [y, -x]];
+// Where the cells go so that the room the user came from (in cell `cell`) is on side `side`: of the
+// turns that do it, the one that moves fewest cells from their usual places.
+function orientFor(cell, side) {
+  let best = null;
+  for (const t of TURNS) {
+    const o = Object.fromEntries(Object.entries(CELL_HOME).map(([c, p]) => [c, posOf(t(VEC[p]))]));
+    if (o[cell] !== side) continue;
+    const moved = Object.keys(o).filter((c) => o[c] !== CELL_HOME[c]).length;
+    if (!best || moved < best.moved) best = { o, moved };
+  }
+  return best ? best.o : { ...CELL_HOME };
+}
+
 class WebPane {
   constructor(id, kind, content, title) {
     this.id = id; this.kind = kind; this.content = content; this._title = title; this.link = null;
@@ -2229,6 +2254,15 @@ class WebPane {
   showRoom(id, push = true) {
     const sec = this.roomSection(id);
     if (!sec) return toast("That room isn't on the map");
+    // moving: which way (where the room was drawn, seen from here), and the new room turned so the
+    // room left behind is on the side it was left by; then the drawing slides there
+    const old = this.room && this.room !== id ? this.roomSection(this.room) : null;
+    const shot = old && !old.hidden && !old.dataset.of && !sec.dataset.of ? this.snapshot(old) : null;
+    const way = shot && this.wayTo(old, id);
+    if (this.room !== id) {
+      const back = sec.querySelector(`.gin > a.gn[data-cell][href="#room-${CSS.escape(this.room || "")}"]`);
+      this.roomOrient = way && back ? orientFor(back.dataset.cell, OPPOSITE[way]) : sec.dataset.of ? this.roomOrient : null;
+    }
     if (push && this.room && this.room !== id) this.roomBack.push(this.room);
     if (this.room && this.room !== id) this.roomFrom = this.room;
     if (this.room !== id) { this.roomPath.push(id); if (this.roomPath.length > 200) this.roomPath.shift(); }
@@ -2236,10 +2270,13 @@ class WebPane {
     this.room = id;
     this.roomsSeen.add(id);
     this.roomsNew.delete(id);
+    const top = old ? old.offsetTop : 0;
     for (const x of this.rooms.querySelectorAll("section[data-room]")) x.hidden = x !== sec;
     this.drawRoomChrome(sec);
+    this.layoutRoom(sec);
     this.drawSecondaries(sec);
     this.fitRoom();
+    if (shot) this.slide(old, sec, shot, way, top);
     this.cursor = -1; this.selected = [];
     // a document's room shows the document beside the map: the map is for finding, the pane for reading
     if (push && paneExists(this.link)) this.openRoomDoc(sec);
@@ -2256,6 +2293,217 @@ class WebPane {
       if (pane(this.link)) reveal(this.link);
       Promise.resolve(callPane(this.link, "seqOpen", { items: [loc], position: 0, from: this.id }, loc)).catch(() => {});
     } else openFromPane(this, loc, true, false);
+  }
+  // Where each room is drawn now (the room itself, its neighbours, the chips), on screen.
+  snapshot(sec) {
+    const out = new Map(), gin = sec.querySelector(".gin");
+    if (!gin) return out;
+    const c = gin.querySelector(".gc");
+    if (c) out.set(sec.dataset.room, c.getBoundingClientRect());
+    for (const a of gin.querySelectorAll('a.gn[href^="#room-"], a.gsc')) {
+      const id = a.getAttribute("href").slice(6);
+      if (a.style.display !== "none" && !id.includes("--")) out.set(id, a.getBoundingClientRect());
+    }
+    return out;
+  }
+  // which way room `id` lies from the room drawn in `sec`: the side of its cell, or of its chip
+  wayTo(sec, id) {
+    const a = sec.querySelector(`.gin a[href="#room-${CSS.escape(id)}"]`), c = sec.querySelector(".gin .gc");
+    if (!a || !c || a.style.display === "none") return null;
+    if (a.dataset.cell) return (this.roomOrient || CELL_HOME)[a.dataset.cell] || null;
+    const r = a.getBoundingClientRect(), q = c.getBoundingClientRect();
+    const dx = r.left + r.width / 2 - (q.left + q.width / 2), dy = r.top + r.height / 2 - (q.top + q.height / 2);
+    return Math.abs(dx) > Math.abs(dy) ? (dx < 0 ? "left" : "right") : (dy < 0 ? "top" : "bottom");
+  }
+  // The move, animated: what is in both drawings glides from its old place to its new one, the old
+  // drawing slides away from the way the user went and fades, the rest of the new one comes in from
+  // that way, and its edges fade in last. Nothing, if the system asks for less motion.
+  slide(old, sec, shot, way, top) {
+    const win = this.doc().defaultView;
+    clearTimeout(this.slideTimer);
+    this.slideDone?.();
+    if (win.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const [vx, vy] = way ? VEC[way] : [0, 0], MS = 340, ease = "cubic-bezier(.3,.7,.3,1)";
+    const g = sec.querySelector(".gwrap"), z = parseFloat(g.style.zoom) || 1;
+    const fresh = this.snapshot(sec), moved = [], arrived = [];
+    // the old drawing stays for a moment, over the new, without what moves into the new
+    Object.assign(old.style, { position: "absolute", left: "0", right: "0", top: top + "px", pointerEvents: "none", zIndex: "0" });
+    old.hidden = false;
+    Object.assign(sec.style, { position: "relative", zIndex: "1" });
+    const gone = [];
+    for (const e of old.querySelectorAll(".gin .gc, .gin a[href^='#room-']")) {
+      const id = e.classList.contains("gc") ? old.dataset.room : e.getAttribute("href").slice(6);
+      if (fresh.has(id)) { e.style.visibility = "hidden"; gone.push(e); }
+    }
+    for (const e of old.querySelectorAll(".ex-nav, .ex-status")) { e.style.visibility = "hidden"; gone.push(e); }
+    const gin = sec.querySelector(".gin"), base = gin.getBoundingClientRect();
+    for (const e of gin.children) {
+      const id = e.classList.contains("gc") ? sec.dataset.room : e.matches("a[href^='#room-']") ? e.getAttribute("href").slice(6) : null;
+      const was = id && shot.get(id);
+      if (was && e.style.display !== "none") {
+        // its own place and size, moved from the old ones: the words reflow rather than stretch
+        const to = { left: e.style.left, top: e.style.top, width: e.style.width, height: e.style.height };
+        Object.assign(e.style, { left: (was.left - base.left) / z + "px", top: (was.top - base.top) / z + "px",
+                                 width: was.width / z + "px", height: was.height / z + "px", zIndex: "4" });
+        e.dataset.to = JSON.stringify(to);
+        moved.push(e);
+      } else {
+        Object.assign(e.style, { opacity: "0", transform: `translate(${vx * 36}px, ${vy * 36}px)` });
+        arrived.push(e);
+      }
+    }
+    old.getBoundingClientRect();                                        // the starting places, before the move
+    Object.assign(old.style, { transition: `opacity ${MS}ms ${ease}, transform ${MS}ms ${ease}`, opacity: "0",
+                               transform: `translate(${-vx * 60}px, ${-vy * 60}px)` });
+    const props = ["left", "top", "width", "height"].map((k) => `${k} ${MS}ms ${ease}`).join(", ");
+    for (const e of moved) { Object.assign(e.style, { transition: props }, JSON.parse(e.dataset.to)); delete e.dataset.to; }
+    for (const e of arrived) {
+      const late = e.tagName.toLowerCase() === "svg" ? MS * 0.55 : MS * 0.2;
+      Object.assign(e.style, { transition: `opacity ${MS * 0.8}ms ease ${late}ms, transform ${MS}ms ${ease} ${late}ms`, opacity: "", transform: "" });
+    }
+    this.slideDone = () => {
+      this.slideDone = null;
+      old.hidden = old !== this.roomSection(this.room);
+      for (const k of ["position", "left", "right", "top", "pointerEvents", "zIndex", "transition", "opacity", "transform"]) old.style[k] = "";
+      for (const k of ["position", "zIndex"]) sec.style[k] = "";
+      for (const e of gone) e.style.visibility = "";
+      for (const e of [...moved, ...arrived]) for (const k of ["transition", "transform", "transformOrigin", "opacity", "zIndex"]) e.style[k] = "";
+    };
+    this.slideTimer = setTimeout(() => this.slideDone?.(), MS * 1.6);
+  }
+  // A room's graph, laid out: its cells where this.roomOrient puts them (the room the user came from
+  // on the side they came from), as many of each as fit there, then "+N more", and right-angled edges.
+  layoutRoom(sec) {
+    const g = sec?.querySelector(".gwrap"), gin = g?.querySelector(".gin");
+    if (!gin) return;
+    const d = this.doc(), NS = "http://www.w3.org/2000/svg", { W, H, GAP, WT, WM, CW, CH, GX, GY, PAD, LBL, TRUNK, WA } = GEO;
+    const orient = this.roomOrient || CELL_HOME, cellAt = {};
+    for (const [c, p] of Object.entries(orient)) cellAt[p] = c;
+    gin.querySelectorAll(".gen").forEach((e) => e.remove());
+    const svg = gin.querySelector("svg.gedges");
+    svg.replaceChildren();
+    const all = { left: [], right: [], top: [], bottom: [] }, asks = {};
+    for (const a of gin.querySelectorAll(":scope > a.gn[data-cell]")) {
+      const p = orient[a.dataset.cell] || "top";
+      if (a.classList.contains("gask")) asks[p] = a; else all[p].push(a);
+    }
+    const from = this.roomFrom && "#room-" + this.roomFrom, shown = {}, more = {}, n = {};
+    for (const p of Object.keys(all)) {
+      const xs = all[p], i = xs.findIndex((a) => a.getAttribute("href") === from);
+      if (i >= CAP[p]) xs.unshift(...xs.splice(i, 1));           // where the user came from is always drawn
+      shown[p] = xs.length <= CAP[p] + 1 ? xs : xs.slice(0, CAP[p]);
+      for (const a of xs) a.style.display = shown[p].includes(a) ? "" : "none";
+      more[p] = xs.length - shown[p].length;
+      n[p] = shown[p].length + (more[p] ? 1 : 0) + (asks[p] ? 1 : 0);
+    }
+    const stack = (p) => n[p] * H + Math.max(n[p] - 1, 0) * GAP;
+    const rowW = (p) => shown[p].length * WT + (more[p] ? WM : 0) + (asks[p] ? WA : 0) + Math.max(n[p] - 1, 0) * GAP;
+    const midH = Math.max(CH, stack("left"), stack("right")), wide = Math.max(rowW("top"), rowW("bottom"));
+    let x = PAD + (n.left ? W + GX : 0);
+    const centerCol = Math.max(x, PAD + (wide - CW) / 2), leftX = centerCol - GX - W, rightX = centerCol + CW + GX;
+    let width = Math.max(n.right ? rightX + W : centerCol + CW, centerCol + (CW + wide) / 2) + PAD;
+    const topY = n.top ? PAD / 2 + LBL + 8 : null;
+    const midY = (n.top ? topY + H + GY : PAD / 2) + LBL;
+    const bottomY = n.bottom ? midY + midH + GY : null;
+    let height = (n.bottom ? bottomY + H + LBL + 8 : midY + midH) + PAD / 2;
+    const cx = centerCol, cy = midY + (midH - CH) / 2, cmx = cx + CW / 2, cmy = cy + CH / 2;
+    const put = (e, x, y, w, h) => Object.assign(e.style, { left: x + "px", top: y + "px", width: w + "px", height: h + "px" });
+    const gen = (tag, cls, text, x, y, attrs = {}) => {
+      const e = d.createElement(tag);
+      e.className = cls + " gen";
+      if (text) e.textContent = text;
+      Object.assign(e.style, { left: x + "px", top: y + "px" });
+      for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+      gin.append(e);
+      return e;
+    };
+    const line = (x1, y1, x2, y2, w = 1.8, dash = false) => {
+      const l = d.createElementNS(NS, "line");
+      for (const [k, v] of Object.entries({ x1, y1, x2, y2, "stroke-width": w })) l.setAttribute(k, v);
+      if (dash) { l.setAttribute("stroke-dasharray", "3 3"); l.setAttribute("class", "stub"); }
+      svg.append(l);
+    };
+    const tag = (a, x, y, align) => {
+      if (!a.dataset.rel) return;
+      const t = gen("span", "gel " + align, a.dataset.rel, x, y, { title: a.dataset.rel });
+      t.style.maxWidth = W - 24 + "px";
+    };
+    const moreNode = (p, x, y, w) => {
+      const a = gen("a", "gn gmore", "", x, y, { href: `#room-${sec.dataset.room}--${cellAt[p]}`, title: `${more[p]} more: show them all` });
+      a.append(Object.assign(d.createElement("span"), { className: "gt", textContent: `+${more[p]} more` }));
+      put(a, x, y, w, H);
+    };
+    for (const p of ["left", "right"]) {
+      if (!n[p]) continue;
+      const nx = p === "left" ? leftX : rightX, y0 = midY + (midH - stack(p)) / 2;
+      gen("span", "gcell", CELL_LABEL[cellAt[p]], nx, y0 - LBL);
+      const trunk = p === "left" ? cx - TRUNK : cx + CW + TRUNK, ends = [cmy];
+      const near = p === "left" ? nx + W : nx;
+      let k = 0;
+      for (const a of shown[p]) {
+        const ny = y0 + k++ * (H + GAP), ey = ny + H / 2;
+        put(a, nx, ny, W, H);
+        ends.push(ey);
+        line(near, ey, trunk, ey, Number(a.dataset.weight) || 1.8);
+        tag(a, p === "left" ? nx + W - 8 : nx + 8, ny - 7, p === "left" ? "r" : "l");
+      }
+      if (more[p]) {
+        const my = y0 + k++ * (H + GAP);
+        moreNode(p, nx, my, W);
+        ends.push(my + H / 2);
+        line(near, my + H / 2, trunk, my + H / 2, 1.4);
+      }
+      if (asks[p]) {
+        const ay = y0 + k * (H + GAP), ax = p === "left" ? nx + W - WA : nx;
+        put(asks[p], ax, ay, WA, H);
+        ends.push(ay + H / 2);
+        line(p === "left" ? ax + WA : ax, ay + H / 2, trunk, ay + H / 2, 1.4, true);
+      }
+      line(p === "left" ? cx : cx + CW, cmy, trunk, cmy, 2.2);
+      line(trunk, Math.min(...ends), trunk, Math.max(...ends), 2.2);
+    }
+    for (const p of ["top", "bottom"]) {
+      if (!n[p]) continue;
+      const ny = p === "top" ? topY : bottomY, x0 = centerCol + (CW - rowW(p)) / 2;
+      gen("span", "gcell", CELL_LABEL[cellAt[p]], x0, p === "top" ? ny - LBL + 4 : ny + H + 6);
+      const trunk = p === "top" ? cy - TRUNK : cy + CH + TRUNK, ends = [cmx], near = p === "top" ? ny + H : ny;
+      let mx = x0;
+      for (const a of shown[p]) {
+        put(a, mx, ny, WT, H);
+        const ex = mx + WT / 2;
+        ends.push(ex);
+        line(ex, near, ex, trunk, Number(a.dataset.weight) || 1.8);
+        tag(a, ex, near - 7, "c");
+        mx += WT + GAP;
+      }
+      if (more[p]) {
+        moreNode(p, mx, ny, WM);
+        ends.push(mx + WM / 2);
+        line(mx + WM / 2, near, mx + WM / 2, trunk, 1.4);
+        mx += WM + GAP;
+      }
+      if (asks[p]) {
+        put(asks[p], mx, ny, WA, H);
+        ends.push(mx + WA / 2);
+        line(mx + WA / 2, near, mx + WA / 2, trunk, 1.4, true);
+      }
+      line(cmx, p === "top" ? cy : cy + CH, cmx, trunk, 2.2);
+      line(Math.min(...ends), trunk, Math.max(...ends), trunk, 2.2);
+    }
+    const c = gin.querySelector(".gc");
+    put(c, cx, cy, CW, CH);
+    // the dates, under everything
+    const tl = gin.querySelector(".gtl");
+    if (tl) {
+      const tw = parseFloat(tl.style.width), th = parseFloat(tl.style.height);
+      width = Math.max(width, tw + 2 * PAD);
+      Object.assign(tl.style, { left: (width - tw) / 2 + "px", top: height - PAD / 2 + 8 + "px" });
+      height += th + 8;
+    }
+    svg.setAttribute("width", width); svg.setAttribute("height", height);
+    svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
+    g.dataset.w = width; g.dataset.h = height;
+    Object.assign(g.style, { width: width + "px", height: height + "px" });
   }
   // The user's earlier rooms two steps away, as small chips beside the neighbour that leads to them,
   // so where they came from stays in sight. Their place says nothing about their kind (the colour

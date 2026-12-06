@@ -57,8 +57,13 @@ Each room is drawn as a small graph on a grid of labelled cells:
 
 - **The room is the focus**, in the middle with a thick accent border. Click
   it for its whole title and Claude's note.
-- **Its neighbours sit in cells by kind**: people left, documents right,
-  topics (searches, issues, lists, the map's start) above, questions below. The cell
+- **Its neighbours sit in cells by kind**: people, documents, topics
+  (searches, issues, lists, the map's start) and questions. Their usual
+  places are people left, documents right, topics above and questions
+  below, but a room is turned or mirrored so that the room the user came
+  from is on the side they came from (of the turns that do it, the one
+  that moves fewest cells): walking right, the room left behind is on the
+  left. Colour, not place, is what always says a node's kind. The cell
   says what a node is, so a node needs only its title and one short line (a
   document's date, a person's address). Details are in the tooltip.
 - **Edges are right-angled** and only join a neighbour to the room. The
@@ -101,6 +106,11 @@ Each room is drawn as a small graph on a grid of labelled cells:
   again, after the user has moved on in that pane or closed it.
 - **What's new** after Claude adds rooms is marked ✦ until visited, and the
   nav counts what is new *here*.
+- **Moving is animated** (a third of a second; none if the system asks for
+  less motion): a room drawn in both rooms (the two rooms themselves, a
+  shared neighbour, a chip that becomes a node) glides from its old place
+  and size to its new one, the old drawing slides away the way the user
+  came and fades, and the rest comes in from the way they are going.
 - The drawing is laid out at a fixed size and scaled down to the pane.
 
 ## Keeping it uncrowded
@@ -178,9 +188,10 @@ The pieces:
   search's or list's documents. Each change is shown again in the pane
   already showing the map.
 - **The rendering** is static HTML: one `<section data-room="ID">` per
-  room, every room drawn around itself as described above: positioned
-  `<a class="gn" href="#room-ID">` nodes over an SVG of edges, laid out in
-  `explore.py`. Each room carries its neighbours (`data-adj`), and the
+  room, with each neighbour's node (`<a class="gn" href="#room-ID"
+  data-cell data-rel>`), its "…" and its timeline written by `explore.py`.
+  The viewer lays them out (`layoutRoom`), since only it knows the way the
+  user came. Each room carries its neighbours (`data-adj`), and the
   viewer draws the chips for earlier rooms, since only it knows the path.
 - **The viewer** shows only the current room of a pane with `data-rooms`.
   A link to another room switches to it with history instead of scrolling.

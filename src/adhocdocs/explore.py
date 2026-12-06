@@ -639,18 +639,14 @@ def summary(header: dict, rooms: dict, here: dict | None = None) -> dict:
 # than were taken) ends in a "…" node the user can select, to ask for them.
 SIDE = {"person": "left", "entity": "left", "doc": "right", "search": "top", "list": "top", "issue": "top",
         "lobby": "top", "question": "bottom"}
-SIDE_MAX = {"left": 4, "right": 4, "top": 2, "bottom": 2}      # nodes drawn per cell; more are one "+N more" node
+SIDE_MAX = {"left": 4, "right": 4, "top": 2, "bottom": 2}      # nodes drawn in a cell drawn there (shell.js too)
 CELL = {"left": "People", "right": "Documents", "top": "Topics", "bottom": "Questions"}
-W, H, GAP = 158, 42, 13         # a node; the space between nodes in a cell (room for a relation's tag)
-WT, WM = 150, 72                # a node above or below; a "+N more" node
-CW, CH = 212, 104               # the room
-GX, GY = 40, 34                 # between the room's column and a side's, between rows
-PAD, LBL, TRUNK = 26, 24, 20    # outside (for the "…" stubs), a cell's label, the trunk's distance from the room
+H = 42                          # a node's height (the layout itself is the viewer's: shell.js, layoutRoom)
 WA = 56                         # a "…" node: more of the cell, to ask Claude for
 # the cells a room not explored yet could fill from the matter (where its "…" go)
 UNEXPLORED = {"person": ("left", "right"), "entity": ("left", "right", "top"), "doc": ("left", "right", "top", "dates"),
               "issue": ("left",), "search": ("right",), "list": ("right",)}
-TL_H = 70                       # the dates cell: a little timeline under the graph
+TL_H, TL_W = 70, 520            # the dates cell: a little timeline under the graph
 MONTHS = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()
 
 
@@ -754,13 +750,13 @@ def _gap(days: int) -> str:
     return f"{days // 365} yr" if days >= 730 else f"{days // 30} mo" if days >= 60 else f"{days // 7} wk"
 
 
-def _timeline(r: dict, x0: int, y0: int, w: int, ask: bool) -> str:
+def _timeline(r: dict, w: int, ask: bool) -> str:
     """The dates cell: the room's dates on a little timeline, not nodes. A
     tick for a day (taller for several), a bar for a range or a month; the
     document's own date marked. Click one for its words in the document,
     and to make it "this"."""
     pts = [(d, sp) for d in r.get("dates") or [] if (sp := _span(d))]
-    out = [f'<div class="gtl" style="left:{x0}px;top:{y0}px;width:{w}px;height:{TL_H}px">',
+    out = [f'<div class="gtl" style="width:{w}px;height:{TL_H}px">',
            '<span class="gcell" style="left:0;top:0">Dates</span>']
     right = w - (WA + 12 if ask else 0)
     if pts:
@@ -821,25 +817,28 @@ def _timeline(r: dict, x0: int, y0: int, w: int, ask: bool) -> str:
     return "".join(out)
 
 
-def _box(cls, x, y, w, h, inner, href=None, tip="") -> str:
-    tag = "a" if href else "div"
-    ref = f' href="{href}"' if href else ""
-    t = f' title="{html.escape(tip)}"' if tip else ""
-    return f'<{tag} class="{cls}"{ref}{t} style="left:{x}px;top:{y}px;width:{w}px;height:{h}px">{inner}</{tag}>'
-
-
-def _node(rooms, adj, here, o, rel, x, y, w, extra_short="") -> tuple[str, int]:
+def _node(rooms, o, rel, cell, extra_short="", extra_cls="") -> str:
+    """A neighbour's node: what it is, and its relation to the room. Where it
+    goes is the viewer's (it lays the room out for the way the user came)."""
     r = rooms[o]
-    beyond = len([e for e in adj[o] if e[0] != here])
     tip = " · ".join(e for e in (rel, r["title"], r.get("sub"), "not explored yet" if not r["explored"] else "") if e)
     short = " · ".join(e for e in (_short(r, rel), extra_short) if e)
-    cls = f'gn k-{r["kind"]}' + ("" if r["explored"] else " unexplored")
+    cls = f'gn k-{r["kind"]}' + ("" if r["explored"] else " unexplored") + extra_cls
     inner = (f'<span class="gt">{html.escape(_label(r))}</span>'
              + (f'<span class="gs">{html.escape(short)}</span>' if short else ""))
-    return _box(cls, x, y, w, H, inner, f'#room-{r["room"]}', tip), (beyond if r["explored"] else 0)
+    return (f'<a class="{cls}" href="#room-{r["room"]}" data-cell="{cell}"'
+            + (f' data-rel="{html.escape(rel)}"' if rel else "")
+            + f' data-weight="{_weight(rel)}" title="{html.escape(tip)}">{inner}</a>')
 
 
 def _graph(rooms, adj, rid, exits):
+    """A room as a small graph: the room, and its neighbours by cell (people,
+    documents, topics, questions), each with its relation; a "…" for a cell
+    that could hold more than the map has; the dates as a timeline. The
+    viewer lays it out: the cells' usual places are people left, documents
+    right, topics above and questions below, turned or mirrored so the room
+    the user came from is on the side they came from; it draws as many of a
+    cell as fit there, then "+N more", and the right-angled edges."""
     r = rooms[rid]
     sides: dict[str, list] = {k: [] for k in SIDE_MAX}
     for e in exits:
@@ -847,140 +846,28 @@ def _graph(rooms, adj, rid, exits):
     for xs in sides.values():
         # explored and described first, then what the matter suggested (already ranked)
         xs.sort(key=lambda e: (not rooms[e[0]]["explored"], not rooms[e[0]].get("note")))
-    shown = {k: xs if len(xs) <= SIDE_MAX[k] + 1 else xs[:SIDE_MAX[k]] for k, xs in sides.items()}
-    more = {k: len(sides[k]) - len(shown[k]) for k in sides}
     # two nodes that would read the same (copies of one email in two mailboxes): say whose
     seen: dict = {}
-    for xs in shown.values():
+    for xs in sides.values():
         for o, rel, _ in xs:
             seen.setdefault((_label(rooms[o]), _short(rooms[o])), []).append(o)
     whose = {o: (rooms[o].get("sub") or "").split(" · ")[-1] for os_ in seen.values() if len(os_) > 1 for o in os_}
-
     # "…": what the map doesn't have yet. None: not looked for (the room isn't explored); N: the matter has N more
     asks: dict[str, int | None] = ({k: None for k in UNEXPLORED.get(r["kind"], ())} if not r["explored"]
-                                   else {k: v for k, v in (r.get("more") or {}).items() if v and k in SIDE_MAX})
-    n = {k: len(shown[k]) + (1 if more[k] else 0) + (1 if k in asks else 0) for k in sides}
-    stack = lambda k: n[k] * H + max(n[k] - 1, 0) * GAP
-    row_w = lambda k: (len(shown[k]) * WT + (WM if more[k] else 0) + (WA if k in asks else 0)
-                       + max(n[k] - 1, 0) * GAP)
-    mid_h = max(CH, stack("left"), stack("right"))
-    # the rows above and below may reach over the side columns: only the room sets the middle column's width
-    col_w = CW
-    wide = max(row_w("top"), row_w("bottom"))
-    x = PAD
-    left_x = x if n["left"] else None
-    x += (W + GX) if n["left"] else 0
-    center_col = max(x, PAD + (wide - CW) // 2)
-    if left_x is not None:
-        left_x = center_col - GX - W
-    x = center_col + col_w
-    right_x = x + GX if n["right"] else None
-    width = max(right_x + W if n["right"] else x, center_col + (CW + wide) // 2) + PAD
-    y = PAD // 2
-    top_y = y + LBL + 8 if n["top"] else None
-    y = (top_y + H + GY) if n["top"] else y
-    mid_y = y + LBL
-    y = mid_y + mid_h
-    bottom_y = y + GY if n["bottom"] else None
-    height = (bottom_y + H + LBL + 8 if n["bottom"] else y) + PAD // 2
-    # dates: a timeline under everything, for documents and issues
+                                   else {k: v for k, v in (r.get("more") or {}).items() if v and (k in SIDE_MAX)})
     ask_dates = "dates" in asks or (r["kind"] == "issue" and not r.get("dates"))
     asks.pop("dates", None)
-    tl = None
-    if r["kind"] in DATED and (r.get("dates") or ask_dates):
-        tl = height - PAD // 2 + 8
-        height = tl + TL_H + PAD // 2
-    cx, cy = center_col + (col_w - CW) // 2, mid_y + (mid_h - CH) // 2
-    cmx, cmy = cx + CW // 2, cy + CH // 2
-
-    boxes, lines, labels = [], [], []
-
-    def line(x1, y1, x2, y2, w=1.8, dash=False):
-        lines.append(f'<line x1="{x1}" y1="{y1}" x2="{x2}" y2="{y2}" stroke-width="{w}"'
-                     + (' stroke-dasharray="3 3" class="stub"' if dash else "") + "/>")
-
-    def label(text, x, y, align):
-        # the relation as a tag on the node's border, so the edge needn't be long enough to carry it
-        labels.append(f'<span class="gel {align}" style="left:{x}px;top:{y}px;max-width:{W - 24}px" '
-                      f'title="{html.escape(text)}">{html.escape(text)}</span>')
-
-
-    def ask_node(side, x, y):
+    parts = ['<svg class="gedges"></svg>']
+    for side, xs in sides.items():
+        cell = CELL[side].lower()
+        parts += [_node(rooms, o, rel, cell, whose.get(o, "")) for o, rel, _ in xs]
+    for side, v in asks.items():
         name = CELL[side].lower()
-        tip = (f"{CELL[side]} not looked for yet" if asks[side] is None else f"{asks[side]} more {name} in the matter")
-        boxes.append(f'<a class="gn gask" href="#more-{side}" data-more="{name}" '
-                     f'title="{html.escape(tip)}: select this, then ask Claude about it" '
-                     f'style="left:{x}px;top:{y}px;width:{WA}px;height:{H}px"><span class="gt">…</span></a>')
-
-    def more_node(side, x, y, w):
-        boxes.append(_box("gn gmore", x, y, w, H, f'<span class="gt">+{more[side]} more</span>',
-                          f"#room-{rid}--{side}", f"{more[side]} more: show them all"))
-
-    for side in ("left", "right"):
-        if not n[side]:
-            continue
-        nx = left_x if side == "left" else right_x
-        y0 = mid_y + (mid_h - stack(side)) // 2
-        boxes.append(f'<span class="gcell" style="left:{nx}px;top:{y0 - LBL}px">{CELL[side]}</span>')
-        trunk = cx - TRUNK if side == "left" else cx + CW + TRUNK
-        ends = [cmy]
-        for i, (o, rel, _) in enumerate(shown[side]):
-            ny = y0 + i * (H + GAP)
-            box, _ = _node(rooms, adj, rid, o, rel, nx, ny, W, whose.get(o, ""))
-            boxes.append(box)
-            ey = ny + H // 2
-            ends.append(ey)
-            near = nx + W if side == "left" else nx
-            line(near, ey, trunk, ey, _weight(rel))
-            if rel:
-                label(rel, nx + W - 8 if side == "left" else nx + 8, ny - 7, "r" if side == "left" else "l")
-        k = len(shown[side])
-        if more[side]:
-            my = y0 + k * (H + GAP)
-            more_node(side, nx, my, W)
-            ends.append(my + H // 2)
-            line(nx + W if side == "left" else nx, my + H // 2, trunk, my + H // 2, 1.4)
-            k += 1
-        if side in asks:
-            ay, ax = y0 + k * (H + GAP), (nx + W - WA if side == "left" else nx)
-            ask_node(side, ax, ay)
-            ends.append(ay + H // 2)
-            line(ax + WA if side == "left" else ax, ay + H // 2, trunk, ay + H // 2, 1.4, True)
-        line(cx if side == "left" else cx + CW, cmy, trunk, cmy, 2.2)
-        line(trunk, min(ends), trunk, max(ends), 2.2)
-    for side in ("top", "bottom"):
-        if not n[side]:
-            continue
-        ny = top_y if side == "top" else bottom_y
-        x0 = center_col + (col_w - row_w(side)) // 2
-        # the label on the row's outer side, at its left
-        boxes.append(f'<span class="gcell" style="left:{x0}px;top:{ny - LBL + 4 if side == "top" else ny + H + 6}px">'
-                     f'{CELL[side]}</span>')
-        trunk = cy - TRUNK if side == "top" else cy + CH + TRUNK
-        ends = [cmx]
-        for i, (o, rel, _) in enumerate(shown[side]):
-            nx = x0 + i * (WT + GAP)
-            box, _ = _node(rooms, adj, rid, o, rel, nx, ny, WT, whose.get(o, ""))
-            boxes.append(box)
-            ex = nx + WT // 2
-            ends.append(ex)
-            near = ny + H if side == "top" else ny
-            line(ex, near, ex, trunk, _weight(rel))
-            if rel:
-                label(rel, ex, near - 7, "c")
-        mx = x0 + len(shown[side]) * (WT + GAP)
-        if more[side]:
-            more_node(side, mx, ny, WM)
-            ends.append(mx + WM // 2)
-            line(mx + WM // 2, ny + H if side == "top" else ny, mx + WM // 2, trunk, 1.4)
-            mx += WM + GAP
-        if side in asks:
-            ask_node(side, mx, ny)
-            ends.append(mx + WA // 2)
-            line(mx + WA // 2, ny + H if side == "top" else ny, mx + WA // 2, trunk, 1.4, True)
-        line(cmx, cy if side == "top" else cy + CH, cmx, trunk, 2.2)
-        line(min(ends), trunk, max(ends), trunk, 2.2)
-
+        tip = f"{CELL[side]} not looked for yet" if v is None else f"{v} more {name} in the matter"
+        parts.append(f'<a class="gn gask" href="#more-{name}" data-cell="{name}" data-more="{name}" '
+                     f'title="{html.escape(tip)}: select this, then ask Claude about it"><span class="gt">…</span></a>')
+    if r["kind"] in DATED and (r.get("dates") or ask_dates):
+        parts.append(_timeline(r, TL_W, ask_dates))
     kind = {"lobby": "map", "doc": "document"}.get(r["kind"], r["kind"])
     note = r.get("note") or ""
     who = "" if not note else (" — Claude" if r.get("by", "claude") == "claude" else " — " + str(r["by"]).removeprefix("user:"))
@@ -989,13 +876,9 @@ def _graph(rooms, adj, rid, exits):
              + (f'<span class="gnote">{html.escape(note)}<i>{html.escape(who)}</i></span>' if note else
                 '<span class="gnote gnone">not explored yet</span>' if not r["explored"] else ""))
     tip = "Click to read it all" + (", and to show the document again" if r["kind"] == "doc" else "")
-    center = (f'<div class="gn gc k-{r["kind"]}" tabindex="0" title="{tip}" '
-              f'style="left:{cx}px;top:{cy}px;width:{CW}px;min-height:{CH}px;height:{CH}px">{inner}</div>')
-    svg = f'<svg class="gedges" width="{width}" height="{height}" viewBox="0 0 {width} {height}">{"".join(lines)}</svg>'
+    parts.append(f'<div class="gn gc k-{r["kind"]}" tabindex="0" title="{tip}">{inner}</div>')
     # .gin holds the drawing so the viewer can shift it, when it places the user's earlier rooms around it
-    return (f'<div class="gwrap" data-w="{width}" data-h="{height}" style="width:{width}px;height:{height}px">'
-            f'<div class="gin">{svg}{"".join(boxes)}{"".join(labels)}{center}'
-            f'{_timeline(r, PAD, tl, width - 2 * PAD, ask_dates) if tl is not None else ""}</div></div>'), sides, shown
+    return f'<div class="gwrap"><div class="gin">{"".join(parts)}</div></div>', sides
 
 
 def _room_html(header, rooms, adj, rid) -> str:
@@ -1003,7 +886,7 @@ def _room_html(header, rooms, adj, rid) -> str:
     nav = ('<nav class="ex-nav"><a href="#back" data-room-back title="back">◀</a>'
            '<span class="ex-path" data-room-path></span><span class="ex-newcount" data-room-new></span></nav>')
     exits = adj[rid]
-    graph, sides, shown = _graph(rooms, adj, rid, exits)
+    graph, sides = _graph(rooms, adj, rid, exits)
     # no button to copy a prompt: Claude's "this" is the room the user stands in (view explore state)
     hint = ("Not explored yet: ask Claude to explore this" if not r["explored"]
             else "Ask Claude about this to explore further")
@@ -1014,13 +897,15 @@ def _room_html(header, rooms, adj, rid) -> str:
            f'data-adj="{near}">'
            f'{nav}{graph}<div class="ex-status">{hint}</div></section>']
     # what didn't fit in a cell: its own view, every node of the cell as a grid, reached from "+N more"
+    # (a cell drawn above or below holds the fewest, so any cell with more than that gets one)
     for side, xs in sides.items():
-        if len(xs) == len(shown[side]):
+        if len(xs) <= min(SIDE_MAX.values()) + 1:
             continue
-        cells = "".join(_node(rooms, adj, rid, o, rel, 0, 0, W)[0].replace('class="gn', 'class="gn gcell', 1)
+        name = CELL[side].lower()
+        cells = "".join(_node(rooms, o, rel, name, extra_cls=" gcell")
                         .replace("<span class=\"gt\">", f'<span class="gr">{html.escape(rel or "")}</span><span class="gt">', 1)
                         for o, rel, _ in xs)
-        out.append(f'<section class="ex-room" data-room="{rid}--{side}" id="room-{rid}--{side}" data-of="{rid}" '
+        out.append(f'<section class="ex-room" data-room="{rid}--{name}" id="room-{rid}--{name}" data-of="{rid}" '
                    f'data-kind="{r["kind"]}" data-ref="{html.escape(r["ref"])}" '
                    f'data-title="{html.escape(r["title"])}: {CELL[side].lower()}" data-explored="{int(r["explored"])}">'
                    f'{nav}<h3 class="ex-gridhead">{CELL[side]} <span>{len(xs)}</span> · {html.escape(r["title"])}</h3>'

@@ -101,12 +101,11 @@ def test_explore_this_adds_rooms_where_the_user_is(m):
 def test_what_is_far_from_the_room_stays_folded(m, monkeypatch):
     ctx, senders = emails(m)
     person = max(senders, key=lambda a: len(senders[a]["sent"]) + len(senders[a]["received"]))
-    monkeypatch.setitem(explore.SIDE_MAX, "right", 1)
     explore.new(m, "t", ["person:" + person])
     _, rooms = explore.load(m, "t")
     anchor = rooms[rooms["lobby"]["exits"][0]["to"]]
     docs = [x["to"] for x in anchor["exits"] if rooms[x["to"]]["kind"] == "doc"]
-    assert len(docs) > 2
+    assert len(docs) > 3
     doc = html_of(m, "t")
     # every room is in the page, for the viewer to show one at a time
     assert 'data-rooms data-map="t" data-start="lobby"' in doc
@@ -116,19 +115,20 @@ def test_what_is_far_from_the_room_stays_folded(m, monkeypatch):
     adj = re.search(r'data-adj="([^"]*)"', here).group(1).split()
     assert "lobby" in adj and set(docs) <= set(adj) and len(adj) == len(set(adj))
     assert '<div class="gin">' in here
-    nodes = re.findall(r'<a class="gn ([^"]*)" href="#room-([^"]+)"', here)
-    # its own exits as nodes, one edge each to the room, and no more of a side than fit: the rest are "+N"
-    drawn_docs = [rid for cls, rid in nodes if "k-doc" in cls]
-    assert len(drawn_docs) == 1 and "<line " in here
-    assert f'href="#room-{anchor["room"]}--right"' in here and f">+{len(docs) - 1} more<" in here
-    # "+N" opens the rest of the side, as a grid
-    rest = room_html(doc, anchor["room"] + "--right")
+    nodes = re.findall(r'<a class="gn ([^"]*)" href="#room-([^"]+)" data-cell="([a-z]+)"', here)
+    # its own exits, each by its cell: the viewer lays them out (for the way the user came), drawing
+    # as many as fit where the cell goes and "+N more" for the rest
+    assert sorted(rid for cls, rid, cell in nodes if cell == "documents") == sorted(docs)
+    assert all(("k-doc" in cls) == (cell == "documents") for cls, rid, cell in nodes)
+    assert 'data-rel="' in here and 'data-weight="' in here and "<line " not in here
+    # a cell with more than the fewest a place holds has its own view: every node of it, as a grid
+    rest = room_html(doc, anchor["room"] + "--documents")
     assert f'data-of="{anchor["room"]}"' in rest and rest.count(" k-doc") == len(docs)
     # where the user came from stays a neighbour: the start is drawn like any other room
-    assert any(rid == "lobby" for _, rid in nodes)
+    assert any(rid == "lobby" for _, rid, _ in nodes)
     # from the lobby, the anchor's exits are two steps away: not drawn at all
     lobby = room_html(doc, "lobby")
-    assert re.findall(r'<a class="gn [^"]*" href="#room-([^"]+)"', lobby) == [anchor["room"]]
+    assert re.findall(r'<a class="gn [^"]*" href="#room-([^"]+)" data-cell', lobby) == [anchor["room"]]
     assert "elsewhere" not in lobby and "gask" not in lobby
 
 
@@ -144,7 +144,7 @@ def test_a_cells_dots_ask_for_more_of_it(m, monkeypatch):
     assert left and sum(left.values()) > 0
     here = room_html(html_of(m, "t"), anchor["room"])
     for side in left:
-        assert f'href="#more-{side}" data-more="{explore.CELL[side].lower()}"' in here
+        assert f'data-more="{explore.CELL[side].lower()}"' in here
     # a room not explored yet has a "…" in each cell it could fill: nothing has been looked for
     unexplored = next(rooms[x["to"]] for x in anchor["exits"] if not rooms[x["to"]]["explored"])
     there = room_html(html_of(m, "t"), unexplored["room"])
