@@ -188,6 +188,10 @@ def test_the_overview_opens_what_a_row_names(m):
     assert header["by"] == "user:u" and rooms["lobby"]["title"] == "Where to start" and r["room"] in rooms
     again = view.pane_for(m, "about", "person:" + addr)
     assert (again["map"], again["room"]) == (r["map"], r["room"])           # not a second map
+    annotations.write(m, "user:u", {"op": "define-entity", "name": "Dana Okafor", "kind": "person"})
+    eid = next(iter(explore.Ctx(Matter(m.root), "user:u").ann.entities))   # the log gives it its ID
+    r = view.pane_for(Matter(m.root), "about", "entity:" + eid)
+    assert r["room"].startswith("ent-") and r["title"] == "Dana Okafor"
     with pytest.raises(view.OpenError):
         view.pane_for(m, "about", "person:nobody@nowhere.example")
     # nothing outside the work product, and only the filters the overview uses
