@@ -74,6 +74,14 @@ Each room is drawn as a small graph on a grid of labelled cells:
   *more of these here*: `view explore state` reports it under `this`, and
   `view explore more NAME ROOM documents` takes the next ones. Questions
   have no "…": they are Claude's to think of.
+- **Dates** are a cell under everything else, drawn as a little timeline
+  rather than nodes: for a document, its own date (the taller blue tick)
+  and the dates written in it; a range or a month is a bar, and several
+  mentions of one day make a taller tick. Click one to see its words in
+  the document beside the map; it is then *this*, and Claude is pointed at
+  `analyze around DAY`. People have no timeline (their dates are their
+  documents'). An issue's dates are Claude's to find (`view explore date`),
+  so until it has, its dates cell is a "…".
 - **A faint line at the foot** says how to go further: ask Claude about
   *this*. There is no button to copy a prompt: *this* is the room.
 - **A document's room** opens the document in the pane beside the map (or
@@ -142,6 +150,7 @@ The pieces:
   view explore state NAME                    where the user is: the room, its exits, the path
   view explore add NAME REF --from ROOM --rel "…" --note "…" [--no-graph]
   view explore more NAME ROOM CELL           the next people, documents or topics from the matter
+  view explore date NAME ROOM DAY --note "…" a date on a document's or issue's timeline
   view explore join NAME ROOM ROOM --rel "…"
   view explore go NAME ROOM                  take the user there (when they ask)
   view explore show NAME | ls
@@ -178,8 +187,10 @@ The pieces:
 
 ## Not built yet
 
-- **Dates as rooms.** Most days have nothing on them. Perhaps only days
-  with an event entity or a dated link become rooms.
+- **Dates as rooms.** Dates are a cell of a document's or issue's room,
+  not rooms of their own. A day with an event entity or a dated link might
+  become one. The timeline is linear, so one far-off date squeezes the
+  rest.
 - **Saving a walk as a page**: the visited rooms as a literate page, one
   section per room, with clusters (PAGES.md) for each room's documents.
 - **Several maps in one lobby.** Maps are cheap files (`view explore ls`),

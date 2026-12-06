@@ -158,7 +158,7 @@ def test_a_cells_dots_ask_for_more_of_it(m, monkeypatch):
     assert {k: v for k, v in rooms[anchor["room"]]["more"].items() if k != side} == \
            {k: v for k, v in left.items() if k != side}
     with pytest.raises(explore.ExploreError):
-        explore.more(m, "t", anchor["room"], "dates")
+        explore.more(m, "t", anchor["room"], "colours")
 
 
 def test_node_labels_are_short(m):
@@ -197,3 +197,52 @@ def test_view_explore_without_the_viewer(m, monkeypatch, capsys):
     assert out["rooms"] >= 3 and out["pane"] is None
     cli.view(["explore", "ls"])
     assert json.loads(capsys.readouterr().out.splitlines()[-1])["title"] == "T"
+
+
+def test_a_documents_room_has_its_dates_on_a_timeline(m):
+    ctx, senders = emails(m)
+    person = sorted(senders)[0]
+    email = senders[person]["sent"][0]
+    explore.new(m, "t", ["doc:" + email, "person:" + person])
+    _, rooms = explore.load(m, "t")
+    d = explore.find(rooms, "doc:" + email)
+    # its own date, and the dates written in it, each with its words
+    own = [x for x in d["dates"] if x.get("own")]
+    assert len(own) == 1 and own[0]["what"] == "sent"
+    assert all(x.get("loc", "").startswith("doc:") for x in d["dates"] if not x.get("own"))
+    here = room_html(html_of(m, "t"), d["room"])
+    assert '<div class="gtl"' in here and 'class="gtick own' in here
+    # people have no timeline: their dates are their documents'
+    p = explore.find(rooms, "person:" + person)
+    assert '<div class="gtl"' not in room_html(html_of(m, "t"), p["room"])
+    with pytest.raises(explore.ExploreError, match="no timeline"):
+        explore.add_date(m, "t", p["room"], "2026-03-02", "x")
+    # Claude can add a date it found (an issue's, or one a document implies)
+    explore.add_date(m, "t", d["room"], "2026-03-02", "the delivery Harrowgate claims", until="2026-03-03")
+    _, rooms = explore.load(m, "t")
+    mine = [x for x in explore.find(rooms, d["room"])["dates"] if x["by"] == "claude"]
+    assert mine == [{"date": "2026-03-02", "until": "2026-03-03", "what": "the delivery Harrowgate claims", "by": "claude"}]
+    assert 'class="gspan claude"' in room_html(html_of(m, "t"), d["room"])
+    with pytest.raises(explore.ExploreError, match="not a date"):
+        explore.add_date(m, "t", d["room"], "March 2", "x")
+    # filling it again keeps Claude's dates
+    explore.fill(explore.Ctx(m), rooms, explore.find(rooms, d["room"]))
+    assert any(x["by"] == "claude" for x in explore.find(rooms, d["room"])["dates"])
+    # a selected date is what "this" means
+    s = explore.summary(*explore.load(m, "t"), {"room": d["room"], "date": {"date": "2026-03-02", "what": "x"}})
+    assert s["this"]["date"] == "2026-03-02" and s["this"]["how"].startswith("analyze around 2026-03-02")
+
+
+def test_an_issues_timeline_waits_for_claude():
+    lobby = {"room": "lobby", "kind": "lobby", "ref": "lobby", "title": "T", "explored": True,
+             "exits": [{"to": "i", "rel": None, "by": "claude"}]}
+    issue = {"room": "i", "kind": "issue", "ref": "issue:delivery", "title": "Delivery", "explored": True, "exits": []}
+    page = lambda rooms: base64.b64decode(explore.render({"map": "x"}, rooms)["index.html"]).decode()
+    # the matter doesn't date an issue: its dates cell is a "…" to ask Claude for them
+    here = room_html(page({"lobby": lobby, "i": issue}), "i")
+    assert '<div class="gtl"' in here and 'data-more="dates"' in here and "gtick" not in here
+    # once Claude has found its dates, they are its timeline
+    issue["dates"] = [{"date": "2026-03-02", "what": "the delivery Harrowgate claims", "by": "claude"},
+                      {"date": "2026-03-09", "what": "Bellwether says it never came", "by": "claude"}]
+    here = room_html(page({"lobby": lobby, "i": issue}), "i")
+    assert here.count('class="gtick claude"') == 2 and 'data-more="dates"' not in here

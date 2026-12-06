@@ -2916,7 +2916,7 @@ def view(argv=None):
     s = sub.add_parser("explore", help="a map the user explores room by room, and you add rooms to where they ask "
                                        "(docs/EXPLORE.md): new, add, join, show, state, ls",
                        description=EXPLORE_HELP, formatter_class=argparse.RawDescriptionHelpFormatter)
-    s.add_argument("action", choices=["new", "add", "join", "more", "go", "show", "state", "ls"])
+    s.add_argument("action", choices=["new", "add", "join", "more", "date", "go", "show", "state", "ls"])
     s.add_argument("map", nargs="?", help="the map's name (a file explore/NAME.map.jsonl in the workspace)")
     s.add_argument("refs", nargs="*", help="new: the anchors; add: the room; join: the two rooms")
     s.add_argument("--from", dest="from_", metavar="ROOM", help="add: the room it is an exit of (where the user is)")
@@ -2926,6 +2926,7 @@ def view(argv=None):
     s.add_argument("--about", nargs=2, action="append", metavar=("ANCHOR", "TEXT"), help="new: a description of an anchor")
     s.add_argument("--no-graph", action="store_true", help="don't fill the room's exits from the matter")
     s.add_argument("--replace", action="store_true", help="new: start the map again")
+    s.add_argument("--until", metavar="DAY", help="date: the last day of a range")
     s.add_argument("--no-show", action="store_true", help="change the map without showing it (show it after)")
     s.add_argument("--pane", help="show it in this pane (default: the pane showing the map, else a new one)")
     s = sub.add_parser("facet", help="show the user one issue (a facet: ann --help), dimming what isn't filed under it")
@@ -3129,9 +3130,12 @@ the map in the viewer, one room at a time. Don't map everything up front:
         search:QUERY, list:FILE or question:TEXT. Its exits are filled from
         the matter unless --no-graph. Describe what you found in --note
   view explore more NAME ROOM CELL
-        the next rooms of one cell (people, documents, topics) from the
-        matter: what "this" means when the user selected a cell's "…"
+        the next rooms of one cell (people, documents, topics, dates) from
+        the matter: what "this" means when the user selected a cell's "…"
         (state says so, under "this"). Explores ROOM if it isn't yet
+  view explore date NAME ROOM YYYY-MM-DD --note "what happened" [--until DAY]
+        a date on a room's timeline (documents and issues): the matter
+        dates documents itself; an issue's dates are yours to find
   view explore join NAME ROOM ROOM --rel "…"     an exit you found between two rooms
   view explore go NAME ROOM                       take the user there, when they ask you to
   view explore show NAME | ls
@@ -3170,6 +3174,10 @@ def _explore(m, a):
         if len(a.refs) != 2:
             raise ValueError("view explore more NAME ROOM CELL (people, documents or topics)")
         result = ex.more(m, a.map, a.refs[0], a.refs[1], by=by)
+    elif a.action == "date":
+        if len(a.refs) != 2 or not a.note:
+            raise ValueError("view explore date NAME ROOM YYYY-MM-DD --note \"what happened\"")
+        result = ex.add_date(m, a.map, a.refs[0], a.refs[1], a.note, a.until, by)
     elif a.action == "go":
         if len(a.refs) != 1:
             raise ValueError("view explore go NAME ROOM")

@@ -2232,7 +2232,7 @@ class WebPane {
     if (push && this.room && this.room !== id) this.roomBack.push(this.room);
     if (this.room && this.room !== id) this.roomFrom = this.room;
     if (this.room !== id) { this.roomPath.push(id); if (this.roomPath.length > 200) this.roomPath.shift(); }
-    if (this.room !== id) this.roomMore = null;     // a selected "…" belongs to the room it was in
+    if (this.room !== id) this.roomMore = this.roomDate = null;     // a selected "…" or date belongs to its room
     this.room = id;
     this.roomsSeen.add(id);
     this.roomsNew.delete(id);
@@ -2248,7 +2248,9 @@ class WebPane {
   // a document room's document in the pane linked to the map, or a new one beside it if that was closed
   openRoomDoc(sec) {
     if (sec?.dataset.kind !== "doc" || sec.dataset.of) return;
-    const loc = sec.dataset.ref;
+    this.openRoomLoc(sec.dataset.ref);
+  }
+  openRoomLoc(loc) {
     if (paneExists(this.link)) {
       if (pane(this.link)) reveal(this.link);
       Promise.resolve(callPane(this.link, "seqOpen", { items: [loc], position: 0, from: this.id }, loc)).catch(() => {});
@@ -2297,11 +2299,14 @@ class WebPane {
     const here = new Set([...sec.querySelectorAll("a.gn.ex-new")].map((a) => a.getAttribute("href")));
     // a selected "…": "this" is more of its cell, and the status line says so
     for (const a of sec.querySelectorAll("a.gask")) a.classList.toggle("ex-sel", this.roomMore === a.dataset.more);
+    for (const a of sec.querySelectorAll("a.gtick, a.gspan")) a.classList.toggle("ex-sel", this.roomDate?.el === a);
     const st = $(".ex-status", sec);
     if (st) {
       st.dataset.plain ??= st.textContent;
-      st.textContent = this.roomMore ? `Ask Claude about this to find more ${this.roomMore}` : st.dataset.plain;
-      st.classList.toggle("on", !!this.roomMore);
+      const day = this.roomDate && new Date(this.roomDate.date + "T12:00:00").toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
+      st.textContent = this.roomMore ? `Ask Claude about this to find more ${this.roomMore}`
+        : this.roomDate ? `Ask Claude about this to see what happened around ${day}` : st.dataset.plain;
+      st.classList.toggle("on", !!(this.roomMore || this.roomDate));
     }
     const nw = $("[data-room-new]", sec);
     if (nw) nw.textContent = here.size ? `✦ ${here.size} new here` : "";
@@ -2310,6 +2315,7 @@ class WebPane {
     const sec = this.room && this.roomSection(this.room);
     return { map: this.rooms.dataset.map, room: sec?.dataset.of || this.room, ...(sec?.dataset.of ? { showing: this.room } : {}),
              ...(this.roomMore ? { more: this.roomMore } : {}),
+             ...(this.roomDate ? { date: { date: this.roomDate.date, what: this.roomDate.what, ...(this.roomDate.loc ? { loc: this.roomDate.loc } : {}) } } : {}),
              title: sec?.dataset.title, kind: sec?.dataset.kind, ref: sec?.dataset.ref, explored: sec?.dataset.explored === "1",
              path: this.roomPath.slice(-30), back: this.roomBack.slice(-10),
              new: [...this.roomsNew].filter((x) => !this.roomsSeen.has(x)) };
@@ -2335,6 +2341,18 @@ class WebPane {
       if (a && this.rooms && a.classList.contains("gask")) {
         ev.preventDefault();
         this.roomMore = this.roomMore === a.dataset.more ? null : a.dataset.more;
+        this.roomDate = null;
+        this.drawRoomChrome(this.roomSection(this.room));
+        changed();
+        return;
+      }
+      // a date on the timeline: its words in the document beside, and it is "this"
+      if (a && this.rooms && (a.classList.contains("gtick") || a.classList.contains("gspan"))) {
+        ev.preventDefault();
+        const same = this.roomDate?.el === a;
+        this.roomDate = same ? null : { el: a, date: a.dataset.date, what: a.dataset.what, loc: a.dataset.loc || null };
+        this.roomMore = null;
+        if (!same && a.dataset.loc) this.openRoomLoc(a.dataset.loc);
         this.drawRoomChrome(this.roomSection(this.room));
         changed();
         return;

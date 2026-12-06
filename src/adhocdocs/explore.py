@@ -406,16 +406,66 @@ def _take(ctx: Ctx, rooms: dict, room: dict, cands: list[tuple[str, str]], limit
     return added
 
 
+def doc_dates(ctx: Ctx, ref: str) -> list[dict]:
+    """A document's own date and the dates written in it, for its room's
+    timeline: {date, until?, what, loc?, own?, by}. Only dates to the day or
+    month: a bare year would stretch the timeline and say little."""
+    from . import dates
+    try:
+        x = dates.doc_mentions(ctx.m, ref.removeprefix("doc:"))
+    except Exception:           # no text, no index: no dates, not a broken room
+        return []
+    out = []
+    if x.get("dated"):
+        out.append({"date": x["dated"]["date"][:10], "what": x["dated"]["source"], "own": True, "by": "matter"})
+    for d in x["mentions"]:
+        if not d.get("date") or len(d["date"]) < 7 or d.get("precision") == "year":
+            continue
+        out.append({"date": d["date"][:10], **({"until": d["until"][:10]} if d.get("until") else {}),
+                    "what": d["form"] + (f" (quoting {d['header']['who']})" if (d.get("header") or {}).get("who") else ""),
+                    "loc": d["loc"], "by": "matter"})
+    return out
+
+
 def fill(ctx: Ctx, rooms: dict, room: dict) -> int:
     """Join a room to what the matter records next to it (unexplored rooms
     where the map has none yet), at most EXITS_FILLED; how many exits that
-    added. What didn't fit is counted, per cell, in room["more"]."""
+    added. What didn't fit is counted, per cell, in room["more"]. A
+    document's room also gets its dates."""
     n = _take(ctx, rooms, room, neighbours(ctx, room, rooms), EXITS_FILLED)
+    if room["kind"] == "doc":
+        room["dates"] = doc_dates(ctx, room["ref"]) + [d for d in room.get("dates") or [] if d.get("by") != "matter"]
     room["explored"] = True
     return n
 
 
-CELLS = {"people": "left", "documents": "right", "topics": "top", "questions": "bottom"}
+DATED = ("doc", "issue")        # rooms with a timeline: not people, whose dates are their documents'
+
+
+def add_date(m: Matter, name: str, room: str, when: str, what: str, until: str | None = None,
+             by: str = "claude") -> dict:
+    """A date Claude found for a room (an issue's, or one a document implies)."""
+    from datetime import date as _d
+    header, rooms = load(m, name)
+    r = find(rooms, room)
+    if r is None:
+        raise ExploreError(f"no room {room!r} in map {name}")
+    if r["kind"] not in DATED:
+        raise ExploreError(f"a {r['kind']} room has no timeline: dates go on documents and issues")
+    for x in (when, until):
+        if x is not None:
+            try:
+                _d.fromisoformat(x)
+            except ValueError:
+                raise ExploreError(f"not a date: {x!r} (YYYY-MM-DD)")
+    r.setdefault("dates", [])
+    r["dates"] = [d for d in r["dates"] if not (d["date"] == when and d.get("by") == by)]
+    r["dates"].append({"date": when, **({"until": until} if until else {}), "what": what, "by": by})
+    save(m, name, header, rooms)
+    return {"room": r["room"], "date": when, "dates": len(r["dates"])}
+
+
+CELLS = {"people": "left", "documents": "right", "topics": "top", "questions": "bottom", "dates": "dates"}
 
 
 def more(m: Matter, name: str, room: str, cell: str, limit: int = 12, by: str = "claude") -> dict:
@@ -426,6 +476,17 @@ def more(m: Matter, name: str, room: str, cell: str, limit: int = 12, by: str = 
     if r is None:
         raise ExploreError(f"no room {room!r} in map {name}")
     side = CELLS.get(cell.lower(), cell.lower())
+    if side == "dates":
+        if r["kind"] == "doc" and not r["explored"]:
+            ctx = Ctx(m, by)
+            before = set(rooms)
+            added = fill(ctx, rooms, r)
+            save(m, name, header, rooms)
+            return {"room": r["room"], "cell": "dates", "exits_added": added, "dates": len(r.get("dates") or []),
+                    "new_rooms": sorted(set(rooms) - before)}
+        return {"room": r["room"], "cell": "dates", "exits_added": 0, "dates": len(r.get("dates") or []),
+                "note": "the matter dates only documents: find this room's dates yourself (its documents, "
+                        "events, analyze around) and add each with view explore date NAME ROOM YYYY-MM-DD --note"}
     if side not in SIDE_MAX:
         raise ExploreError(f"no cell {cell!r}: one of {', '.join(CELLS)}")
     ctx = Ctx(m, by)
@@ -546,15 +607,22 @@ def summary(header: dict, rooms: dict, here: dict | None = None) -> dict:
                            "exits": [{"room": o, "title": rooms[o]["title"], "kind": rooms[o]["kind"], "rel": rel,
                                       "explored": rooms[o]["explored"]} for o, rel, _ in adj[rid]]}
         out["path"] = [{"room": p, "title": rooms[p]["title"]} for p in here.get("path", []) if p in rooms]
+        if here.get("date") and rid in rooms:
+            d = here["date"]
+            out["this"] = {"date": d.get("date"), "what": d.get("what"), "room": rid, "title": rooms[rid]["title"],
+                           **({"loc": d["loc"]} if d.get("loc") else {}),
+                           "how": f"analyze around {d.get('date')}: what the matter has near it"}
         # the user selected a cell's "…": "this" is more of that cell, next to the room
         if here.get("more") and rid in rooms:
             side = CELLS.get(here["more"], "right")
-            left = (rooms[rid].get("more") or {}).get(side)
+            left = (rooms[rid].get("more") or {}).get(side) if side != "dates" else None
             out["this"] = {"more": here["more"], "room": rid, "title": rooms[rid]["title"],
                            "in_matter": left if rooms[rid]["explored"] else "not explored yet",
                            "how": f"view explore more {header['map']} {rid} {here['more']}"
                                   + ("" if side != "bottom" else
-                                     f"; or think of some: view explore add {header['map']} question:… --from {rid}")}
+                                     f"; or think of some: view explore add {header['map']} question:… --from {rid}")
+                                  + ("" if side != "dates" else
+                                     f"; or find them: view explore date {header['map']} {rid} YYYY-MM-DD --note …")}
     return out
 
 
@@ -580,8 +648,9 @@ GX, GY = 40, 34                 # between the room's column and a side's, betwee
 PAD, LBL, TRUNK = 26, 24, 20    # outside (for the "…" stubs), a cell's label, the trunk's distance from the room
 WA = 56                         # a "…" node: more of the cell, to ask Claude for
 # the cells a room not explored yet could fill from the matter (where its "…" go)
-UNEXPLORED = {"person": ("left", "right"), "entity": ("left", "right", "top"), "doc": ("left", "right", "top"),
+UNEXPLORED = {"person": ("left", "right"), "entity": ("left", "right", "top"), "doc": ("left", "right", "top", "dates"),
               "issue": ("left",), "search": ("right",), "list": ("right",)}
+TL_H = 70                       # the dates cell: a little timeline under the graph
 MONTHS = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()
 
 
@@ -613,6 +682,80 @@ def _short(r: dict, rel: str | None = None) -> str:
 def _weight(rel: str | None) -> float:
     m = re.search(r"×(\d+)", rel or "")
     return round(min(1.8 + int(m.group(1)) / 4, 4.5), 1) if m else 1.8
+
+
+def _span(d: dict):
+    """The days a dated entry covers: (first, last)."""
+    import calendar
+    from datetime import date as _d
+    s, u = d["date"], d.get("until") or d["date"]
+    try:
+        a = _d.fromisoformat(s) if len(s) == 10 else _d(int(s[:4]), int(s[5:7]), 1)
+        if len(u) == 10:
+            b = _d.fromisoformat(u)
+        else:
+            b = _d(int(u[:4]), int(u[5:7]), calendar.monthrange(int(u[:4]), int(u[5:7]))[1])
+    except ValueError:
+        return None
+    return a, max(a, b)
+
+
+def _day_label(d, year=False) -> str:
+    return f"{MONTHS[d.month - 1]} {d.day}" + (f", {d.year}" if year else "")
+
+
+def _timeline(r: dict, x0: int, y0: int, w: int, ask: bool) -> str:
+    """The dates cell: the room's dates on a little timeline, not nodes. A
+    tick for a day (taller for several), a bar for a range or a month; the
+    document's own date marked. Click one for its words in the document,
+    and to make it "this"."""
+    pts = [(d, sp) for d in r.get("dates") or [] if (sp := _span(d))]
+    out = [f'<div class="gtl" style="left:{x0}px;top:{y0}px;width:{w}px;height:{TL_H}px">',
+           '<span class="gcell" style="left:0;top:0">Dates</span>']
+    right = w - (WA + 12 if ask else 0)
+    if pts:
+        lo, hi = min(sp[0] for _, sp in pts), max(sp[1] for _, sp in pts)
+        span = max((hi - lo).days, 6)
+        L, R = 14, right - 14
+        X = lambda d: round(L + (d - lo).days / span * (R - L) if hi != lo else (L + R) / 2)
+        ay = 34
+        out.append(f'<div class="gtl-axis" style="left:{L - 6}px;width:{R - L + 12}px;top:{ay}px"></div>')
+        days: dict = {}
+        for d, (a, b) in pts:
+            if a == b and len(d["date"]) == 10:
+                days.setdefault(a, []).append(d)
+            else:
+                tip = f"{_day_label(a, True)} – {_day_label(b, True)} · {d['what']}"
+                out.append(f'<a class="gspan{" claude" if d.get("by") != "matter" else ""}" href="#date" '
+                           f'data-date="{d["date"]}" data-what="{html.escape(d["what"])}" data-loc="{html.escape(d.get("loc") or "")}" '
+                           f'title="{html.escape(tip)}" style="left:{X(a)}px;width:{max(X(b) - X(a), 4)}px;top:{ay - 3}px"></a>')
+        for a, ds in sorted(days.items()):
+            own = any(d.get("own") for d in ds)
+            mine = any(d.get("by") != "matter" for d in ds)
+            first = next((d for d in ds if d.get("loc")), ds[0])
+            words = [("this document's date (" + d["what"] + ")") if d.get("own") else
+                     (f"“{d['what']}”" if d.get("by") == "matter" else d["what"] + " — Claude") for d in ds]
+            tip = _day_label(a, True) + " · " + "; ".join(words)
+            h = min(10 + 4 * (len(ds) - 1), 22) + (6 if own else 0)
+            out.append(f'<a class="gtick{" own" if own else ""}{" claude" if mine else ""}" href="#date" '
+                       f'data-date="{a.isoformat()}" data-what="{html.escape(words[0])}" '
+                       f'data-loc="{html.escape(first.get("loc") or "")}" title="{html.escape(tip)}" '
+                       f'style="left:{X(a)}px;top:{ay - h}px;height:{h}px"></a>')
+        # few words: the ends, and the document's own date
+        own = next((sp[0] for d, sp in pts if d.get("own")), None)
+        placed = []
+        for d, cls in [(own, " own"), (lo, ""), (hi, "")]:
+            if d is None or any(abs(X(d) - p) < 46 for p in placed):
+                continue
+            placed.append(X(d))
+            out.append(f'<span class="gtl-l{cls}" style="left:{X(d)}px;top:{ay + 6}px">'
+                       f'{_day_label(d, year=(d == lo or lo.year != hi.year))}</span>')
+    if ask:
+        out.append(f'<a class="gn gask" href="#more-dates" data-more="dates" '
+                   f'title="{"Dates not looked for yet" if not r["explored"] else "No dates yet"}: select this, then ask Claude about it" '
+                   f'style="left:{right + 12}px;top:{20}px;width:{WA}px;height:{H - 6}px"><span class="gt">…</span></a>')
+    out.append("</div>")
+    return "".join(out)
 
 
 def _box(cls, x, y, w, h, inner, href=None, tip="") -> str:
@@ -677,6 +820,13 @@ def _graph(rooms, adj, rid, exits):
     y = mid_y + mid_h
     bottom_y = y + GY if n["bottom"] else None
     height = (bottom_y + H + LBL + 8 if n["bottom"] else y) + PAD // 2
+    # dates: a timeline under everything, for documents and issues
+    ask_dates = "dates" in asks or (r["kind"] == "issue" and not r.get("dates"))
+    asks.pop("dates", None)
+    tl = None
+    if r["kind"] in DATED and (r.get("dates") or ask_dates):
+        tl = height - PAD // 2 + 8
+        height = tl + TL_H + PAD // 2
     cx, cy = center_col + (col_w - CW) // 2, mid_y + (mid_h - CH) // 2
     cmx, cmy = cx + CW // 2, cy + CH // 2
 
@@ -780,7 +930,8 @@ def _graph(rooms, adj, rid, exits):
               f'style="left:{cx}px;top:{cy}px;width:{CW}px;min-height:{CH}px;height:{CH}px">{inner}</div>')
     svg = f'<svg class="gedges" width="{width}" height="{height}" viewBox="0 0 {width} {height}">{"".join(lines)}</svg>'
     return (f'<div class="gwrap" data-w="{width}" style="width:{width}px;height:{height}px">'
-            f'{svg}{"".join(boxes)}{"".join(labels)}{center}</div>'), sides, shown
+            f'{svg}{"".join(boxes)}{"".join(labels)}{center}'
+            f'{_timeline(r, PAD, tl, width - 2 * PAD, ask_dates) if tl is not None else ""}</div>'), sides, shown
 
 
 def _room_html(header, rooms, adj, rid) -> str:
