@@ -17,6 +17,12 @@ naming entries in a fenced ``refs`` block at the end of the text:
 ``:listed{#id}``       a list reference: a list file, or one point of a
                        key set, as one line that opens to its documents
                        and their whys (``page ref list``)
+``:::cluster{#id}``    (own line, closed by a ``:::`` line) a group of
+                       documents for an overview: a card with a title
+                       (``title="…"``, else the point's or list's), the
+                       prose up to the ``:::`` as its description, and
+                       the list reference's documents folded behind a
+                       count. Clusters one after another sit side by side
 =====================  ==================================================
 
 Options: ``cite=none|footnote``, ``layout=lines``, ``signal="see"``, and
@@ -71,6 +77,9 @@ REF_LINK = re.compile(r"\]\(ref:(?P<id>[a-z0-9-]+)\)")
 OPTION = re.compile(r'([a-z]+)=(?:"([^"]*)"|(\S+))')
 QUOTED = re.compile(r"“[^”]*”|\"[^\"\n]*\"")
 ID = re.compile(r"^[a-z0-9-]+$")
+# a cluster: an opening line naming a list reference, the description, and a closing ::: line
+CLUSTER = re.compile(r"^[ \t]*:::cluster\{#(?P<id>[a-z0-9-]+)(?P<opts>[^}]*)\}[ \t]*$", re.M)
+CLUSTER_END = re.compile(r"^[ \t]*:::[ \t]*$", re.M)
 UNBACKED_WORDS = 5
 LOW_CONFIDENCE = 0.6
 
@@ -100,7 +109,33 @@ def directives(prose: str) -> list[Directive]:
         out.append(Directive(kind, m.group("id"), opts, m.start(), m.end()))
     for m in REF_LINK.finditer(prose):
         out.append(Directive("link", m.group("id"), {}, m.start(), m.end()))
+    for m in CLUSTER.finditer(prose):
+        opts = {k: a if a else b for k, a, b in OPTION.findall(m.group("opts"))}
+        out.append(Directive("cluster", m.group("id"), opts, m.start(), m.end()))
     return sorted(out, key=lambda d: d.start)
+
+
+def clusters(prose: str) -> tuple[dict[int, tuple[int, int]], list[dict]]:
+    """Each cluster's closing ``:::`` line, as opening start -> (start, end) of
+    the closing line, and the problems: a cluster left open (or one opened
+    inside another) and a ``:::`` that closes nothing."""
+    opens = [m.start() for m in CLUSTER.finditer(prose)]
+    ends = [(m.start(), m.end()) for m in CLUSTER_END.finditer(prose)]
+    events = sorted([(o, "open", o) for o in opens] + [(a, "end", (a, b)) for a, b in ends])
+    pairs, problems, current = {}, [], None
+    line = lambda pos: prose.count("\n", 0, pos) + 1
+    for _, kind, v in events:
+        if kind == "open":
+            if current is not None:
+                problems.append({"lint": "cluster-not-closed", "line": line(current)})
+            current = v
+        elif current is None:
+            problems.append({"lint": "stray-cluster-end", "line": line(v[0])})
+        else:
+            pairs[current], current = v, None
+    if current is not None:
+        problems.append({"lint": "cluster-not-closed", "line": line(current)})
+    return pairs, problems
 
 
 def split(text: str) -> tuple[str, list[dict], list[dict], int]:
@@ -597,7 +632,7 @@ def check(m, text: str) -> list[dict]:
         res = r.result()
         if r.status != "broken":
             # every use of the reference must be one it can be shown as
-            err = next((e for d in used.get(ref["id"], []) if d.kind in ("q", "block", "interp", "interp-block", "checked", "listed")
+            err = next((e for d in used.get(ref["id"], []) if d.kind in ("q", "block", "interp", "interp-block", "checked", "listed", "cluster")
                         for e in [shown_as(m, d, r)[1]] if e), None)
             if err:
                 res.update(status="broken", error=err)
@@ -606,7 +641,8 @@ def check(m, text: str) -> list[dict]:
         out.append({"lint": "missing-ref", "id": i})
     for i in sorted(set(ids) - set(used)):
         out.append({"lint": "unused-ref", "id": i})
-    stripped = DIRECTIVE.sub("", REF_LINK.sub("]()", prose))
+    out.extend(clusters(prose)[1])
+    stripped = CLUSTER.sub("", DIRECTIVE.sub("", REF_LINK.sub("]()", prose)))
     in_code = False
     for n, line in enumerate(stripped.splitlines(), 1):
         if line.lstrip().startswith("```"):
@@ -628,6 +664,8 @@ def shown_as(m, d: Directive, r: Resolved) -> tuple[str, str | None]:
         return "", None if r.kind == "search" else "not a search: :checked shows a search reference (page ref search)"
     if d.kind == "listed":
         return "", None if r.kind == "list" else "not a list: :listed shows a list reference (page ref list)"
+    if d.kind in ("cluster", "cluster-end"):
+        return "", None if r.kind == "list" else "not a list: :::cluster groups a list reference's documents (page ref list)"
     if r.kind == "list":
         return "", "a list: show its documents with :listed, or cite it"
     if r.kind == "search":

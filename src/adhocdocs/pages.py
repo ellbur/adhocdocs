@@ -442,6 +442,12 @@ def prepare(page: Page) -> tuple[str, dict]:
     prose = page.prose
     fills = {}
     ds = literate.directives(prose)
+    # a cluster's closing ::: line is a placeholder too: its documents go there, after the description
+    ends, _ = literate.clusters(prose)
+    for d in [d for d in ds if d.kind == "cluster"]:
+        a, b = ends.get(d.start, (len(prose), len(prose)))          # left open: closed at the end
+        ds.append(literate.Directive("cluster-end", d.id, d.opts, a, b))
+    ds.sort(key=lambda d: (d.start, d.kind == "cluster-end"))
     out, pos = [], 0
     for i, d in enumerate(ds):
         out.append(prose[pos:d.start])
@@ -453,7 +459,7 @@ def prepare(page: Page) -> tuple[str, dict]:
             out.append(f"](ADHOCLINK{i}X)")
             continue
         fills[token] = ("node", d, r)
-        out.append(f"\n\n{token}\n\n" if d.kind in ("block", "interp-block") else token)
+        out.append(f"\n\n{token}\n\n" if d.kind in ("block", "interp-block", "cluster", "cluster-end") else token)
     out.append(prose[pos:])
     return "".join(out), fills
 
@@ -496,7 +502,10 @@ def render(page: Page, standalone=True, images="data", review=True) -> tuple[str
             title = f' title="{html.escape(re.sub("<[^>]+>", "", page.cite(r)))}: opens its first document"' if r.kind == "meta" else ""
             body = body.replace(f'href="ADHOCLINK{i}X"', f'href="{html.escape(href)}"{title}')
             continue
-        if r.status == "broken":
+        if d.kind in ("cluster", "cluster-end"):
+            err = r.error if r.status == "broken" else literate.shown_as(page.m, d, r)[1]
+            frag = cluster_html(page, d, r, err, d.kind == "cluster")
+        elif r.status == "broken":
             frag = broken_html(d.id, r.error)
         elif d.kind in ("interp", "interp-block"):
             frag = interp_html(page, d, r, images)
@@ -546,9 +555,12 @@ def render(page: Page, standalone=True, images="data", review=True) -> tuple[str
                     elif cite_mode != "none":
                         cite_el = f'<cite data-ref="{d.id}">{citation}</cite>'
                         frag = frag + f'<p class="adhoc-cite">{cite_el}</p>' if d.kind == "block" else f"{frag} ({cite_el})"
-        if d.kind in ("block", "interp-block"):
+        if d.kind in ("block", "interp-block", "cluster", "cluster-end"):
             body = body.replace(f"<p>{token}</p>", frag)
         body = body.replace(token, frag)
+    # clusters one after another sit side by side
+    body = re.sub(r'<section class="adhoc-cluster".*?</section>(?:\s*<section class="adhoc-cluster".*?</section>)*',
+                  lambda m: f'<div class="adhoc-clusters">{m.group()}</div>', body, flags=re.S)
 
     if footnotes:
         body += '<section class="adhoc-footnotes"><ol>' + "".join(
@@ -595,6 +607,14 @@ details.adhoc-check li.adhoc-against {{ border-left: 3px solid #c30; padding-lef
 .adhoc-unread {{ color: #a60; font-size: .85em; }}
 .adhoc-list-badge {{ color: #36a; border-color: #bcd; }}
 .adhoc-list-why {{ color: #333; }}
+.adhoc-clusters {{ display: grid; grid-template-columns: repeat(auto-fill, minmax(17em, 1fr)); gap: .8em; margin: 1em 0; }}
+.adhoc-cluster {{ border: 1px solid #d5d9e0; border-radius: 6px; padding: .5em .9em .6em; }}
+h3.adhoc-cluster-title {{ font-size: 1.05em; margin: .2em 0 .3em; }}
+.adhoc-cluster-desc p {{ margin: .3em 0; }}
+details.adhoc-cluster-docs {{ font-size: .85em; color: #555; margin-top: .4em; }}
+details.adhoc-cluster-docs summary {{ cursor: pointer; color: #36a; }}
+details.adhoc-cluster-docs ol {{ margin: .4em 0; padding-left: 1.5em; }}
+details.adhoc-cluster-docs li {{ margin: .3em 0; }}
 .adhoc-snippet {{ color: #333; font-size: .95em; }}
 figure.adhoc-quote {{ margin: 1em 2em; }}
 figure.adhoc-image img {{ max-width: 100%; border: 1px solid #ccc; display: block; margin-bottom: .3em; }}
@@ -1158,10 +1178,10 @@ def checked_html(page: Page, r: Resolved) -> tuple[str, str]:
     return badge, block
 
 
-def listed_html(page: Page, r: Resolved) -> tuple[str, str]:
-    """The documents behind a point, beyond the one or two the prose cites:
-    a list file's items (or one key-set point's), each openable, with its why
-    and the documents it covers."""
+def listed_rows(page: Page, r: Resolved) -> dict:
+    """A list reference's documents as rows (``<li>``s) that open them, each with
+    its why and the documents it covers; with the count, the covered count,
+    the list's title, the point's text and a note on any not shown."""
     h, items = r.listing["header"], r.listing["items"]
     point = r.listing["point"]
     ptext = next((p["text"] for p in h.get("points", []) if p["id"] == point), None) if point else None
@@ -1180,15 +1200,50 @@ def listed_html(page: Page, r: Resolved) -> tuple[str, str]:
         rows.append(f'<li data-locator="{html.escape(it["loc"])}"><a href="loc:{html.escape(it["loc"])}">{html.escape(label)}</a>'
                     f'{under}{why}</li>')
     n = len(items)
-    title = html.escape(h.get("title") or str(page.refs[r.id]["list"]))
     more = f'<p class="adhoc-mark">{n - CHECK_SHOWN} more: view list {html.escape(str(page.refs[r.id]["list"]))}</p>' if n > CHECK_SHOWN else ""
-    total = f"{n} document{'s' * (n != 1)}" + (f" (+{covered} covered)" if covered else "")
+    return {"rows": rows, "n": n, "covered": covered, "title": h.get("title") or str(page.refs[r.id]["list"]),
+            "point": ptext, "more": more, "total": f"{n} document{'s' * (n != 1)}" + (f" (+{covered} covered)" if covered else "")}
+
+
+def listed_html(page: Page, r: Resolved) -> tuple[str, str]:
+    """The documents behind a point, beyond the one or two the prose cites:
+    a list file's items (or one key-set point's), each openable, with its why
+    and the documents it covers."""
+    x = listed_rows(page, r)
+    rows, ptext, more, total, title = x["rows"], x["point"], x["more"], x["total"], html.escape(x["title"])
     badge = (f'<a class="adhoc-check-badge adhoc-list-badge" href="#adhoc-list-{r.id}" title="the documents behind this">'
              f'{total} behind this</a>')
     block = (f'<details class="adhoc-check adhoc-list" id="adhoc-list-{r.id}" data-ref="{r.id}"><summary>'
              f'{title}' + (f': {html.escape(ptext)}' if ptext else "") + f' — {total}</summary>'
              f'<ol data-sequence>{"".join(rows)}</ol>{more}</details>')
     return badge, block
+
+
+def cluster_title(page: Page, d, r: Resolved) -> str:
+    """A cluster's title: its own, else the key-set point's, else the list's."""
+    if d.opts.get("title"):
+        return d.opts["title"]
+    if r.status == "broken" or r.kind != "list":
+        return d.id
+    x = listed_rows(page, r)
+    return x["point"] or x["title"]
+
+
+def cluster_html(page: Page, d, r: Resolved, err, opening: bool) -> str:
+    """One end of a cluster card (#94): the opening has the title and starts
+    the description, which is the page's own prose up to the ``:::``; the
+    closing ends it and puts the documents after it, folded behind their
+    count, so an overview shows a few groups and not every document."""
+    rid = html.escape(d.id)
+    if opening:
+        return (f'<section class="adhoc-cluster" id="adhoc-cluster-{rid}" data-ref="{rid}">'
+                f'<h3 class="adhoc-cluster-title">{html.escape(cluster_title(page, d, r))}</h3>'
+                f'<div class="adhoc-cluster-desc">')
+    if err:
+        return f'</div>{broken_html(d.id, err)}</section>'
+    x = listed_rows(page, r)
+    return (f'</div><details class="adhoc-cluster-docs" data-ref="{rid}"><summary>{x["total"]}</summary>'
+            f'<ol data-sequence>{"".join(x["rows"])}</ol>{x["more"]}</details></section>')
 
 
 def add_list_ref(m: Matter, path: Path, rid: str, list_file: str, point=None, replace=False) -> dict:
