@@ -386,6 +386,26 @@ def about(m: Matter, ref: str, by: str = "user") -> tuple[str, str]:
     return name, next(rid for rid, r in rooms.items() if r.get("ref") == want["ref"])
 
 
+def explore_from(m: Matter, ref: str, by: str = "user") -> tuple[str, str]:
+    """(map, room): a map that starts from a document (or anything else a map can have a room
+    for), as the document view's Explore button opens it (#134). The map made from it before, if
+    there is one, else a new one, ``from-NAME``, with the room explored."""
+    from . import explore
+    by = "user:" + re.sub(r"^(user:)+", "", by)
+    try:
+        want = explore.describe(explore.Ctx(m, by), ref)
+    except (explore.ExploreError, KeyError) as e:
+        raise OpenError(str(e).strip('"'))
+    for name in sorted(explore.names(m), key=lambda n: explore.path_of(m, n).stat().st_mtime, reverse=True):
+        header, rooms = explore.load(m, name)
+        if header.get("from") == want["ref"] and want["room"] in rooms:
+            return name, want["room"]
+    name = explore.free_name(m, "from-" + explore._slug(want["title"], 40))
+    header, rooms = explore.new(m, name, [ref], by=by)
+    explore.save(m, name, {**header, "title": want["title"], "from": want["ref"]}, rooms)
+    return name, next(rid for rid, r in rooms.items() if r.get("ref") == want["ref"])
+
+
 def pane_for(m: Matter, what: str, ref: str, by: str = "user") -> dict:
     """{kind, files, title, sequence?, preview?}: what an overview row names, drawn for a pane.
 
@@ -395,6 +415,8 @@ def pane_for(m: Matter, what: str, ref: str, by: str = "user") -> dict:
     search QUERY              a keyword search's documents (a name the entity index suggested)
     map NAME                  an explore map (workspace/explore/NAME.map.jsonl), at its lobby
     about REF                 an entity or person (entity:ID, person:ADDRESS) in a map: see about()
+    from REF                  a map that starts from a document: see explore_from()
+    branch MAP/ROOM           a new map from a room of another, in a tab of its own (explore.branch)
     """
     if what == "page":
         from . import pages
@@ -412,9 +434,17 @@ def pane_for(m: Matter, what: str, ref: str, by: str = "user") -> dict:
         header, _ = lists.read(p)
         return {"kind": "list", "files": files, "sequence": sequence, "preview": True,
                 "title": header.get("title") or Path(ref).name.removesuffix(".list.jsonl")}
-    if what in ("map", "about"):
+    if what in ("map", "about", "from", "branch"):
         from . import explore
-        name, room = (ref, None) if what == "map" else about(m, ref, by)
+        if what == "branch":
+            old, _, rid = ref.partition("/")
+            try:
+                name, room = explore.branch(m, old, rid, "user:" + re.sub(r"^(user:)+", "", by))
+            except explore.ExploreError as e:
+                raise OpenError(str(e))
+        else:
+            name, room = {"map": lambda: (ref, None), "about": lambda: about(m, ref, by),
+                          "from": lambda: explore_from(m, ref, by)}[what]()
         if name not in explore.names(m):
             raise OpenError(f"there's no map {name!r}")
         header, rooms = explore.load(m, name)

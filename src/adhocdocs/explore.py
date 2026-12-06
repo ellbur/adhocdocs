@@ -106,6 +106,37 @@ def save(m: Matter, name: str, header: dict, rooms: dict):
     tmp.replace(p)
 
 
+def free_name(m: Matter, base: str) -> str:
+    """``base``, or ``base-2``… if a map has that name."""
+    have = set(names(m))
+    return next(n for n in (base if i == 1 else f"{base}-{i}" for i in range(1, 10000)) if n not in have)
+
+
+def branch(m: Matter, name: str, room: str, by: str) -> tuple[str, str]:
+    """A new map from a room of another (#131): a copy of the map, every room Claude and the
+    agents added and described, whose lobby leads only to ``room``, and titled for it. The two
+    maps go their own ways from here. Returns (the new map, the room)."""
+    with lock(m, name):
+        header, rooms = load(m, name)
+    r = find(rooms, room)
+    if r is None:
+        raise ExploreError(f"no room {room!r} in map {name}")
+    rooms = json.loads(json.dumps(rooms))           # a copy: nothing shared with the old map's dicts
+    for x in rooms.values():                        # an agent at work writes to the old map, not this one
+        x["work"] = {k: w for k, w in (x.get("work") or {}).items() if w.get("state") != "running"}
+        if not x["work"]:
+            del x["work"]
+    lobby = rooms["lobby"]
+    lobby.update(exits=[], note=f"From the map “{header.get('title') or name}”", by=by, title="Where to start")
+    if r["room"] != "lobby":
+        _join(lobby, rooms[r["room"]], None, by)
+    new_name = free_name(m, _slug(r["title"], 40))
+    out = {"map": new_name, "title": r["title"], "created": _now(), "by": by, "from": {"map": name, "room": r["room"]}}
+    with lock(m, new_name):
+        save(m, new_name, out, rooms)
+    return new_name, r["room"]
+
+
 # -- what the matter knows ------------------------------------------------------------------
 
 class Ctx:

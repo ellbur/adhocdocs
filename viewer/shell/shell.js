@@ -909,6 +909,9 @@ class DocumentPane {
       el("span", { class: "fetchnote", hidden: true }),
       el("button", { class: "entstat", title: "The entity layer: hover a name to see what it is, or a date to see what came before and after; click to select it and ask Claude. E shows all, known only, or none.",
         onclick: () => cycleEntityMode() }), el("span", { class: "status" }),
+      // an explore map that starts here (#134): the one made from it before, else a new one
+      el("button", { class: "explore-btn", title: "Explore from this document: a map of what's next to it, in a tab of its own",
+        onclick: () => openPane("from", "doc:" + info.doc, this) }, "Explore"),
       el("button", { class: "icon-btn", "aria-label": "More: download, the original's bytes", "aria-haspopup": "menu",
         onclick: (ev) => showMenu(ev.currentTarget, this.menuItems()) }, "⋯"));
     const open = (d) => this.open("doc:" + d, { source: "user" });
@@ -2986,7 +2989,8 @@ class WebPane {
                                 hint: "a few at a time", onclick: () => all.forEach((el) => this.startWork(rid, "near", nearWork(el))) }] : []),
         { label: this.roomDate?.el === tick ? "Unselect" : `Select: ask Claude about ${nw.day}`, onclick: () => tick.click() }];
     }
-    const ask = t.closest("a.gask"), node = !ask && t.closest('a.gn[href^="#room-"]'), card = !ask && !node && t.closest(".gc");
+    const ask = t.closest("a.gask"), card = !ask && t.closest(".gc");
+    const node = !ask && !card && t.closest('a.gn[href^="#room-"]:not(.gmore, [data-pile]), a.ghead[href^="#room-"]');
     if (!ask && !node && !card) return null;
     const here = this.roomSection(this.room), rid = here?.dataset.of || this.room;
     const room = node ? decodeURIComponent(node.getAttribute("href").slice(6)) : rid;
@@ -3005,7 +3009,14 @@ class WebPane {
     if (ask) items.push({ label: this.roomMore === ask.dataset.more ? "Unselect" : `Select: ask Claude about more ${ask.dataset.more}`,
                           onclick: () => ask.click() });
     if (node && room !== rid) items.push({ label: `Go to ${this.roomSection(room)?.dataset.title || "it"}`, onclick: () => this.showRoom(room) });
+    // a new map from this room (#131), in a tab of its own: a copy of this one, starting there
+    if (!ask && room !== "lobby") items.push({ label: "Open in a new tab", hint: node ? "ctrl-click" : "",
+      title: "A new map, a copy of this one that starts from here: the two go their own ways",
+      onclick: () => this.branchRoom(room) });
     return items.length ? items : null;
+  }
+  branchRoom(room) {
+    openPane("branch", `${this.rooms.dataset.map}/${room}`, this);
   }
   // near: `date` is nearWork's (a date on the timeline); the others' words are on their "…"
   startWork(room, task, date = null) {
@@ -3114,6 +3125,8 @@ class WebPane {
       if (a && this.rooms && /^#(room-|back$)/.test(a.getAttribute("href"))) {
         ev.preventDefault();
         const h = a.getAttribute("href");
+        // ctrl-click (or ⌘): the room in a tab of its own, as a browser opens a link (#131)
+        if ((ev.ctrlKey || ev.metaKey) && h !== "#back" && !a.matches(".gmore")) { this.branchRoom(decodeURIComponent(h.slice(6))); return; }
         if (h === "#back") this.roomBackTo(); else this.showRoom(decodeURIComponent(h.slice(6)));
         return;
       }
