@@ -208,6 +208,20 @@ class Writer:
                 self.cite_runs(para, citation)
                 para.add_run(")")
 
+    def cluster(self, token):
+        """A cluster: its title and count as a heading, then its description as
+        the paragraphs after it; the documents are in the provenance file."""
+        self.written.add(token)
+        _, d, r = self.fills[token]
+        if d.kind == "cluster-end":
+            return
+        from .pages import cluster_title, listed_rows
+        if r.status == "broken" or r.kind != "list":
+            raise ValueError(f"broken reference {d.id}")
+        h = self.doc.add_heading(cluster_title(self.page, d, r), level=3)
+        run = h.add_run(" [" + listed_rows(self.page, r)["total"] + "]")
+        run.font.size = Pt(8)
+
     def inline(self, para, children, style=None):
         bold = italic = False
         for t in children:
@@ -258,7 +272,9 @@ class Writer:
             elif t.type == "paragraph_open":
                 inl = tokens[i + 1]
                 content = inl.content.strip()
-                if TOKEN.fullmatch(content) and self.fills[content][1].kind in ("block", "interp-block"):
+                if TOKEN.fullmatch(content) and self.fills[content][1].kind in ("cluster", "cluster-end"):
+                    self.cluster(content)
+                elif TOKEN.fullmatch(content) and self.fills[content][1].kind in ("block", "interp-block"):
                     self.fill(self.doc.add_paragraph(), content, None)
                 else:
                     p = self.doc.add_paragraph(style=lists[-1] if lists else None)

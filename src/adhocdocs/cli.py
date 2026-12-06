@@ -2410,6 +2410,15 @@ search per missing thing, so each absence shows what ruled it out).
 The documents behind a point, beyond the one or two the prose cites: `page
 ref list page.md arrived lists/x.set.list.jsonl --point arrived`, shown
 with :listed{#arrived} as a count that opens to each document and its why.
+
+For an overview, group the documents instead of listing them all: a few
+clusters, each a list reference with a title and your own description (prose,
+quotations allowed), its documents folded behind their count. Clusters one
+after another are laid out side by side:
+
+    :::cluster{#delivery title="The pallet that never arrived"}
+    Three weeks of emails over whether Dock 4 received it.
+    :::
 """,
     "threads": """\
 A reference can also be a metadocument (docs/METADOCS.md): `page ref add page.md
@@ -2551,7 +2560,8 @@ an elided quotation (in order).""")
     s.add_argument("--why", required=True)
     s = sub.add_parser("ref-list", help="page ref list <file> <id> <list file> [--point P]: the documents behind a point",
                        description="Reference a list file (a key set, a chronology), or one point of a key set, "
-                       "shown with :listed{#id}: a count that opens to its documents, each with its why.")
+                       "shown with :listed{#id}: a count that opens to its documents, each with its why, "
+                       "or as a :::cluster{#id title=\"…\"} card with a description, for an overview.")
     s.add_argument("file")
     s.add_argument("id")
     s.add_argument("list_file")

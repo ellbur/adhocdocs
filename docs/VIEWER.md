@@ -95,10 +95,13 @@ what can be done with it, and how far along it is:
   the matter (`work/`, [SYNC.md](SYNC.md)), and whether any are forked.
 - **Tags** with how often each is used and by whom, and the latest notes.
 
-Each section that is empty says what it would hold and offers a request
-to make of Claude ("Write a chronology of the key events, quoting the
-documents"); filled sections offer follow-ups, and the top invites
-questions about the documents in general. Clicking a suggestion copies it
+It is a first look, kept short so a new matter isn't intimidating: each
+card shows at most five rows, and Claude gives the rest on asking. A
+section with nothing in it yet gets no card of its own but one line in a
+**Not started yet** card, saying what it would hold; clicking the line
+copies a request to make of Claude ("Write a chronology of the key events,
+quoting the documents"). Filled sections offer follow-ups, and the top
+invites questions about the documents in general. Clicking a suggestion copies it
 for pasting into Claude's prompt: the viewer still starts nothing.
 Documents can't be added by Claude, so an empty matter points to `adhoc
 ingest` instead. The data comes from `/api/overview` (built in
@@ -353,7 +356,7 @@ exactly as with a terminal of the system's.
 
 `view highlight` marks a place in a document pane until it's cleared, with
 a label from Claude saying what it is. A pane with highlights gets a bar
-under its header:
+at its very top, above the header:
 
 ```
 Highlights  ‹ Prev  3 of 7  Next ›   §5 Delivery / risk of loss: …
@@ -372,6 +375,11 @@ Highlights  ‹ Prev  3 of 7  Next ›   §5 Delivery / risk of loss: …
 - A pane with a **sequence** (`view sequence`, or a list's preview) shows
   Prev/Next buttons for it too. Then `]` and `[` step through the
   sequence, and the highlights are stepped with their own buttons.
+
+The bar is above the header, the dates strip and the links because those
+change height from one document to the next: below them, the buttons would
+move under the pointer while clicking through a sequence. For the same
+reason the position (`3 of 7`) has a fixed width and the label comes last.
 
 The buttons have tooltips naming the keys, since the keys are easy to
 miss. `view state` marks the highlight the user is on `"current": true`.

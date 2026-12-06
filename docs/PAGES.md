@@ -167,6 +167,25 @@ through to its source.
   the page, to each document with its why and what it covers. This is the
   tip of the iceberg with the rest one click away
   ([LISTS.md](LISTS.md#key-sets)).
+- **Overviews in clusters.** Asked what the documents are about, Claude
+  could give one long list, which is hard to take in. A **cluster** groups
+  them instead: a card with a title, Claude's own description (ordinary
+  page prose, so it can quote), and a list reference's documents folded
+  behind their count:
+
+  ```markdown
+  :::cluster{#delivery title="The pallet that never arrived"}
+  Three weeks of emails over whether Dock 4 received it.
+  :::
+  ```
+
+  The reference is a list file or one point of a key set (`page ref
+  list`). Without `title=` the card takes the point's text, or the list's
+  title. Clusters one after another sit side by side, so a few of them make
+  an overview that reads at a glance, each opening to its documents. `page
+  check` reports a cluster that isn't closed and a `:::` that closes
+  nothing. The Word export writes each title and count as a heading, with
+  the description after it.
 - **Citations are generated** from the locator, the document's **cite-as**
   name and the page's `cite-style`. Cite-as names live in
   `workspace/cite-as.jsonl`, outside document identity. Without one, a name
