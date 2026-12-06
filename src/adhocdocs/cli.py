@@ -198,6 +198,12 @@ def adhoc(argv=None):
     s.add_argument("--wait", action="store_true", help="run in the foreground")
     s = sub.add_parser("annotate-as-user", help=argparse.SUPPRESS)
     s.add_argument("--user", required=True)
+    s = sub.add_parser("worker", help="run a worker on an explore map (the viewer starts these): "
+                                      "Claude Haiku looking for documents that mention a person")
+    s.add_argument("task", choices=["mentions"])
+    s.add_argument("map")
+    s.add_argument("room")
+    s.add_argument("--path", nargs="*", default=[], help="titles of the rooms the user came through")
     s = sub.add_parser("meta-pane", help=argparse.SUPPRESS)      # the viewer's "list parts" links (read only)
     s.add_argument("ref")
     s.add_argument("--of", action="store_true")
@@ -418,6 +424,10 @@ def adhoc(argv=None):
         out(m.logs["store"].append(op="withdraw", doc=doc, reason=a.reason))
     elif a.cmd == "view":
         out({"viewer": viewmod.launch(m, a.user, a.wait), "socket": str(viewmod.socket_path(m))})
+    elif a.cmd == "worker":
+        # Started by the viewer, on the host: progress as JSON lines on stdout (worker.py).
+        from . import worker
+        worker.run(m, a.task, a.map, a.room, a.path)
     elif a.cmd == "meta-pane":
         # The viewer's own "list parts" links: a list pane's files, as `view meta` makes them (host only, reads only).
         header, items = meta_list(m, a.ref, a.of, a.splits)
@@ -3169,6 +3179,11 @@ the map in the viewer, one room at a time. Don't map everything up front:
   view explore join NAME ROOM ROOM --rel "…"     an exit you found between two rooms
   view explore go NAME ROOM                       take the user there, when they ask you to
   view explore show NAME | ls
+
+The user can also hand a person's Documents "…" to a worker (Claude Haiku,
+in the viewer), which joins the documents that mention them to the room
+("names them", by worker:haiku). `state` lists the workers' jobs: don't
+redo one that is done or running.
 
 Each change shows again in the pane already showing the map, keeping the
 user's place; new exits are marked for them. Answer "explore this" in the

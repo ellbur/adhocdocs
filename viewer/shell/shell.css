@@ -746,3 +746,16 @@ a.gn.gask.ex-sel { border: 2px solid var(--accent); background: var(--accent-sof
   background: var(--pane); border-top: 1px solid var(--line); opacity: .8; text-align: center; }
 .ex-status.on { color: var(--accent); opacity: 1; }
 .ex { padding-bottom: 32px; }
+.ex-status button { font: inherit; color: var(--accent); background: var(--accent-soft); border: 1px solid var(--accent);
+  border-radius: 4px; padding: 1px 8px; margin: 0 2px; cursor: pointer; }
+.ex-status button:hover { background: var(--accent); color: var(--pane); }
+/* a worker at work: its "…" spins and counts what it found; rooms where one works carry a small ring */
+.ex-work { color: var(--accent); white-space: nowrap; cursor: pointer; font-size: 12px !important; margin-left: auto; }
+.gn.gask.working { border: 2px solid var(--accent); color: var(--accent); background: var(--accent-soft); gap: 2px; }
+.gn.gask.working::before { content: ""; width: 11px; height: 11px; border: 2px solid currentColor; border-right-color: transparent;
+  border-radius: 50%; animation: gspin .9s linear infinite; }
+.gn.gask.working .gt { font-size: 12px; font-weight: 700; letter-spacing: 0; }
+a.gn.busy::after, a.gsc.busy::after { content: ""; position: absolute; top: 3px; right: 3px; width: 7px; height: 7px;
+  border: 2px solid var(--accent); border-right-color: transparent; border-radius: 50%; animation: gspin .9s linear infinite; }
+@keyframes gspin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .gn.gask.working::before, a.gn.busy::after, a.gsc.busy::after { animation: none; } }

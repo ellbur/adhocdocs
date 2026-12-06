@@ -27,6 +27,7 @@ mod files;
 mod launcher;
 mod term;
 mod agent;
+mod workers;
 mod protocol;
 mod render;
 
@@ -64,6 +65,8 @@ pub enum UserEvent {
     Drag(String, &'static str, Vec<PathBuf>, (i32, i32)),
     /// Work done off the event loop, to tell a window's shell: the window and the script.
     Eval(String, String),
+    /// A map's worker said something: the pane that started it, the job, and what it said.
+    Worker(String, String, Value),
 }
 
 struct Args {
@@ -186,6 +189,8 @@ struct App {
     agent: Option<agent::Agent>,
     /// started with --test-hooks: `locate` answers
     test_hooks: bool,
+    /// the explore maps' workers at work
+    workers: workers::Workers,
 }
 
 /// The session's terminal, when the viewer runs it (`--run`).
@@ -710,6 +715,7 @@ fn main() {
                                                      agent: a.agent.clone() }),
         agent: None,
         test_hooks: a.test_hooks,
+        workers: workers::Workers::default(),
     };
     app.open_window(&event_loop);
     if a.dock == "window" && app.term.is_some() {
@@ -783,6 +789,14 @@ fn main() {
                 // the chat pane if the user moves it to another window.
                 let win = app.term.as_ref().map(|s| s.win.clone()).unwrap_or(win);
                 app.eval(&win, &format!("adhocChat.event({})", event));
+            }
+            Event::UserEvent(UserEvent::Worker(pane, key, ev)) => {
+                // to the window showing the map now (the user may have moved the pane), else to all
+                let script = format!("adhoc.workerEvent({}, {}, {})", json!(pane), json!(key), ev);
+                match app.owner(&pane) {
+                    Some(w) => app.eval(&w, &script),
+                    None => for w in app.windows.values().filter(|w| w.ready) { let _ = w.webview.evaluate_script(&script); },
+                }
             }
             Event::UserEvent(UserEvent::Command(cmd, reply)) => app.dispatch(target, cmd, reply),
             Event::UserEvent(UserEvent::Service(win, id, result)) => {
@@ -970,6 +984,20 @@ fn main() {
                             let r = api::meta_pane(cmd.as_deref(), &root, &args, &panes);
                             let _ = proxy.send_event(UserEvent::Eval(win, format!("adhoc.metaPaneReady({}, {})", id, r)));
                         });
+                    }
+                    "worker-start" => {
+                        // a map's worker, started by the user's click (workers.rs)
+                        let root = matter.lock().unwrap().root.clone();
+                        let r = app.workers.start(annotate.as_deref(), &root, &v, proxy.clone());
+                        app.eval(&win, &format!("adhoc.workerStarted({}, {})", json!(v["pane"]), r));
+                    }
+                    "worker-stop" => {
+                        let r = app.workers.stop(v["key"].as_str().unwrap_or(""));
+                        app.eval(&win, &format!("adhoc.workerStarted({}, {})", json!(v["pane"]), r));
+                    }
+                    "worker-list" => {
+                        let r = json!(app.workers.list());
+                        app.eval(&win, &format!("adhoc.workersAtWork({})", r));
                     }
                     "annotate" => {
                         // The user's own tags and notes, written as the user by the host tool.

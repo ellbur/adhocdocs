@@ -28,6 +28,8 @@ Room lines: ``{"room", "kind", "ref", "title", "sub", "note", "by",
 """
 
 import base64
+import contextlib
+import functools
 import hashlib
 import html
 import json
@@ -36,6 +38,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from .matter import Matter
+from .portable import locked
 
 KINDS = ("lobby", "entity", "person", "doc", "issue", "search", "list", "question")
 EXITS_FILLED = 24       # exits taken from the matter for one room; Claude can add more
@@ -63,6 +66,26 @@ def path_of(m: Matter, name: str) -> Path:
 def names(m: Matter) -> list[str]:
     d = Path(m.workspace) / "explore"
     return sorted(p.name.removesuffix(".map.jsonl") for p in d.glob("*.map.jsonl")) if d.is_dir() else []
+
+
+@contextlib.contextmanager
+def lock(m: Matter, name: str):
+    """Hold the map while reading, changing and saving it. Claude (``view
+    explore``) and the viewer's workers (worker.py) change one map at once:
+    each takes this, loads the map fresh and saves before letting go, so
+    neither saves over what the other added."""
+    p = path_of(m, name).with_suffix(".lock")
+    p.parent.mkdir(parents=True, exist_ok=True)
+    with open(p, "a+b") as f, locked(f):
+        yield
+
+
+def _locked(fn):
+    @functools.wraps(fn)
+    def run(m, name, *a, **kw):
+        with lock(m, name):
+            return fn(m, name, *a, **kw)
+    return run
 
 
 def load(m: Matter, name: str) -> tuple[dict, dict]:
@@ -442,6 +465,7 @@ def fill(ctx: Ctx, rooms: dict, room: dict) -> int:
 DATED = ("doc", "issue")        # rooms with a timeline: not people, whose dates are their documents'
 
 
+@_locked
 def add_date(m: Matter, name: str, room: str, when: str, what: str, until: str | None = None,
              by: str = "claude") -> dict:
     """A date Claude found for a room (an issue's, or one a document implies)."""
@@ -468,6 +492,7 @@ def add_date(m: Matter, name: str, room: str, when: str, what: str, until: str |
 CELLS = {"people": "left", "documents": "right", "topics": "top", "questions": "bottom", "dates": "dates"}
 
 
+@_locked
 def more(m: Matter, name: str, room: str, cell: str, limit: int = 12, by: str = "claude") -> dict:
     """The next of one cell's rooms from the matter (what the user's "…" in
     that cell asks for); a room not explored yet is explored."""
@@ -507,6 +532,7 @@ def more(m: Matter, name: str, room: str, cell: str, limit: int = 12, by: str = 
                         "(a search, a read) and add them with view explore add --from"})}
 
 
+@_locked
 def new(m: Matter, name: str, anchors: list[str], title: str | None = None, note: str | None = None,
         notes: dict | None = None, by: str = "claude", graph: bool = True, replace: bool = False) -> tuple[dict, dict]:
     if path_of(m, name).exists() and not replace:
@@ -526,6 +552,7 @@ def new(m: Matter, name: str, anchors: list[str], title: str | None = None, note
     return header, rooms
 
 
+@_locked
 def add(m: Matter, name: str, ref: str, frm: str | None = None, rel: str | None = None, title: str | None = None,
         note: str | None = None, by: str = "claude", graph: bool = True) -> dict:
     """Add a room (or describe and explore one the map has), joined to ``frm``.
@@ -551,6 +578,7 @@ def add(m: Matter, name: str, ref: str, frm: str | None = None, rel: str | None 
             "new_rooms": sorted(set(rooms) - before)}
 
 
+@_locked
 def join(m: Matter, name: str, a: str, b: str, rel: str | None = None, by: str = "claude") -> dict:
     header, rooms = load(m, name)
     ra, rb = find(rooms, a), find(rooms, b)
@@ -567,7 +595,8 @@ def join(m: Matter, name: str, a: str, b: str, rel: str | None = None, by: str =
 INVERSE = {"sent": "from", "from": "sent", "received": "to", "to": "received", "cc": "cc'd", "reply": "replied to",
            "replied to": "reply", "attachment": "attached to", "attached to": "attachment", "quoted": "quotes it",
            "quotes it": "quoted", "found": "found by", "evidence": "rests on it", "rests on this": "evidence",
-           "filed under": "filed here", "filed here": "filed under", "email address": "is", "is": "email address"}
+           "filed under": "filed here", "filed here": "filed under", "email address": "is", "is": "email address",
+           "names them": "named", "named": "names them"}
 
 
 def inverse(rel: str | None) -> str | None:
@@ -590,14 +619,65 @@ def adjacency(rooms: dict) -> dict[str, list[tuple[str, str | None, bool]]]:
         for x in r["exits"]:
             if x["to"] in rooms:
                 adj[r["room"]].append((x["to"], x.get("rel"), False))
-                adj[x["to"]].append((r["room"], inverse(x.get("rel")) if x.get("by") == "matter" else x.get("rel"), True))
+                adj[x["to"]].append((r["room"], inverse(x.get("rel")) if _read_both_ways(x.get("by")) else x.get("rel"), True))
     return adj
+
+
+def _read_both_ways(by) -> bool:
+    """An exit the matter or a worker made has a relation that reads the
+    other way from the other end; Claude's say what Claude wrote."""
+    return by == "matter" or str(by or "").startswith("worker:")
+
+
+# -- work done by the viewer's workers (worker.py) --------------------------------------------------
+
+WORK = {"mentions": "documents that mention them"}
+WORK_KINDS = {"mentions": ("person", "entity")}
+
+
+def work_of(r: dict, task: str) -> dict | None:
+    return (r.get("work") or {}).get(task)
+
+
+def can_work(r: dict, task: str) -> bool:
+    """Whether a worker could still do ``task`` in this room (it hasn't, or it stopped)."""
+    w = work_of(r, task)
+    return r["kind"] in WORK_KINDS[task] and (not w or w.get("state") in ("stopped", "failed") or _stale(w))
+
+
+def _stale(w: dict) -> bool:
+    """A job that says it's running but started long ago died without saying so (its viewer closed)."""
+    if w.get("state") != "running" or not w.get("since"):
+        return False
+    try:
+        return (datetime.now(timezone.utc) - datetime.fromisoformat(w["since"])).total_seconds() > 600
+    except ValueError:
+        return True
+
+
+@_locked
+def set_work(m: Matter, name: str, room: str, task: str, **fields) -> dict:
+    header, rooms = load(m, name)
+    r = find(rooms, room)
+    if r is None:
+        raise ExploreError(f"no room {room!r} in map {name}")
+    w = r.setdefault("work", {}).setdefault(task, {})
+    w.update(fields)
+    save(m, name, header, rooms)
+    return w
 
 
 def summary(header: dict, rooms: dict, here: dict | None = None) -> dict:
     out = {"map": header["map"], "title": header.get("title"), "rooms": len(rooms),
            "explored": sum(1 for r in rooms.values() if r["explored"]),
            "described": sum(1 for r in rooms.values() if r.get("note"))}
+    work = [{"room": r["room"], "title": r["title"], "task": t, "what": WORK.get(t, t),
+             **{k: w[k] for k in ("state", "found", "summary", "searched", "at") if k in w}}
+            for r in rooms.values() for t, w in (r.get("work") or {}).items()]
+    if work:
+        out["work"] = work
+        out["work_note"] = ("the viewer's workers (Claude Haiku, started by the user) did these; their rooms are "
+                            "marked by worker:haiku. Don't redo one that is done or running")
     if here:
         adj = adjacency(rooms)
         rid = here.get("room")
@@ -855,6 +935,10 @@ def _graph(rooms, adj, rid, exits):
     # "…": what the map doesn't have yet. None: not looked for (the room isn't explored); N: the matter has N more
     asks: dict[str, int | None] = ({k: None for k in UNEXPLORED.get(r["kind"], ())} if not r["explored"]
                                    else {k: v for k, v in (r.get("more") or {}).items() if v and (k in SIDE_MAX)})
+    # a worker could look for more here, or is looking (its "…" is where the viewer shows it working)
+    work_ask = next((t for t in WORK if can_work(r, t) or (work_of(r, t) or {}).get("state") == "running"), None)
+    if work_ask and r["explored"]:
+        asks.setdefault("right", None)
     ask_dates = "dates" in asks or (r["kind"] == "issue" and not r.get("dates"))
     asks.pop("dates", None)
     parts = ['<svg class="gedges"></svg>']
@@ -864,13 +948,18 @@ def _graph(rooms, adj, rid, exits):
     for side, v in asks.items():
         name = CELL[side].lower()
         tip = f"{CELL[side]} not looked for yet" if v is None else f"{v} more {name} in the matter"
+        worker = work_ask if work_ask and side == "right" else None
+        if worker:
+            tip = ("more documents in the matter, and " if v else "") + f"{WORK[worker]} not looked for yet"
         parts.append(f'<a class="gn gask" href="#more-{name}" data-cell="{name}" data-more="{name}" '
-                     f'title="{html.escape(tip)}: select this, then ask Claude about it"><span class="gt">…</span></a>')
+                     + (f'data-worker="{worker}" ' if worker else "")
+                     + f'title="{html.escape(tip)}: select this, then ask Claude about it'
+                     + (", or let a worker look" if worker else "") + '"><span class="gt">…</span></a>')
     if r["kind"] in DATED and (r.get("dates") or ask_dates):
         parts.append(_timeline(r, TL_W, ask_dates))
     kind = {"lobby": "map", "doc": "document"}.get(r["kind"], r["kind"])
     note = r.get("note") or ""
-    who = "" if not note else (" — Claude" if r.get("by", "claude") == "claude" else " — " + str(r["by"]).removeprefix("user:"))
+    who = "" if not note else (" — Claude" if r.get("by", "claude") == "claude" else " — " + _author(r["by"]))
     inner = (f'<span class="gk">{kind}</span><span class="gt">{html.escape(r["title"])}</span>'
              + (f'<span class="gs">{html.escape(r["sub"])}</span>' if r.get("sub") else "")
              + (f'<span class="gnote">{html.escape(note)}<i>{html.escape(who)}</i></span>' if note else
@@ -879,6 +968,26 @@ def _graph(rooms, adj, rid, exits):
     parts.append(f'<div class="gn gc k-{r["kind"]}" tabindex="0" title="{tip}">{inner}</div>')
     # .gin holds the drawing so the viewer can shift it, when it places the user's earlier rooms around it
     return f'<div class="gwrap"><div class="gin">{"".join(parts)}</div></div>', sides
+
+
+def _author(by) -> str:
+    by = str(by)
+    if by.startswith("worker:"):
+        return "Claude " + by.removeprefix("worker:").capitalize()
+    return by.removeprefix("user:")
+
+
+def _work_line(r: dict) -> str:
+    """What the room's workers did, for the foot of the room."""
+    out = []
+    for t, w in (r.get("work") or {}).items():
+        n = w.get("found", 0)
+        if w.get("state") == "done":
+            out.append(f"Claude Haiku found {n} {'document' if n == 1 else 'documents'} that "
+                       f"{'mentions' if n == 1 else 'mention'} them" + (f" ({w['at'][:10]})" if w.get("at") else ""))
+        elif w.get("state") == "stopped":
+            out.append(f"Claude Haiku was stopped looking for {WORK.get(t, t)} ({n} found)")
+    return " · ".join(out)
 
 
 def _room_html(header, rooms, adj, rid) -> str:
@@ -890,6 +999,8 @@ def _room_html(header, rooms, adj, rid) -> str:
     # no button to copy a prompt: Claude's "this" is the room the user stands in (view explore state)
     hint = ("Not explored yet: ask Claude to explore this" if not r["explored"]
             else "Ask Claude about this to explore further")
+    if _work_line(r):
+        hint = _work_line(r) + " · " + hint
     attrs = " ".join(f'data-{k}="{html.escape(str(r[k]))}"' for k in ("kind", "ref", "title"))
     # its neighbours, for the viewer to find the user's earlier rooms two steps away
     near = " ".join(dict.fromkeys(o for o, _, _ in exits))
