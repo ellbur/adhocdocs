@@ -96,6 +96,12 @@ The first and only task: **the documents that mention a person**.
     viewer closed) and can be started again.
 - **Stop** is SIGTERM: the worker ends its request, keeps what it found,
   and records `stopped`, so it can be started again.
+- **Redrawing the map.** After each turn the worker sends the map to the
+  pane through the viewer's socket, which the viewer hands it
+  (`ADHOC_VIEW_SOCKET`: `adhoc open` puts the socket in the session's run
+  dir, not the matter's). A redraw that fails is a bug, or the viewer
+  closed mid-job; either way it goes to the log (`run/viewer.log`, where
+  the viewer copies a worker's stderr), not to the model or the user.
 - **The record.** Each model request is a `model-request` line in the
   matter's audit log (`source: worker`, tokens, room), as the gateway
   records sessions'. The documents it adds carry `by: worker:haiku`.

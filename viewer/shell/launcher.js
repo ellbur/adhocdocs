@@ -34,7 +34,7 @@ const errText = (r) => r?.err?.error || r?.err?.refused || (r?.code ? `failed (e
 
 const L = {
   next: 1, waiting: new Map(), streams: new Map(),
-  data: { matters: [] }, setup: null, key: null, sessions: new Map(), adding: null, busy: new Set(),
+  data: { matters: [] }, setup: null, setupJob: null, setupResult: null, key: null, sessions: new Map(), adding: null, busy: new Set(),
 
   request(msg, onLine) {
     const id = L.next++;
@@ -90,6 +90,7 @@ window.launcher = L;
 function whyNoSession() {
   const s = L.setup;
   if (!s) return "";
+  if (L.setupJob) return "Wait for the setup to finish";
   if (s.missing.some((c) => c.name === "podman")) return "Podman is missing (see above)";
   if (!s.image) return "Set up first (see above)";
   return "";
@@ -193,10 +194,33 @@ async function ingest(matter, a) {
   else toast(`Added ${plural(job.count, "document")}.`);
 }
 
-function runSetup() {
-  post({ type: "term-run", args: ["setup"] });
-  adhocTerm.attach("", { title: "Setting up" });
+// Set up: builds the viewer and Claude's container, with a progress bar
+// (setup --progress) rather than a terminal; the builds' output is in a log.
+async function runSetup() {
+  if (L.setupJob) return;
+  const first = !L.setup?.image;
+  L.setupJob = { first, fraction: 0, text: "Checking what's needed…" };
+  L.setupResult = null;
+  renderSetup();
+  const r = await L.stream(["setup", "--progress"], (line) => {
+    if (line.progress) { Object.assign(L.setupJob, line.progress); renderSetupJob(); }
+  });
+  L.setupJob = null;
+  L.setupResult = r.code ? { ok: false, first, error: errText(r), log: r.err?.log } : { ok: true, first };
+  await L.checkSetup();
+  L.refresh();
+  toast(r.code ? "Setup didn't finish." : "Setup finished: Claude's container is up to date.");
 }
+
+function renderSetupJob() {
+  const j = L.setupJob, bar = $("#setup .l-progress > div"), t = $("#setup .l-job-text");
+  if (!j || !bar) return;
+  bar.style.width = `${Math.round(j.fraction * 100)}%`;
+  t.textContent = j.text + (j.fraction > 0 && j.fraction < 1 ? ` · ${Math.round(j.fraction * 100)}%` : "");
+}
+
+// What "the session container" is, for whoever reads the box: it isn't one session's, or one matter's
+const CONTAINER_IS = "Every matter's sessions run Claude Code in one container, built on this computer.";
 
 // -- drawing -----------------------------------------------------------------------------------
 
@@ -304,8 +328,37 @@ function jobText(j) { return `Adding… ${plural(j.count, "document")} so far` +
 function renderJob(j) { const t = $(".l-job-text"); if (t) t.textContent = jobText(j); }
 
 function renderSetup() {
-  const box = $("#setup"), s = L.setup;
+  const box = $("#setup"), s = L.setup, j = L.setupJob, done = L.setupResult;
   const stale = s?.container?.outdated;
+  box.className = j ? "busy" : done?.ok ? "ok" : done ? "failed" : "";
+  if (j) {
+    box.hidden = false;
+    box.replaceChildren(el("h2", {}, j.first ? "Setting up Claude's container" : "Rebuilding Claude's container"),
+      el("div", { class: "l-progress" }, el("div", { style: "width: 0%" })),
+      el("div", { class: "l-job" }, el("span", { class: "spinner" }), el("span", { class: "l-job-text" })),
+      el("p", { class: "hint" }, (j.first ? "A few minutes the first time. " : "")
+        + "You can keep working with your documents meanwhile. Sessions open now keep the container they started with."));
+    renderSetupJob();
+    return render();
+  }
+  if (done && !done.ok) {
+    box.hidden = false;
+    box.replaceChildren(el("h2", {}, "Setup didn't finish"), el("pre", {}, done.error || "it stopped with an error"),
+      el("div", { class: "row" },
+        el("button", { class: "primary", onclick: runSetup }, "Try again"),
+        done.log ? el("button", { onclick: () => post({ type: "reveal", path: done.log }) }, "Open the log") : null,
+        el("button", { onclick: () => { L.setupResult = null; renderSetup(); } }, "Dismiss")));
+    return render();
+  }
+  if (done?.ok && s && !s.missing.length && !s.error && s.image && !stale) {
+    const v = s.container?.image;
+    box.hidden = false;
+    box.replaceChildren(el("h2", {}, `✓ Claude's container is ${done.first ? "built" : "up to date"}` + (v != null ? ` (v${v})` : "")),
+      el("p", {}, done.first ? "Open a matter to start a session."
+        : "Each matter's next session uses it. A session open now keeps the old one until you close it and open the matter again."),
+      el("div", { class: "row" }, el("button", { onclick: () => { L.setupResult = null; renderSetup(); } }, "OK")));
+    return render();
+  }
   if (!s || (!s.missing.length && !s.error && s.image && !stale)) { box.hidden = true; render(); return; }
   box.hidden = false;
   if (s.missing.length) {
@@ -317,18 +370,19 @@ function renderSetup() {
     box.replaceChildren(el("h2", {}, "Couldn't check the setup"), el("pre", {}, s.error),
       el("div", { class: "row" }, el("button", { onclick: () => L.checkSetup() }, "Check again")));
   } else if (!s.image) {
-    box.replaceChildren(el("h2", {}, "One more step"),
-      el("p", {}, "The session container isn't built yet. Setting up builds it: a few minutes the first time."),
+    box.replaceChildren(el("h2", {}, "One more step: build Claude's container"),
+      el("p", {}, `${CONTAINER_IS} It isn't built yet. Setting up builds it: a few minutes the first time.`),
       el("div", { class: "row" }, el("button", { class: "primary", onclick: runSetup }, "Set up")));
   } else {
     const c = s.container;
     const why = c.image === c.latest
-      ? `The image is container setup v${c.image}, the same number as the latest, but it was built from different source.`
-      : `The image is container setup v${c.image ?? 0}; the latest is v${c.latest}.`;
-    box.replaceChildren(el("h2", {}, "The session container is out of date"),
-      el("p", {}, `${why} Some features may not work until it is rebuilt.`),
+      ? `It was built from different source than this copy of adhocdocs (both container setup v${c.image})`
+      : `It was built by an older version of adhocdocs (container setup v${c.image ?? 0}; this version is v${c.latest})`;
+    box.replaceChildren(el("h2", {}, "Claude's container needs rebuilding"),
+      el("p", {}, `${CONTAINER_IS} ${why}, so some features may not work in sessions until it's rebuilt. `
+        + "Rebuilding takes a few minutes and doesn't change your matters."),
       el("div", { class: "row" },
-        el("button", { class: "primary", onclick: runSetup }, "Set up"),
+        el("button", { class: "primary", onclick: runSetup }, "Rebuild"),
         el("button", { onclick: () => L.checkSetup() }, "Check again")));
   }
   render();

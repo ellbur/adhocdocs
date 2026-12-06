@@ -9,7 +9,7 @@
 //! itself records its state in the map, so Claude sees it too.
 
 use std::collections::HashMap;
-use std::io::{BufRead, BufReader, Read};
+use std::io::{BufRead, BufReader};
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
@@ -51,7 +51,13 @@ impl Workers {
         let Some((prog, rest)) = parts.split_first() else { return json!({"error": "no adhoc command"}) };
         let path: Vec<String> = req["path"].as_array().into_iter().flatten()
             .filter_map(|x| x.as_str()).map(|s| s.chars().take(200).collect()).take(10).collect();
-        let child = Command::new(prog)
+        let mut command = Command::new(prog);
+        // the worker redraws the map through this viewer's socket, which isn't the matter's default
+        // when the viewer was given one (--socket: `adhoc open` puts it in the session's run dir)
+        if let Some(s) = crate::SOCKET.get() {
+            command.env("ADHOC_VIEW_SOCKET", s);
+        }
+        let child = command
             .args(rest)
             .args(["--matter", &root.to_string_lossy(), "worker", &task, &map, &room, "--path"])
             .args(&path)
@@ -70,7 +76,15 @@ impl Workers {
         let k = key.clone();
         std::thread::spawn(move || {
             let mut err = String::new();
-            let err_thread = std::thread::spawn(move || { let _ = stderr.read_to_string(&mut err); err });
+            // the worker's stderr to ours (run/viewer.log) as it comes, and its tail to the pane if it fails
+            let err_thread = std::thread::spawn(move || {
+                for line in BufReader::new(&mut stderr).lines().map_while(Result::ok) {
+                    eprintln!("{}", line);
+                    err.push_str(&line);
+                    err.push('\n');
+                }
+                err
+            });
             for line in BufReader::new(stdout).lines().map_while(Result::ok) {
                 if let Ok(ev) = serde_json::from_str::<Value>(&line) {
                     let _ = proxy.send_event(UserEvent::Worker(pane.clone(), k.clone(), ev));

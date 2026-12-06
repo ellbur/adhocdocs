@@ -65,3 +65,26 @@ def test_setup_reports_everything_missing_before_building(monkeypatch, capsys):
     assert not built
     err = capsys.readouterr().err
     assert "MISSING podman" in err and "MISSING tesseract" in err and "To fix:" in err
+
+
+def test_progress_reads_the_builds_steps(tmp_path, monkeypatch, capsys):
+    """--progress (the launcher's Set up): a build's output goes to the log,
+    and its steps (cargo's crates, redrawn with \\r; podman's STEPs) become
+    fractions of one bar, each build its share."""
+    import json
+    import sys
+    monkeypatch.setattr(setup, "log_path", lambda: tmp_path / "setup.log")
+    p = setup.Progress([("viewer", 0.3), ("image", 0.7)])
+    cargo = "import sys; sys.stdout.write('   Compiling x\\n    Building [=> ] 1/4: x\\r    Building [===> ] 3/4: y\\r')"
+    podman = "print('STEP 1/2: FROM python'); print('STEP 2/2: RUN true'); print('COMMIT')"
+    assert p.run([sys.executable, "-c", cargo], "viewer", "Viewer", setup.Progress.CARGO, "crate") == 0
+    assert p.run([sys.executable, "-c", podman], "image", "Container", setup.Progress.PODMAN, "step") == 0
+    assert p.run([sys.executable, "-c", "raise SystemExit(3)"], "image", "Container", setup.Progress.PODMAN, "step") == 3
+    p.emit("done", "Done", 1.0)
+    p.log.close()
+    evs = [json.loads(x)["progress"] for x in capsys.readouterr().out.splitlines()]
+    assert [round(e["fraction"], 3) for e in evs] == [0, 0.075, 0.225, 0.3, 0.65, 1.0, 0.3, 1.0]
+    assert evs[2]["text"] == "Viewer: crate 3 of 4"
+    log = (tmp_path / "setup.log").read_text()
+    assert "Compiling x" in log and "STEP 2/2: RUN true" in log and "COMMIT" in log
+    assert p.fail("the build failed").summary["log"] == str(tmp_path / "setup.log")

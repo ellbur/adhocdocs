@@ -249,9 +249,10 @@ def tools_refresh(today=None) -> str:
     return f"{y}-W{w:02d}"
 
 
-def build_image(no_cache=False):
+def build_image(no_cache=False, run=None):
     """Build the image on this machine. Claude Code comes from Anthropic's
-    official installer during the build."""
+    official installer during the build. ``run``, if given, runs the podman
+    command instead (setup's --progress: to a log, reading its steps)."""
     args = ["build", "-f", str(CONTAINERFILE), "-t", IMAGE,
             "--label", f"{SETUP_LABEL}={SETUP_VERSION}",
             "--label", f"{FINGERPRINT_LABEL}={setup_fingerprint()}",
@@ -260,7 +261,12 @@ def build_image(no_cache=False):
             "--build-arg", f"TOOLS_REFRESH={tools_refresh()}"]
     if no_cache:
         args.append("--no-cache")
-    podman(*args, str(REPO), capture=False)
+    if run:
+        if not shutil.which("podman"):
+            raise ContainerError("podman is not installed")
+        run(["podman", *args, str(REPO)])
+    else:
+        podman(*args, str(REPO), capture=False)
 
 
 # -- the session ----------------------------------------------------------------------------

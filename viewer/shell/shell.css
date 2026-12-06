@@ -518,6 +518,13 @@ body.launcher #docs { overflow-y: auto; }
 #setup h2 { color: var(--warn-ink); text-transform: none; letter-spacing: 0; font-size: 14px; }
 #setup ul { padding-left: 18px; }
 #setup pre { white-space: pre-wrap; font-size: 12px; }
+/* Set up at work (setup --progress), and how it ended: not a warning */
+#setup.busy, #setup.ok { border-color: var(--line); background: var(--pane); }
+#setup.busy h2, #setup.ok h2 { color: var(--ink); }
+#setup.ok h2 { color: var(--ent); }
+#setup.failed h2 { color: var(--bad); }
+.l-progress { height: 6px; background: var(--line); border-radius: 3px; overflow: hidden; margin: 4px 0 8px; }
+.l-progress > div { height: 100%; background: var(--accent); border-radius: 3px; transition: width .4s ease; }
 .l-settings { margin-top: 10px; }
 .l-settings .hint { margin: 0 0 8px; }
 #terminal-choice { display: grid; gap: 4px; }
