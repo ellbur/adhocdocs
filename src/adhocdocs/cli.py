@@ -5,6 +5,7 @@ directory above the current one that has a ``store/``.
 """
 
 import argparse
+import base64
 import json
 import os
 import shutil
@@ -210,6 +211,9 @@ def adhoc(argv=None):
     s.add_argument("ref")
     s.add_argument("--of", action="store_true")
     s.add_argument("--splits", nargs="?", const="")
+    s = sub.add_parser("usage", help="what this matter has used of the Anthropic API (agents, OpenCode): "
+                                     "requests, tokens, estimated cost")
+    s.add_argument("--pane", action="store_true", help=argparse.SUPPRESS)    # the viewer's ☰ Usage: a pane's files
     s = sub.add_parser("ann-api", help="serve the annotation API (writes stamped `claude`) on a Unix socket")
     s.add_argument("--socket", help="default: $ADHOC_ANN_SOCKET or <matter>/run/annotations.sock")
     s = sub.add_parser("audit", help="the audit log: sessions, events, or a check that it is intact")
@@ -435,6 +439,13 @@ def adhoc(argv=None):
         header, items = meta_list(m, a.ref, a.of, a.splits)
         files, sequence = viewmod.list_html(m, (header, items))
         out({"files": files, "sequence": sequence, "title": header["title"]})
+    elif a.cmd == "usage":
+        # On the host: the audit log is outside the session (usage.py).
+        from . import usage
+        if a.pane:
+            out({"files": {"index.html": base64.b64encode(usage.pane_html(m).encode()).decode()}, "title": "Usage"})
+        else:
+            out(usage.summary(m))
     elif a.cmd == "annotate-as-user":
         # The viewer's write path for the user's own tags and notes (host only).
         out({"events": annotations.write(m, f"user:{a.user}", json.loads(sys.stdin.read()))})

@@ -50,10 +50,11 @@ from dataclasses import dataclass, field
 
 from . import explore as ex
 from . import keys, privscreen
+from .usage import PRICES
 from .matter import Matter
 
 MODEL = "claude-haiku-5-5"
-PRICE = {"input": 0.10, "output": 0.50, "cache_read": 0.01, "cache_write": 0.125}   # $ per million tokens
+PRICE = PRICES[MODEL]           # $ per million tokens (usage.py)
 BY = "worker:haiku"
 
 

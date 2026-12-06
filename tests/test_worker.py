@@ -191,3 +191,25 @@ def test_the_room_offers_a_worker_in_its_documents_cell(m):
     sec = html[html.index(f'data-room="{room}"'):]
     sec = sec[:sec.index("</section>")]
     assert 'data-worker' not in sec and "An agent found 2 documents" in sec
+
+
+def test_usage_totals_what_agents_used(m, monkeypatch):
+    """The ☰ menu's Usage (usage.py): the agents' requests from the audit log, priced, and
+    OpenCode's counted but not priced (the gateway doesn't record tokens)."""
+    from adhocdocs import usage
+    from adhocdocs.audit import AuditLog, audit_dir
+    assert usage.summary(m) == {"rows": [], "cost_usd": None, "unpriced": 0}
+    log = AuditLog(audit_dir(m))
+    for i in range(2):
+        log.append(source="worker", kind="model-request", model="claude-haiku-5-5",
+                   tokens={"input": 1_000_000, "output": 100_000, "cache_read": 0, "cache_write": 0})
+    log.append(source="gateway", kind="model-request", path="/v1/messages", status=200)
+    log.append(source="worker", kind="tool-call")                     # not a model request
+    s = usage.summary(m)
+    agents, oc = s["rows"]
+    assert agents["label"] == "Agents on explore maps" and agents["requests"] == 2
+    assert agents["tokens"]["input"] == 2_000_000 and agents["cost_usd"] == 0.3     # 2 × (0.10 + 0.05)
+    assert oc["label"] == "OpenCode sessions" and oc["tokens"] is None and oc["cost_usd"] is None
+    assert s["cost_usd"] == 0.3 and s["unpriced"] == 1
+    page = usage.pane_html(m)
+    assert "2,000,000" in page and "$0.30" in page and "not recorded" in page and "Claude Code" in page
