@@ -103,7 +103,13 @@ so this is where clusters matter most, and where the code does most:
   else happened then. They are joined to the room ("near it") and drawn
   in its Documents cell as groups headed with the day ("Feb 24 · This
   document", "Feb 24 · Who signed for the pallet as TK?").
-- **One date at a time** for a room: its `work.near` records which.
+- **Several dates at once** (#136): each day is its own job, recorded as
+  `work["near:2026-02-24"]`, so a room's timeline can have agents at several
+  dates. Right-clicking a date also offers "Let agents look near each of
+  the N dates here". The viewer runs four at a time and queues the rest: a
+  waiting date has a dashed ring, the status line says "An agent will look
+  … when one is free", and the nav counts "3 agents at work, 5 waiting".
+  Stop takes a waiting one out of the queue.
 
 Real runs on the corpus, Feb 24 on the receiving discrepancy report (47
 candidates): the Dock 4 log, the carrier's POD, the shift roster,
@@ -212,9 +218,10 @@ $0.007–0.008 a job.
     over the other. A worker applies its finds after each turn.
   - The room records the job (`work.mentions`, `work.related`…: running, done, stopped,
     failed; what was searched, found in all and in the last look, cost).
-    The viewer runs one job per room and task at a time and at most three at
-    once, and `view explore state` lists the work for Claude with a note
-    not to redo it.
+    The viewer runs one job per room and task (and day, for `near`) at a
+    time and at most four at once, queueing the rest in the order they were
+    started (`workers.rs`), and `view explore state` lists the work for
+    Claude with a note not to redo it.
   - A job that says it's running but started ten minutes ago died (its
     viewer closed) and can be started again.
 - **Stop** is SIGTERM: the worker ends its request, keeps what it found,

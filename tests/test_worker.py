@@ -454,7 +454,10 @@ def test_what_happened_around_a_date(m, monkeypatch):
                                      for x in listed["results"])
     header, rooms = explore.load(m, "t")
     r = rooms[room]
-    assert r["work"]["near"]["date"] == "2026-03-09" and r["work"]["near"]["found"] == 1
+    w = r["work"]["near:2026-03-09"]          # each day its own record, so days can be looked at at once (#136)
+    assert w["date"] == "2026-03-09" and w["found"] == 1
+    assert "An agent found 1 document near Mar 9, 2026" in explore._work_line(r)
+    assert explore.summary(header, rooms)["work"][0]["what"] == "documents near Mar 9, 2026"
     (c,) = explore.clusters_of(rooms, r)
     assert c["when"] == "2026-03-09" and c["focus"] == room and "near Mar 9, 2026 · this" in c["title"]
     html = base64.b64decode(explore.render(header, rooms)["index.html"]).decode()

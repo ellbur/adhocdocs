@@ -652,6 +652,17 @@ TASKS = {
              "long": ("document near {t}", "documents near {t}")},
 }
 WORK = {t: x["short"][1] for t, x in TASKS.items()}
+
+
+def work_key(task: str, date: str | None = None) -> str:
+    """Where a room keeps a job's record: its task, or for a date's job (task "near") the task and the
+    day, "near:2026-02-24", so several days of one timeline can be looked at at once (#136)."""
+    return f"{task}:{date}" if date else task
+
+
+def work_task(key: str) -> str:
+    """The task of a record's key (work_key)."""
+    return key.split(":", 1)[0]
 WORK_KINDS = {t: x["kinds"] for t, x in TASKS.items()}
 
 
@@ -786,7 +797,9 @@ def summary(header: dict, rooms: dict, here: dict | None = None) -> dict:
     out = {"map": header["map"], "title": header.get("title"), "rooms": len(rooms),
            "explored": sum(1 for r in rooms.values() if r["explored"]),
            "described": sum(1 for r in rooms.values() if r.get("note"))}
-    work = [{"room": r["room"], "title": r["title"], "task": t, "what": WORK.get(t, t),
+    work = [{"room": r["room"], "title": r["title"], "task": work_task(t),
+             "what": (TASKS["near"]["long"][1].format(t=day_words(w["date"], w.get("until"))) if w.get("date")
+                      else WORK.get(work_task(t), t)),
              **{k: w[k] for k in ("state", "found", "summary", "searched", "at") if k in w}}
             for r in rooms.values() for t, w in (r.get("work") or {}).items()]
     if work:
@@ -1146,14 +1159,16 @@ def _author(by) -> str:
 def _work_line(r: dict) -> str:
     """What the room's workers did, for the foot of the room."""
     out = []
-    for t, w in (r.get("work") or {}).items():
-        n = w.get("found", 0)
+    for k, w in (r.get("work") or {}).items():
+        n, t = w.get("found", 0), work_task(k)
         if t not in TASKS:
             continue
+        what = (TASKS[t]["long"][n != 1].format(t=day_words(w["date"], w.get("until"))) if w.get("date")
+                else TASKS[t]["short"][n != 1])
         if w.get("state") == "done":
-            out.append(f"An agent found {n} {TASKS[t]['short'][n != 1]}" + (f" ({w['at'][:10]})" if w.get("at") else ""))
+            out.append(f"An agent found {n} {what}" + (f" ({w['at'][:10]})" if w.get("at") else ""))
         elif w.get("state") == "stopped":
-            out.append(f"An agent was stopped looking for {WORK.get(t, t)} ({n} found)")
+            out.append(f"An agent was stopped looking for {what} ({n} found)")
     return " · ".join(out)
 
 
