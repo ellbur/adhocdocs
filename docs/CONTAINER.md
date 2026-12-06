@@ -80,6 +80,14 @@ on a subscription.
 - **The image is built on the user's machine** from our Containerfile, which
   installs Claude Code with Anthropic's official installer. Claude Code runs
   as published, with normal auto-update.
+- **Rebuilding is mostly cached.** The Containerfile's layers go from what
+  changes least to what changes most: system packages, the Python
+  dependencies (from `uv.lock` alone, with pip's cache kept between builds),
+  the embedding model (fetched by name), Claude Code and OpenCode, the
+  configuration, and adhocdocs itself last. So after a code change, setup
+  rebuilds the image in seconds, not minutes. Claude Code and OpenCode are
+  fetched again when the ISO week changes (`TOOLS_REFRESH`), so a rebuild
+  picks up their releases at most a week late.
 - **Claude learns the tools from a managed `CLAUDE.md`**
   ([`container/CLAUDE.md`](../container/CLAUDE.md), installed at
   `/etc/claude-code/CLAUDE.md`). It's kept short, and points at `--help`.
@@ -208,7 +216,7 @@ Signing in has to be done by a person, so it hasn't been tested yet.
 
 **Not built yet:**
 - macOS and Windows: Unix sockets don't cross `podman machine`'s file sharing. The way in is designed and built, but not yet tried on either: a bridge container in the VM, and a link on the host that dials into it ([WINDOWS.md](WINDOWS.md)).
-- Keeping Claude Code current: its auto-update writes into the container, which is discarded after each session. `adhoc setup --no-cache` (or `adhoc image build --no-cache`) gets the latest.
+- Keeping Claude Code current: its auto-update writes into the container, which is discarded after each session. A rebuild gets the latest once a week (above); `adhoc setup --no-cache` (or `adhoc image build --no-cache`) gets it now.
 
 **Audit log:** the host records each session in `<matter>/audit/`, which is
 never mounted ([`audit.py`](../src/adhocdocs/audit.py); `adhoc audit sessions |

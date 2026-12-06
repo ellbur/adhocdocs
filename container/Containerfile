@@ -1,27 +1,55 @@
 # The session image: adhocdocs tools, OCR, the embedding model, and Claude Code
 # installed by Anthropic's official installer. Built on the user's machine by
-# `adhoc image build`; we publish this file, never an image containing Claude Code.
+# `adhoc image build` (or setup); we publish this file, never an image containing Claude Code.
 FROM docker.io/library/python:3.14-slim
 
+# The layers go from what changes least to what changes most, so a rebuild
+# after a code change redoes only the last few seconds: system packages, the
+# Python dependencies (from the lock alone), the embedding model, Claude Code
+# and OpenCode, then the configuration, then adhocdocs itself.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-eng curl ca-certificates \
       git ripgrep jq less procps tar \
  && rm -rf /var/lib/apt/lists/*
 
+# The launcher maps the host user to this user (--userns=keep-id:uid=1000).
+RUN useradd --create-home --uid 1000 --shell /bin/bash adhoc
+
+# The dependencies, exactly the locked versions: redone when uv.lock changes. The pip
+# cache is kept between builds (not in the image), so even then most comes from disk.
 COPY pyproject.toml uv.lock /opt/adhocdocs/src/
-COPY src /opt/adhocdocs/src/src
-# exactly the locked versions
-RUN pip install --no-cache-dir uv \
+RUN --mount=type=cache,target=/root/.cache/pip \
+    pip install uv \
  && cd /opt/adhocdocs/src \
  && uv export --frozen --no-dev --no-emit-project --no-hashes -o /tmp/requirements.txt \
- && pip install --no-cache-dir -r /tmp/requirements.txt \
- && pip install --no-cache-dir --no-deps . \
+ && pip install -r /tmp/requirements.txt \
  && pip uninstall -y uv && rm /tmp/requirements.txt
 
 # The embedding model ships in the image: the session has no network to fetch it.
+# Fetched by name here (EMBED_MODEL must match adhocdocs.index.semantic.MODEL), so a
+# code change doesn't fetch it again; it is hashed once adhocdocs is installed.
 ENV ADHOC_MODELS=/opt/adhocdocs/models
-RUN python -c "from adhocdocs.index.semantic import model_hash; print(model_hash())" \
- && chmod -R a+rX /opt/adhocdocs/models
+ARG EMBED_MODEL=BAAI/bge-small-en-v1.5
+RUN python -c "import sys; from fastembed import TextEmbedding; TextEmbedding(sys.argv[1], cache_dir='/opt/adhocdocs/models')" "${EMBED_MODEL}"
+
+# Claude Code, by Anthropic's official installer, and OpenCode (V2), the optional
+# integrated harness. TOOLS_REFRESH (the build passes the week) fetches them again
+# when it changes, so a rebuild picks up new releases at most a week late; a version
+# pins one (recorded sessions replay against the version that recorded them).
+USER adhoc
+ENV HOME=/home/adhoc PATH=/home/adhoc/.local/bin:/home/adhoc/.opencode/bin:$PATH
+ARG TOOLS_REFRESH=
+ARG CLAUDE_CODE_VERSION=
+RUN echo "tools: ${TOOLS_REFRESH}" && curl -fsSL https://claude.ai/install.sh | bash -s ${CLAUDE_CODE_VERSION}
+ARG OPENCODE_VERSION=
+RUN echo "tools: ${TOOLS_REFRESH}" && curl -fsSL https://opencode.ai/v2/install -o /tmp/install-opencode.sh \
+ && if [ -n "${OPENCODE_VERSION}" ]; then \
+      bash /tmp/install-opencode.sh --version "${OPENCODE_VERSION}"; \
+    else \
+      bash /tmp/install-opencode.sh; \
+    fi \
+ && rm -f /tmp/install-opencode.sh
+USER root
 
 COPY container/managed-settings.json /etc/claude-code/managed-settings.json
 COPY container/CLAUDE.md /etc/claude-code/CLAUDE.md
@@ -36,23 +64,13 @@ COPY container/adhoc-session /usr/local/bin/adhoc-session
 COPY container/audit-hook /usr/local/bin/adhoc-audit-hook
 COPY container/adhoc-browser /usr/local/bin/adhoc-browser
 
-# The launcher maps the host user to this user (--userns=keep-id:uid=1000).
-RUN useradd --create-home --uid 1000 --shell /bin/bash adhoc
-USER adhoc
-ENV HOME=/home/adhoc PATH=/home/adhoc/.local/bin:/home/adhoc/.opencode/bin:$PATH
-# A version, to pin one (recorded sessions replay against the version that recorded them);
-# empty for the latest.
-ARG CLAUDE_CODE_VERSION=
-RUN curl -fsSL https://claude.ai/install.sh | bash -s ${CLAUDE_CODE_VERSION}
-# OpenCode (V2), the optional integrated harness, beside Claude Code.
-ARG OPENCODE_VERSION=
-RUN curl -fsSL https://opencode.ai/v2/install -o /tmp/install-opencode.sh \
- && if [ -n "${OPENCODE_VERSION}" ]; then \
-      bash /tmp/install-opencode.sh --version "${OPENCODE_VERSION}"; \
-    else \
-      bash /tmp/install-opencode.sh; \
-    fi \
- && rm -f /tmp/install-opencode.sh
+# adhocdocs itself, last: a code change rebuilds only this.
+COPY src /opt/adhocdocs/src/src
+RUN --mount=type=cache,target=/root/.cache/pip \
+    pip install --no-deps /opt/adhocdocs/src \
+ && python -c "from adhocdocs.index.semantic import MODEL, model_hash; print(MODEL, model_hash())" \
+ && chmod -R a+rX /opt/adhocdocs/models
 
+USER adhoc
 WORKDIR /matter/workspace
 ENTRYPOINT ["/usr/local/bin/adhoc-session"]
