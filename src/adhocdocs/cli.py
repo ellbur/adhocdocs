@@ -206,6 +206,9 @@ def adhoc(argv=None):
     s.add_argument("map")
     s.add_argument("room")
     s.add_argument("--path", nargs="*", default=[], help="titles of the rooms the user came through")
+    s = sub.add_parser("open-pane", help=argparse.SUPPRESS)      # the overview's rows: what they name, for a pane
+    s.add_argument("what")
+    s.add_argument("ref")
     s = sub.add_parser("meta-pane", help=argparse.SUPPRESS)      # the viewer's "list parts" links (read only)
     s.add_argument("ref")
     s.add_argument("--of", action="store_true")
@@ -430,6 +433,13 @@ def adhoc(argv=None):
         # Started by the viewer, on the host: progress as JSON lines on stdout (worker.py).
         from . import worker
         worker.run(m, a.task, a.map, a.room, a.path)
+    elif a.cmd == "open-pane":
+        # The viewer's overview opens what a row names, without Claude (#111): host only.
+        try:
+            out(viewmod.pane_for(m, a.what, a.ref))
+        except (viewmod.OpenError, ValueError, OSError) as e:
+            print(json.dumps({"error": str(e)}), file=sys.stderr)
+            sys.exit(1)
     elif a.cmd == "meta-pane":
         # The viewer's own "list parts" links: a list pane's files, as `view meta` makes them (host only, reads only).
         header, items = meta_list(m, a.ref, a.of, a.splits)

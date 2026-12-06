@@ -2999,7 +2999,7 @@ class HomePane {
       el("p", { class: "muted" }, "Click one to copy something to ask Claude."),
       el("ul", { class: "rows" }, ...later.map((x) => this.row(x.name, x.what, () => askClaude(x.ask), "Copy: " + x.ask)))));
     this.body.replaceChildren(intro, el("div", { class: "cards" }, ...cards),
-      el("p", { class: "home-foot" }, "Click a suggestion to copy it, then paste it into Claude. Documents open in a new pane. Press ? for keys."));
+      el("p", { class: "home-foot" }, "Click a row to open it: documents, pages and lists open in a new pane. Click a suggestion to copy it, then paste it into Claude. Press ? for keys."));
   }
 
   documents(d) {
@@ -3010,17 +3010,19 @@ class HomePane {
     if (d.no_text) state.push(`${plural(d.no_text, "document")} without text yet, so searches don't reach ${d.no_text === 1 ? "it" : "them"}`);
     if (d.withdrawn) state.push(`${plural(d.withdrawn, "document")} withdrawn`);
     const breakdown = (label, rows, ask) => rows.length ? el("div", { class: "breakdown" }, el("span", { class: "label" }, label),
-      ...rows.slice(0, HOME_TALLIES).map((r) => el("button", { class: "tally", title: "Copy a request for these", onclick: () => askClaude(ask(r.name)) }, r.name, el("b", {}, r.n.toLocaleString()))),
+      ...rows.slice(0, HOME_TALLIES).map((r) => el("button", { class: "tally", title: "Open these documents as a list", onclick: () => ask(r.name) }, r.name, el("b", {}, r.n.toLocaleString()))),
       rows.length > HOME_TALLIES ? el("span", { class: "muted" }, `+${rows.length - HOME_TALLIES}`) : "") : "";
     return this.section("Documents", d.total,
-      breakdown("By kind", d.kinds, (k) => `List the ${k} documents`),
-      breakdown("By custodian", d.custodians.filter((c) => c.name !== "(none)"), (c) => `Summarize ${c}'s documents`),
+      breakdown("By kind", d.kinds, (k) => openPane("docs", "kind:" + k, this)),
+      breakdown("By custodian", d.custodians.filter((c) => c.name !== "(none)"), (c) => openPane("docs", "custodian:" + c, this)),
       state.length ? el("p", { class: "muted" }, state.join(" · ") + ".") : "",
       el("h3", {}, "Added most recently"),
       el("ul", { class: "rows" }, ...d.recent.slice(0, RECENT_ROWS).map((r) => this.row(r.subject || r.name || short(r.doc),
         [r.kind, r.custodian, fmtDate(r.date)].filter(Boolean).join(" · "),
         () => openFromPane(this, "doc:" + r.doc, true), r.name || ""))),
-      this.more(d.total - d.attachments, Math.min(d.recent.length, RECENT_ROWS), "document", "List all the documents by date"));
+      d.total - d.attachments > Math.min(d.recent.length, RECENT_ROWS)
+        ? el("p", { class: "more" }, `${plural(d.total - d.attachments - Math.min(d.recent.length, RECENT_ROWS), "more document")} · `,
+             el("a", { onclick: () => openPane("docs", "all", this) }, "open them all, by date")) : "");
   }
 
   entities(e, d) {
@@ -3028,7 +3030,7 @@ class HomePane {
       el("p", { class: "muted", title: "They have dotted underlines in a document" },
         `${e.total ? "" : "None listed yet. "}${plural(e.suggested, "name")} in the documents ${e.suggested === 1 ? "isn't" : "aren't"} on the list. Most mentioned:`),
       el("ul", { class: "rows" }, ...e.top_suggested.slice(0, 3).map((x) => this.row(x.name, [x.kind, plural(x.docs, "document")].filter(Boolean).join(" · "),
-        () => askClaude(`Who or what is ${x.name}? Add it to the entity list.`))))) : "";
+        () => openPane("search", x.name, this), `The documents that mention ${x.name}`)))) : "";
     if (!e.total && !e.suggested) return this.later("Entities", "the people, companies and terms that matter, with what each is",
       d.total ? "Who are the main people and companies? Add them to the entity list." : "What is the entity list for?");
     if (!e.total) return this.section("Entities", 0, sugg,
@@ -3058,7 +3060,7 @@ class HomePane {
     return this.section("Pages", pages.length,
       el("ul", { class: "rows" }, ...pages.slice(0, RECENT_ROWS).map((x) => this.row(x.title || x.file,
         [x.refs ? plural(x.refs, "quotation") : "", fmtAgo(x.modified)].filter(Boolean).join(" · "),
-        () => askClaude(`Show me the page ${x.file}`), x.file))),
+        () => openPane("page", "workspace/" + x.file, this), x.file))),
       this.more(pages.length, RECENT_ROWS, "page", "List the pages in the workspace"),
       this.ask("Draft a memo on …", "small"));
   }
@@ -3069,7 +3071,7 @@ class HomePane {
     return this.section("Lists", lists.length,
       el("ul", { class: "rows" }, ...lists.slice(0, RECENT_ROWS).map((x) => this.row(x.title || x.question || x.file,
         [x.key_set ? "key set" : "", plural(x.items, "item"), fmtAgo(x.modified)].filter(Boolean).join(" · "),
-        () => askClaude(`Show me the list ${x.file}`), x.question || x.query || x.file))),
+        () => openPane("list", "workspace/" + x.file, this), x.question || x.query || x.file))),
       this.more(lists.length, RECENT_ROWS, "list", "List the saved lists and key sets"));
   }
 
@@ -3084,7 +3086,7 @@ class HomePane {
       el("ul", { class: "rows" }, ...items.slice(0, RECENT_ROWS).map((x) => this.row(x.title || x.question || x.file,
         [x.what === "page" && x.refs ? plural(x.refs, "quotation") : x.what === "list" ? plural(x.items, "item") : "", fmtAgo(x.modified)]
           .filter(Boolean).join(" · "),
-        () => askClaude(`Show me the published ${x.what} work/${x.file}`), "work/" + x.file))),
+        () => openPane(x.what, "work/" + x.file, this), "work/" + x.file))),
       p.forks ? el("p", { class: "muted" }, `${plural(p.forks, "item")} revised on two installations at once. `,
         el("a", { onclick: () => askClaude("Which published work has forks? Show me the differences.") }, "Ask Claude to compare them")) : "",
       this.more(items.length, RECENT_ROWS, "item", "List the published work"));
@@ -3100,7 +3102,7 @@ class HomePane {
       el("ul", { class: "rows" }, ...a.tags.map((t) => this.row(
         el("span", {}, el("span", { class: "swatch", style: t.color ? `background:${t.color}` : "" }), t.tag, t.hotkey ? el("kbd", {}, t.hotkey) : ""),
         t.by_user + t.by_claude ? `on ${t.by_user + t.by_claude}` + (t.by_claude ? ` (${t.by_claude} by Claude)` : "") : "not used yet",
-        () => askClaude(`Show me what's tagged ${t.tag}`), t.description || ""))),
+        () => openPane("tagged", t.tag, this), t.description || ""))),
       notes,
       ...a.recent_notes.slice(0, 2).map((n) => this.noteQuote(n)));
   }
@@ -3441,6 +3443,28 @@ async function refreshAnnotations() {
     else if (entitiesChanged) entityCard.refresh();
   } catch {}
 }
+// What an overview row names (#111), drawn by the host tool (adhoc open-pane): a page, a list, the
+// documents with a tag… opened as Claude's `view` commands would, without asking Claude.
+const openWaiting = new Map();
+let openSeq = 0;
+function openPane(what, ref, from) {
+  const id = ++openSeq;
+  openWaiting.set(id, from?.id);
+  toast("Opening…");
+  post({ type: "open-pane", id, args: [what, ref] });
+}
+adhoc.openPaneReady = (id, r) => {
+  const from = openWaiting.get(id);
+  openWaiting.delete(id);
+  if (r.error || r.refused) { toast(r.error || r.refused); return; }
+  $("#toast").hidden = true;
+  // a list (its rows open in a document pane beside it) in a tab of its own, as `view list` puts it;
+  // anything else beside the overview
+  const p = addPane(new WebPane(newPaneId(), r.kind || "custom", r.content, r.title), true, from && !r.preview ? { beside: from } : {});
+  p.sequence = r.sequence || null;
+  if (r.preview) p.link = addPane(new DocumentPane(newPaneId()), false, { beside: p.id }).id;
+  renderTabs();
+};
 // "list parts": the host tool (adhoc meta-pane, as `view meta`) lists a
 // metadocument's parts; the pane opens beside the one asked from, with a preview
 const metaWaiting = new Map();

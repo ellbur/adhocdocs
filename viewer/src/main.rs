@@ -974,6 +974,17 @@ fn main() {
                             let _ = proxy.send_event(UserEvent::Eval(win, format!("adhoc.filesDone({}, {})", id, r)));
                         });
                     }
+                    "open-pane" => {
+                        // the overview's rows (#111): a page, list or the like, drawn by the host tool
+                        let (root, panes, proxy, cmd) = (matter.lock().unwrap().root.clone(), panes.clone(), proxy.clone(), annotate.clone());
+                        let id = v["id"].clone();
+                        let args: Vec<String> = v["args"].as_array().into_iter().flatten()
+                            .filter_map(|x| x.as_str().map(String::from)).collect();
+                        std::thread::spawn(move || {
+                            let r = api::host_pane(cmd.as_deref(), &root, "open-pane", &args, &panes);
+                            let _ = proxy.send_event(UserEvent::Eval(win, format!("adhoc.openPaneReady({}, {})", id, r)));
+                        });
+                    }
                     "meta-pane" => {
                         // a "list parts" link: the host tool lists a metadocument's parts, off the event loop
                         let (root, panes, proxy, cmd) = (matter.lock().unwrap().root.clone(), panes.clone(), proxy.clone(), annotate.clone());

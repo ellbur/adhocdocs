@@ -13,6 +13,7 @@ import html
 import http.client
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -327,3 +328,75 @@ def serve(m: Matter, name: str, command: list[str]):
             srv.serve_forever()
         except KeyboardInterrupt:
             pass
+
+
+# -- panes the viewer opens itself -----------------------------------------------------------------
+# The overview's rows open what they name without asking Claude (#111): the viewer runs
+# `adhoc open-pane WHAT REF` on the host, which draws it as Claude's `view` commands would.
+
+class OpenError(Exception):
+    pass
+
+
+def _in_matter(m: Matter, ref: str) -> Path:
+    """A work-product file the overview listed: under workspace/ or work/ (published), nowhere else."""
+    p = (m.root / ref).resolve()
+    for base in (m.root / "workspace", m.root / "work"):
+        b = base.resolve()
+        if p == b or b in p.parents:
+            if not p.is_file():
+                raise OpenError(f"{ref} isn't there any more")
+            return p
+    raise OpenError(f"{ref} isn't work product in this matter")
+
+
+def _search_list(m: Matter, title: str, *, tags=(), where=None, query=None) -> dict:
+    from .search import Options, Searcher, to_list
+    s = Searcher(m, Options(tags=list(tags), where=where))
+    header, items = s.keyword(query) if query else s.all()
+    header, items = s.finish(header, items)
+    rows = to_list(header, items, "doc")
+    # the line under the title says what was asked for, not "all"
+    asked = " ".join([*(f"tag:{t}" for t in tags), *([where] if where else []), *([query] if query else [])])
+    head = {**rows[0], "title": title, "query": asked or "every document"}
+    files, sequence = list_html(m, (head, rows[1:]))
+    return {"kind": "list", "files": files, "sequence": sequence, "title": title, "preview": True}
+
+
+def pane_for(m: Matter, what: str, ref: str) -> dict:
+    """{kind, files, title, sequence?, preview?}: what an overview row names, drawn for a pane.
+
+    page FILE, list FILE      a literate page or list file (FILE: under workspace/ or work/)
+    tagged TAG                the documents tagged TAG
+    docs FIELD:VALUE          the documents with that kind: or custodian: (docs all: every one, by date)
+    search QUERY              a keyword search's documents (a name the entity index suggested)
+    """
+    if what == "page":
+        from . import pages
+        page = pages.Page(m, str(_in_matter(m, ref)))
+        html_doc, _ = pages.render(page, standalone=True, images="files")
+        files = {"index.html": base64.b64encode(html_doc.encode()).decode(),
+                 **{name: base64.b64encode(png).decode() for name, png in page.images.items()}}
+        # the overview names a page by its first heading when it has no title of its own: so does its pane
+        heading = re.search(r"^# (.+)$", page.source, re.M)
+        return {"kind": "page", "files": files,
+                "title": page.meta.get("title") or (heading[1].strip() if heading else Path(ref).stem)}
+    if what == "list":
+        p = _in_matter(m, ref)
+        files, sequence = list_html(m, p)
+        header, _ = lists.read(p)
+        return {"kind": "list", "files": files, "sequence": sequence, "preview": True,
+                "title": header.get("title") or Path(ref).name.removesuffix(".list.jsonl")}
+    if what == "tagged":
+        return _search_list(m, f"Tagged {ref}", tags=[ref])
+    if what == "docs" and ref == "all":
+        return _search_list(m, "All the documents, by date")
+    if what == "docs":
+        field, _, value = ref.partition(":")
+        if field not in ("kind", "custodian") or not re.fullmatch(r"[\w.@+-]+", value):
+            raise OpenError(f"docs takes kind:VALUE or custodian:VALUE, not {ref!r}")
+        return _search_list(m, f"{value} documents" if field == "kind" else f"{value}'s documents",
+                            where=f"{field}:{value}")
+    if what == "search":
+        return _search_list(m, f"Documents that mention {ref}", query=f'"{ref}"')
+    raise OpenError(f"nothing to open as {what!r}")

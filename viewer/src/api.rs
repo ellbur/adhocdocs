@@ -213,12 +213,18 @@ pub fn annotate(cmd: Option<&str>, root: &Path, user: &str, request: &Value) -> 
 /// and `--of` or `--splits [NAME]`. Returns `{content, sequence, title}` or
 /// `{error}`.
 pub fn meta_pane(cmd: Option<&str>, root: &Path, args: &[String], panes: &Panes) -> Value {
+    host_pane(cmd, root, "meta-pane", args, panes)
+}
+
+/// A pane the host tool makes (`adhoc --matter ROOT SUB ARGS…` prints its files): the viewer's
+/// "list parts" links (meta-pane) and the ☰ menu's Usage (usage --pane).
+pub fn host_pane(cmd: Option<&str>, root: &Path, sub: &str, args: &[String], panes: &Panes) -> Value {
     let cmd = cmd.unwrap_or("adhoc");
     let parts = crate::matter::command_parts(cmd);
     let Some((prog, rest)) = parts.split_first() else { return json!({"error": "no adhoc command"}) };
     let out = Command::new(prog)
         .args(rest)
-        .args(["--matter", &root.to_string_lossy(), "meta-pane"])
+        .args(["--matter", &root.to_string_lossy(), sub])
         .args(args)
         .stdin(Stdio::null())
         .output();
@@ -231,7 +237,8 @@ pub fn meta_pane(cmd: Option<&str>, root: &Path, args: &[String], panes: &Panes)
         return reply;
     }
     match store_files(panes, &reply["files"]) {
-        Ok(content) => json!({"content": content, "sequence": reply["sequence"], "title": reply["title"]}),
+        Ok(content) => json!({"content": content, "sequence": reply["sequence"], "title": reply["title"],
+                              "kind": reply["kind"], "preview": reply["preview"]}),
         Err(e) => json!({"error": e}),
     }
 }

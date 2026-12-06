@@ -149,3 +149,33 @@ def test_files_commands(m, monkeypatch, tmp_path):
     cli.view(["--matter", str(m.root), "files"])
     cli.view(["--matter", str(m.root), "deliver", str(tmp_path / "a.pdf"), "--note", "Signed copy", "--window", "w2"])
     assert sent == [{"cmd": "files"}, {"cmd": "files", "show": "from-claude", "names": ["a.pdf"], "window": "w2"}]
+
+
+def test_the_overview_opens_what_a_row_names(m):
+    """`adhoc open-pane` (#111): the overview's rows open pages, lists, a tag's or a kind's
+    documents, without Claude; only work product under workspace/ or work/ is opened."""
+    from adhocdocs import annotations
+    docs = list(m.state.live_documents())
+    lp = m.root / "workspace" / "lists" / "k.list.jsonl"
+    lp.parent.mkdir(parents=True)
+    lists.write(lp, *lists.new("Key set", ["doc:" + d for d in docs[:2]]))
+    r = view.pane_for(m, "list", "workspace/lists/k.list.jsonl")
+    assert r["kind"] == "list" and r["title"] == "Key set" and len(r["sequence"]) == 2 and r["preview"]
+    page = m.root / "workspace" / "memo.md"
+    page.write_text("# A memo\n\nNothing quoted yet.\n", encoding="utf-8")
+    r = view.pane_for(m, "page", "workspace/memo.md")
+    assert r["kind"] == "page" and r["title"] == "A memo" and "A memo" in base64.b64decode(r["files"]["index.html"]).decode()
+    # a tag's documents, every email, every document, a name's documents
+    annotations.write(m, "user:u", {"op": "define-tag", "tag": "hot"})
+    annotations.write(m, "user:u", {"op": "tag", "tag": "hot", "target": {"doc": docs[0]}})
+    r = view.pane_for(Matter(m.root), "tagged", "hot")
+    assert r["title"] == "Tagged hot" and r["sequence"] == ["doc:" + docs[0]]
+    emails = view.pane_for(m, "docs", "kind:email")["sequence"]
+    assert 0 < len(emails) < len(docs)                      # the attachments aren't emails
+    assert len(view.pane_for(m, "docs", "all")["sequence"]) == len(docs)
+    assert view.pane_for(m, "search", "Okafor")["sequence"]
+    # nothing outside the work product, and only the filters the overview uses
+    for what, ref in [("page", "matter.toml"), ("page", "workspace/../matter.toml"), ("list", "/etc/passwd"),
+                      ("list", "workspace/lists/none.list.jsonl"), ("docs", "date:2026"), ("docs", "kind:a b"), ("x", "y")]:
+        with pytest.raises(view.OpenError):
+            view.pane_for(m, what, ref)
