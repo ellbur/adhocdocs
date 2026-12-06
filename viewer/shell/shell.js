@@ -255,6 +255,66 @@ function addHistory(loc, source) {
   post({ type: "history", entry });         // the host keeps every window's, for `view history`
 }
 
+// -- "this" (#114) ------------------------------------------------------------------------------
+// What the user means by "this": the narrowest thing selected in the focused pane, then what is
+// around it, layer by layer outward (the paragraph, the page or document, where it came from,
+// the window), like a zipper on the whole window opened at the selection. `view this` gives it
+// to Claude, and the host adds what only it can work out: where selected text is in a page's
+// source, so "edit this" needs no searching (src/adhocdocs/this.py). Each pane says its own
+// layers (thisLayers); the window is the last.
+const clip = (s, n) => { s = String(s ?? ""); return s.length > n ? s.slice(0, n - 1) + "…" : s; };
+const paneName = (p) => (p.title?.() || $(".pane-title", p.head)?.textContent || p.kind);
+function thisOf() {
+  const p = focusedPane();
+  const layers = p ? (p.thisLayers?.() || [{ what: p.kind, pane: p.id, title: paneName(p) }]) : [];
+  const all = [...layers, windowLayer(p)];
+  return { pane: p?.id ?? null, this: all[0], around: all.slice(1) };
+}
+function windowLayer(p) {
+  return { what: "window", window: adhoc.window, ...(adhoc.facet ? { facet: adhoc.facet } : {}),
+    others: adhoc.panes.filter((q) => q !== p).map((q) => ({ pane: q.id, kind: q.kind, title: paneName(q),
+      ...(q.source ? { source: q.source } : {}), ...(q.link && q.link === p?.id ? { previews_into_this: true } : {}) })) };
+}
+// The nearest heading before a node in its document: which part of a page it is in.
+function headingBefore(node) {
+  let last = null;
+  for (const h of node.ownerDocument.querySelectorAll("h1, h2, h3, h4")) {
+    if (h === node || h.contains(node)) break;
+    if (h.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING) last = h; else break;
+  }
+  return last ? last.textContent.trim() : null;
+}
+// The status line names "this" when something is selected, so asking Claude about it is the
+// obvious next step, without copying anything.
+function statusSoon() { clearTimeout(adhoc.statusTimer); adhoc.statusTimer = setTimeout(renderStatus, 60); }
+function renderStatus() {
+  const bar = $("#status");
+  if (!bar) return;
+  let t = null;
+  try { t = thisOf().this; } catch { t = null; }
+  const label = t && thisLabel(t);
+  bar.replaceChildren(...(label ? [el("span", {}, "This: "), el("b", {}, label), el("span", { class: "hint" }, " · ask Claude about “this”")] : []));
+  bar.title = label ? "Claude sees what you selected and what is around it (view this)" : "";
+}
+function thisLabel(t) {
+  const ent = t.entity?.known?.[0]?.name || t.entity?.suggested?.name;
+  switch (t.what) {
+    case "text": return `“${clip(t.text.replace(/\s+/g, " "), 70)}”`;
+    case "quotation": return `the quotation “${clip(t.text.replace(/\s+/g, " "), 60)}”`;
+    case "selection": return ent || (t.date ? t.date.text || t.date.date || "the date" : t.text ? `“${clip(t.text.replace(/\s+/g, " "), 70)}”` : "the selection");
+    case "marks": return plural(t.marks.length, "marked place");
+    case "rows": return plural(t.of || t.rows.length, "selected row");
+    case "row": return `row ${t.position}: ${clip(t.text, 60)}`;
+    case "room": return `${t.title || t.room}${t.kind && t.kind !== "lobby" ? ` (${t.kind})` : ""}, on the map`;
+    case "cell": return `the “…” of ${t.room}`;
+    case "date": return `${t.date}, on the map`;
+    default: return null;
+  }
+}
+document.addEventListener("selectionchange", statusSoon);
+document.addEventListener("mouseup", statusSoon, true);
+document.addEventListener("keyup", statusSoon, true);
+
 function snapshot() {
   return {
     running: true, focused: adhoc.focused, facet: adhoc.facet,
@@ -475,6 +535,7 @@ function reveal(id, render = true) {
 }
 function focus(id) {
   if (!pane(id) || !reveal(id, false)) return;
+  statusSoon();
   adhoc.focused = id;
   adhoc.focusStack = [...adhoc.focusStack.filter((x) => x !== id), id];
   renderTabs();
@@ -722,6 +783,31 @@ class DocumentPane {
       entities: this.ents ? { known: this.ents.known.length, suggested: this.ents.suggested.length, display: adhoc.entityMode } : null,
       open_ms: this.timings || [],
     };
+  }
+
+  // "this" (#114): the selection (or the marks), then the document, then the pane it was opened from
+  thisLayers() {
+    const meta = this.info?.meta || {};
+    const doc = { what: "document", pane: this.id, doc: this.info?.doc ?? null, name: meta.name ?? null, kind: meta.kind ?? null,
+      ...(meta.custodian ? { custodian: meta.custodian } : {}), ...(this.info?.dated?.date ? { date: this.info.dated.date } : {}),
+      mode: this.mode, ...(this.sequence ? { sequence: { position: this.sequence.position + 1, length: this.sequence.items.length } } : {}) };
+    const from = adhoc.panes.find((q) => q.link === this.id);
+    const came = from ? [{ what: "opened from", pane: from.id, kind: from.kind, title: paneName(from), ...(from.source ? { file: from.source } : {}),
+      ...(from.cursor >= 0 ? { row: from.cursor + 1 } : {}) }] : [];
+    // opened by clicking a quotation in a page: that quotation is "this", the document around it
+    const q = adhoc.lastQuote, d = this.info?.doc, page = q && pane(q.pane);
+    if (!this.selection && page && d && q.loc.includes(d.slice(7, 19))) {
+      return [{ what: "quotation", ref: q.ref, loc: q.loc, text: q.text, ...(page.source ? { source: page.source } : {}) }, doc,
+              { what: "quoted in", pane: page.id, kind: page.kind, title: paneName(page), ...(page.source ? { file: page.source } : {}) }];
+    }
+    if (this.selection) {
+      const s = this.root.ownerDocument.getSelection();
+      const text = s && !s.isCollapsed && this.root.contains(s.anchorNode) ? s.toString() : "";
+      const entity = this.selectionEntity(), date = this.selectionDate();
+      return [{ what: "selection", loc: this.selection, ...(text ? { text: clip(text, 600) } : {}), ...(entity ? { entity } : {}), ...(date ? { date } : {}) }, doc, ...came];
+    }
+    if (this.marks?.length) return [{ what: "marks", marks: this.marks }, doc, ...came];
+    return [doc, ...came];
   }
 
   async open(locIn, opts = {}) {
@@ -2231,6 +2317,49 @@ class WebPane {
       length: this.items().length, form: this.form, sequence: this.sequence ? { length: this.sequence.length } : null,
       ...(this.rooms ? { explore: this.exploreState() } : {}) };
   }
+  // "this" (#114): selected text (or a quotation) in a page, a list's rows, or a map's room
+  thisLayers() {
+    const pane = { what: this.rooms ? "map" : this.kind, pane: this.id, title: this.title(), ...(this.source ? { source: this.source } : {}) };
+    if (this.rooms) return this.roomLayers(pane);
+    const d = this.doc(), s = d?.getSelection();
+    if (s && !s.isCollapsed && s.rangeCount) {
+      const r = s.getRangeAt(0);
+      const at = r.startContainer.nodeType === 3 ? r.startContainer.parentElement : r.startContainer;
+      const q = at?.closest("[data-ref]");
+      const block = at?.closest("p, li, h1, h2, h3, h4, h5, h6, td, th, blockquote, pre, dd, dt, figcaption") || d.body;
+      const before = d.createRange(), after = d.createRange();
+      before.setStart(block, 0); before.setEnd(r.startContainer, r.startOffset);
+      after.setStart(r.endContainer, r.endOffset); after.setEnd(block, block.childNodes.length);
+      const text = s.toString(), under = headingBefore(block);
+      const sel = q ? { what: "quotation", ref: q.dataset.ref, loc: q.querySelector("a[href^='loc:']")?.getAttribute("href").slice(4) ?? null, text: clip(text, 600) }
+        : { what: "text", text: clip(text, 4000), before: before.toString().slice(-80), after: after.toString().slice(0, 80) };
+      return [sel, { what: "block", text: clip(block.textContent.trim().replace(/\s+/g, " "), 600), ...(under ? { under } : {}) }, pane];
+    }
+    const rows = this.items();
+    const rowText = (r) => clip((r?.children.length ? [...r.children].map((c) => c.textContent.trim()).filter(Boolean).join(" · ")
+                                                  : r?.textContent || "").trim().replace(/\s+/g, " "), 300);
+    if (this.selected.length) {
+      return [{ what: "rows", rows: this.selected.slice(0, 50).map((loc) => ({ loc, text: rowText(rows.find((r) => r.dataset.locator === loc)) })),
+                ...(this.selected.length > 50 ? { of: this.selected.length } : {}) }, { ...pane, length: rows.length }];
+    }
+    if (this.cursor >= 0 && rows[this.cursor]) {
+      return [{ what: "row", position: this.cursor + 1, loc: rows[this.cursor].dataset.locator, text: rowText(rows[this.cursor]) }, { ...pane, length: rows.length }];
+    }
+    return [pane];
+  }
+  // a map: what is selected in the room (a cell's "…", a date), the room, its exits, the map
+  roomLayers(pane) {
+    const x = this.exploreState();
+    const sec = this.room && this.roomSection(this.room);
+    const room = { what: "room", map: x.map, room: x.room, title: x.title, kind: x.kind, ref: x.ref, explored: x.explored };
+    const exits = sec ? [...new Map([...sec.querySelectorAll('a.gn[href^="#room-"]')]
+      .map((a) => [a.getAttribute("href").slice(6), clip(a.textContent.trim().replace(/\s+/g, " "), 80)])).entries()] : [];
+    const near = { what: "exits", rooms: exits.slice(0, 15).map(([id, title]) => ({ room: id, title })), ...(exits.length > 15 ? { of: exits.length } : {}) };
+    const map = { ...pane, map: x.map, path: x.path.slice(-10), ...(x.new.length ? { new: x.new } : {}) };
+    if (x.more) return [{ what: "cell", more: x.more, room: x.room }, room, near, map];
+    if (x.date) return [{ what: "date", ...x.date, room: x.room }, room, near, map];
+    return [room, near, map];
+  }
   doc() { return this.frame.contentDocument; }
   // the rows to move through: in a map, only the room shown
   items() {
@@ -2743,10 +2872,16 @@ class WebPane {
     if (!d || !d.body) return;
     d.addEventListener("keydown", onKey);
     d.addEventListener("mousedown", () => focus(this.id), true);
+    for (const ev of ["selectionchange", "mouseup", "keyup"]) d.addEventListener(ev, statusSoon, ev !== "selectionchange");
     d.addEventListener("click", (ev) => {
       const a = ev.target.closest("a[href]");
       if (a && a.getAttribute("href").startsWith("loc:")) {
         ev.preventDefault();
+        // a quotation clicked in a page: "this", for the document it opens (#114); text inside a link
+        // can't be drag-selected, so the click is how a quotation is picked
+        const q = a.closest("[data-ref]");
+        adhoc.lastQuote = q ? { pane: this.id, ref: q.dataset.ref, loc: a.getAttribute("href").slice(4),
+                                text: clip(q.textContent.trim().replace(/\s+/g, " "), 600) } : null;
         openFromPane(this, a.getAttribute("href").slice(4), true, false, a.dataset.mode);
         return;
       }
@@ -2943,6 +3078,7 @@ class HomePane {
   }
   title() { return "Overview"; }
   state() { return { id: this.id, kind: "home", selection: [] }; }
+  thisLayers() { return [{ what: "overview", pane: this.id }]; }
   spec() { return { kind: "home", id: this.id }; }
   items() { return []; }
   move() {}
@@ -4128,12 +4264,14 @@ const commands = {
       const p = pane(c.update);
       if (!p || ["document", "home", "files"].includes(p.kind)) throw new Error("no web pane " + c.update);
       p.sequence = c.sequence || null;
+      if (c.source) p.source = c.source;
       if (c.title) { p._title = c.title; $(".pane-title", p.head).textContent = c.title; }
       p.load(c.content);
       return { pane: p.id };
     }
     const p = addPane(new WebPane(newPaneId(), c.kind || "custom", c.content, c.title), true);
     p.sequence = c.sequence || null;
+    p.source = c.source || null;          // the file it was drawn from (a page's .md, a list's .jsonl), for "this"
     if (c.preview_new) {
       const d = addPane(new DocumentPane(newPaneId()), false, { beside: p.id });
       p.link = d.id;
@@ -4193,6 +4331,7 @@ const commands = {
     adhoc.tile = c.layout === "tabs" || c.layout === "single" ? null : c.layout; renderTabs(); return {};
   },
   async state() { return snapshot(); },
+  async this() { return thisOf(); },
   // Where something is on screen, for scripted screenshots (tools/screenshots); the host
   // answers it only when started with --test-hooks. By {selector}, {text} (the smallest
   // stretch of text containing it, inside the selector's matches if both), or both;
