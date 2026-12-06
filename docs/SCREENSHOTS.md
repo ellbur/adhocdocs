@@ -19,7 +19,10 @@ only when what it shows has changed.
 
 On Ubuntu 24.04, with the packages [VIEWER.md](VIEWER.md#checking-it-without-a-screen)
 lists for checking the viewer without a screen, plus `tesseract-ocr`,
-`tesseract-ocr-eng`, `jq`, `fonts-dejavu-core` and `fonts-liberation`:
+`tesseract-ocr-eng`, `jq`, `fonts-dejavu-core` and `fonts-liberation`
+(elsewhere, their equivalents: on Arch Linux, `xdotool`, `ttf-dejavu` and
+`ttf-liberation`, which [`fonts.conf`](../tools/screenshots/fonts.conf)
+also finds):
 
 ```sh
 cd viewer && cargo build --release && cd ..
@@ -114,8 +117,10 @@ it so:
   the machine has.
 - **Each shot starts from nothing:** a new viewer with an empty home
   directory, so nothing in one shot's local storage (a theme, a setting)
-  carries over to the next. The pointer is parked in the bottom right
-  corner, where hovering changes nothing.
+  carries over to the next, and what a shot adds to the matter's workspace
+  (an explore map) is taken away after it, so the next shot and the
+  scenarios replayed on the same matter don't see it. The pointer is
+  parked in the bottom right corner, where hovering changes nothing.
 - **It waits for the screen, not for a time:** after each step, until the
   screen has stopped changing; and before the picture, it makes the web
   view paint everything once more (by resizing its window a pixel and

@@ -296,7 +296,6 @@ function renderStatus() {
   try { t = thisOf().this; } catch { t = null; }
   const label = t && thisLabel(t);
   bar.replaceChildren(...(label ? [el("span", {}, "This: "), el("b", {}, label), el("span", { class: "hint" }, " · ask Claude about “this”")] : []));
-  bar.title = label ? "Claude sees what you selected and what is around it (view this)" : "";
 }
 function thisLabel(t) {
   const ent = t.entity?.known?.[0]?.name || t.entity?.suggested?.name;

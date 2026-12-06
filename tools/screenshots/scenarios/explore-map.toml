@@ -1,0 +1,51 @@
+# Explore maps (docs/EXPLORE.md): Claude opens a map of a few places to start,
+# the user walks in room by room, and "explore this" has Claude add what is
+# worth seeing where they stand.
+caption = "An explore map: Claude starts it with a few documents, you walk in room by room, and \"explore this\" grows it where you stand."
+
+[screen]
+size = [1600, 1000]
+
+[pace]
+think = 1.2
+cps = 180
+typing_ms = 45
+
+[[step]]
+prompt = "Give me a map of the missing pallet dispute that I can explore."
+
+[[step]]
+pause = 1.2
+
+[[step]]
+click = { selector = ".gn", text = "Proof of delivery" }
+
+[[step]]
+pause = 2.0
+
+[[step]]
+shot = "room"
+caption = "A document's room: its people, replies and attachment around it, and the email beside the map."
+
+# the carrier's record it attached, signed "TK"
+[[step]]
+click = { selector = ".gn", text = "pod-TCF-889104" }
+
+[[step]]
+pause = 2.2
+
+[[step]]
+prompt = "Explore this: who actually signed for the pallet as TK?"
+
+[[step]]
+shot = "explored"
+caption = "After \"explore this\": Claude joined the receiving report and added the Dock 4 camera notes, marked new."
+
+[[step]]
+pause = 1.0
+
+[[step]]
+click = { selector = ".gn", text = "Dock 4 camera review" }
+
+[[step]]
+pause = 2.5
