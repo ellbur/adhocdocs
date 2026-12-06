@@ -634,9 +634,6 @@ ul.rows.files-rows .row .main { white-space: normal; overflow: visible; }
   border-radius: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; box-sizing: border-box; }
 .gel.r { transform: translateX(-100%); }
 .gel.c { transform: translateX(-50%); }
-.gstub { position: absolute; font-size: 13px; font-weight: 700; line-height: 8px; height: 16px; padding: 0 5px; box-sizing: border-box;
-  color: var(--ink); border: 1px dashed var(--muted); border-radius: 8px; background: var(--pane); cursor: help; }
-.gstub.r { transform: translateX(-100%); }
 .gn { position: absolute; box-sizing: border-box; padding: 3px 9px; display: flex; flex-direction: column; justify-content: center;
   background: var(--gnode); color: var(--ink); text-decoration: none; border: 1px solid var(--line); border-radius: 6px;
   box-shadow: 0 1px 3px rgba(0, 0, 0, .14); overflow: hidden; }
@@ -658,6 +655,11 @@ a.gn.ex-from { outline: 2px dotted var(--muted); outline-offset: 2px; }
 a.gn.ex-from .gt::before { content: "◀ "; color: var(--accent); }
 .gn.gmore { border-style: dashed; box-shadow: none; align-items: center; color: var(--muted); background: transparent; }
 .gn.gmore .gt { font-weight: 500; font-size: 12px; }
+/* "…": more of the cell, not on the map yet; selected, it is what "this" means */
+.gn.gask { border-style: dashed; box-shadow: none; align-items: center; background: transparent; color: var(--muted); cursor: pointer; }
+.gn.gask .gt { font-size: 18px; font-weight: 700; line-height: 1; letter-spacing: 1px; }
+a.gn.gask:hover { color: var(--accent); }
+a.gn.gask.ex-sel { border: 2px solid var(--accent); background: var(--accent-soft); color: var(--accent); }
 /* the room the user is in: unmistakably the focus */
 .gn.gc { justify-content: flex-start; padding: 6px 11px; border: 2.5px solid var(--accent); background: var(--pane);
   box-shadow: 0 0 0 4px var(--accent-soft), 0 4px 14px rgba(0, 0, 0, .22); cursor: pointer; z-index: 2; }
@@ -682,4 +684,5 @@ a.gn.ex-from .gt::before { content: "◀ "; color: var(--accent); }
 /* a faint line at the foot of the pane: how to go further from here */
 .ex-status { position: fixed; left: 0; right: 0; bottom: 0; padding: 4px 12px; font-size: 11.5px; color: var(--muted);
   background: var(--pane); border-top: 1px solid var(--line); opacity: .8; text-align: center; }
+.ex-status.on { color: var(--accent); opacity: 1; }
 .ex { padding-bottom: 32px; }

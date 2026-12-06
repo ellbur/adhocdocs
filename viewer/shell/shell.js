@@ -2232,6 +2232,7 @@ class WebPane {
     if (push && this.room && this.room !== id) this.roomBack.push(this.room);
     if (this.room && this.room !== id) this.roomFrom = this.room;
     if (this.room !== id) { this.roomPath.push(id); if (this.roomPath.length > 200) this.roomPath.shift(); }
+    if (this.room !== id) this.roomMore = null;     // a selected "…" belongs to the room it was in
     this.room = id;
     this.roomsSeen.add(id);
     this.roomsNew.delete(id);
@@ -2294,12 +2295,21 @@ class WebPane {
       a.classList.toggle("ex-new", fresh.includes(a.getAttribute("href").slice(6)));
     // what's new *here*: new rooms elsewhere on the map wait until the user is next to them
     const here = new Set([...sec.querySelectorAll("a.gn.ex-new")].map((a) => a.getAttribute("href")));
+    // a selected "…": "this" is more of its cell, and the status line says so
+    for (const a of sec.querySelectorAll("a.gask")) a.classList.toggle("ex-sel", this.roomMore === a.dataset.more);
+    const st = $(".ex-status", sec);
+    if (st) {
+      st.dataset.plain ??= st.textContent;
+      st.textContent = this.roomMore ? `Ask Claude about this to find more ${this.roomMore}` : st.dataset.plain;
+      st.classList.toggle("on", !!this.roomMore);
+    }
     const nw = $("[data-room-new]", sec);
     if (nw) nw.textContent = here.size ? `✦ ${here.size} new here` : "";
   }
   exploreState() {
     const sec = this.room && this.roomSection(this.room);
     return { map: this.rooms.dataset.map, room: sec?.dataset.of || this.room, ...(sec?.dataset.of ? { showing: this.room } : {}),
+             ...(this.roomMore ? { more: this.roomMore } : {}),
              title: sec?.dataset.title, kind: sec?.dataset.kind, ref: sec?.dataset.ref, explored: sec?.dataset.explored === "1",
              path: this.roomPath.slice(-30), back: this.roomBack.slice(-10),
              new: [...this.roomsNew].filter((x) => !this.roomsSeen.has(x)) };
@@ -2321,6 +2331,14 @@ class WebPane {
       // a suggestion to copy for Claude (the viewer never prompts Claude itself)
       const ask = ev.target.closest("[data-ask]");
       if (ask) { ev.preventDefault(); askClaude(ask.dataset.ask); return; }
+      // a cell's "…": select it (or unselect), so "this" is more of that cell
+      if (a && this.rooms && a.classList.contains("gask")) {
+        ev.preventDefault();
+        this.roomMore = this.roomMore === a.dataset.more ? null : a.dataset.more;
+        this.drawRoomChrome(this.roomSection(this.room));
+        changed();
+        return;
+      }
       const gc = this.rooms && ev.target.closest(".gc");
       // the room's whole title and note; for a document, the document again too
       if (gc) { gc.classList.toggle("open"); this.openRoomDoc(gc.closest("section[data-room]")); return; }

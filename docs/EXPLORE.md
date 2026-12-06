@@ -68,6 +68,12 @@ Each room is drawn as a small graph on a grid of labelled cells:
 - **Where the user came from** stays visible as a neighbour, marked ◀ with
   a dotted outline. Two steps on, it is out of sight like anything else.
 - **A dashed node** hasn't been explored yet. Entering it shows what it is.
+- **A "…" node** in a cell stands for more of that cell than the map has:
+  the room isn't explored yet (nothing has been looked for), or the matter
+  had more than were taken. Click it to select it, and "explore this" means
+  *more of these here*: `view explore state` reports it under `this`, and
+  `view explore more NAME ROOM documents` takes the next ones. Questions
+  have no "…": they are Claude's to think of.
 - **A faint line at the foot** says how to go further: ask Claude about
   *this*. There is no button to copy a prompt: *this* is the room.
 - **A document's room** opens the document in the pane beside the map (or
@@ -85,10 +91,10 @@ where they stand, not on how big the map is:
 - **Only the room's own neighbours** are nodes, at most four on each side
   and two above and below. More become one "+N more" node that opens the
   whole cell as a grid.
-- **Rooms two steps away** are not drawn. A neighbour with more beyond it
-  has a short dashed stub ending in "…" (its tooltip gives the count).
-- **No edges between neighbours**, and nothing about the rest of the map:
-  the stubs are what say the graph goes on.
+- **Rooms two steps away** are not drawn, and there are no edges between
+  neighbours. Stepping to a neighbour shows its own.
+- **What isn't on the map yet** is one "…" per cell at most, never a count
+  of rooms.
 - **The path** shows the last four steps, with the earlier ones as "…".
 - **Order:** rooms Claude explored or described come first, then exits
   that touch the map already, then the matter's own order.
@@ -135,6 +141,7 @@ The pieces:
   view explore new NAME A B C --title "…" --note "…" --about A "…"
   view explore state NAME                    where the user is: the room, its exits, the path
   view explore add NAME REF --from ROOM --rel "…" --note "…" [--no-graph]
+  view explore more NAME ROOM CELL           the next people, documents or topics from the matter
   view explore join NAME ROOM ROOM --rel "…"
   view explore go NAME ROOM                  take the user there (when they ask)
   view explore show NAME | ls

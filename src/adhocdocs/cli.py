@@ -2916,7 +2916,7 @@ def view(argv=None):
     s = sub.add_parser("explore", help="a map the user explores room by room, and you add rooms to where they ask "
                                        "(docs/EXPLORE.md): new, add, join, show, state, ls",
                        description=EXPLORE_HELP, formatter_class=argparse.RawDescriptionHelpFormatter)
-    s.add_argument("action", choices=["new", "add", "join", "go", "show", "state", "ls"])
+    s.add_argument("action", choices=["new", "add", "join", "more", "go", "show", "state", "ls"])
     s.add_argument("map", nargs="?", help="the map's name (a file explore/NAME.map.jsonl in the workspace)")
     s.add_argument("refs", nargs="*", help="new: the anchors; add: the room; join: the two rooms")
     s.add_argument("--from", dest="from_", metavar="ROOM", help="add: the room it is an exit of (where the user is)")
@@ -3128,6 +3128,10 @@ the map in the viewer, one room at a time. Don't map everything up front:
         REF is an entity, a document, an email address, issue:NAME,
         search:QUERY, list:FILE or question:TEXT. Its exits are filled from
         the matter unless --no-graph. Describe what you found in --note
+  view explore more NAME ROOM CELL
+        the next rooms of one cell (people, documents, topics) from the
+        matter: what "this" means when the user selected a cell's "…"
+        (state says so, under "this"). Explores ROOM if it isn't yet
   view explore join NAME ROOM ROOM --rel "…"     an exit you found between two rooms
   view explore go NAME ROOM                       take the user there, when they ask you to
   view explore show NAME | ls
@@ -3162,6 +3166,10 @@ def _explore(m, a):
         if len(a.refs) != 2:
             raise ValueError("view explore join NAME ROOM ROOM")
         result = ex.join(m, a.map, a.refs[0], a.refs[1], a.rel, by)
+    elif a.action == "more":
+        if len(a.refs) != 2:
+            raise ValueError("view explore more NAME ROOM CELL (people, documents or topics)")
+        result = ex.more(m, a.map, a.refs[0], a.refs[1], by=by)
     elif a.action == "go":
         if len(a.refs) != 1:
             raise ValueError("view explore go NAME ROOM")

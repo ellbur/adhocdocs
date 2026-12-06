@@ -39,6 +39,7 @@ from .matter import Matter
 
 KINDS = ("lobby", "entity", "person", "doc", "issue", "search", "list", "question")
 EXITS_FILLED = 24       # exits taken from the matter for one room; Claude can add more
+MATTER_MAX = 200        # a search's or list's documents looked at, at most
 
 
 class ExploreError(ValueError):
@@ -213,8 +214,7 @@ def describe(ctx: Ctx, ref: str, title: str | None = None) -> dict:
 
 
 def neighbours(ctx: Ctx, room: dict, rooms: dict | None = None) -> list[tuple[str, str]]:
-    """What the matter records next to a room, as (ref, relation), at most
-    EXITS_FILLED: what touches the rooms already on the map first (an email
+    """What the matter records next to a room, as (ref, relation): what touches the rooms already on the map first (an email
     between two people on it before one about the coffee machine), then in
     the order the matter gives (strongest, or newest)."""
     m, kind, ref = ctx.m, room["kind"], room["ref"]
@@ -300,12 +300,12 @@ def neighbours(ctx: Ctx, room: dict, rooms: dict | None = None) -> list[tuple[st
         s = Searcher(m, Options(by="doc"))
         _, items = s.finish(*s.keyword(ref.removeprefix("search:")))
         from . import locators
-        for it in items[:15]:
+        for it in items[:MATTER_MAX]:
             out.append(("doc:" + locators.parse(it["loc"])["doc"], "found"))
     elif kind == "list":
         from . import lists, locators
         _, items = lists.read(Path(m.workspace) / ref.removeprefix("list:"))
-        for it in items[:15]:
+        for it in items[:MATTER_MAX]:
             loc = it["loc"] if isinstance(it["loc"], str) else locators.format(it["loc"])
             out.append(("doc:" + locators.parse(loc)["doc"], (it.get("fields") or {}).get("why") or "in the list"))
     seen, uniq = set(), []
@@ -325,7 +325,7 @@ def neighbours(ctx: Ctx, room: dict, rooms: dict | None = None) -> list[tuple[st
                              if "person:" + a.lower() in on_map and "person:" + a.lower() != ref)
             return -score
         uniq.sort(key=touches)          # stable: ties keep the matter's order
-    return uniq[:EXITS_FILLED]
+    return uniq
 
 
 # -- changing a map ---------------------------------------------------------------------------
@@ -368,18 +368,82 @@ def room_for(ctx: Ctx, rooms: dict, ref: str, title: str | None = None) -> dict:
     return r
 
 
-def fill(ctx: Ctx, rooms: dict, room: dict) -> int:
-    """Join a room to what the matter records next to it (unexplored rooms
-    where the map has none yet); how many exits that added."""
-    before = len(room["exits"])
-    for ref, rel in neighbours(ctx, room, rooms):
+def _kind_of(ref: str) -> str:
+    k = ref.split(":", 1)[0]
+    return k if k in KINDS else "entity"
+
+
+def _cell_of(ref: str) -> str:
+    return SIDE.get(_kind_of(ref), "top")
+
+
+def _joined(rooms: dict, room: dict) -> set[str]:
+    """The refs a room already has exits to, either way."""
+    rid = room["room"]
+    out = {rooms[x["to"]]["ref"] for x in room["exits"] if x["to"] in rooms}
+    out |= {r["ref"] for r in rooms.values() if any(x["to"] == rid for x in r["exits"])}
+    return out
+
+
+def _take(ctx: Ctx, rooms: dict, room: dict, cands: list[tuple[str, str]], limit: int) -> int:
+    """Join the first ``limit`` candidates the room isn't joined to yet, and
+    record in room["more"] how many of each cell's are left in the matter."""
+    have = _joined(rooms, room) | {room["ref"]}
+    left = [c for c in cands if c[0] not in have]
+    added = 0
+    rest: dict[str, int] = {}
+    for ref, rel in left:
+        if added >= limit:
+            rest[_cell_of(ref)] = rest.get(_cell_of(ref), 0) + 1
+            continue
         try:
             other = room_for(ctx, rooms, ref)
         except (ExploreError, KeyError):
             continue
         _join(room, other, rel, "matter")
+        added += 1
+    room["more"] = rest
+    return added
+
+
+def fill(ctx: Ctx, rooms: dict, room: dict) -> int:
+    """Join a room to what the matter records next to it (unexplored rooms
+    where the map has none yet), at most EXITS_FILLED; how many exits that
+    added. What didn't fit is counted, per cell, in room["more"]."""
+    n = _take(ctx, rooms, room, neighbours(ctx, room, rooms), EXITS_FILLED)
     room["explored"] = True
-    return len(room["exits"]) - before
+    return n
+
+
+CELLS = {"people": "left", "documents": "right", "topics": "top", "questions": "bottom"}
+
+
+def more(m: Matter, name: str, room: str, cell: str, limit: int = 12, by: str = "claude") -> dict:
+    """The next of one cell's rooms from the matter (what the user's "…" in
+    that cell asks for); a room not explored yet is explored."""
+    header, rooms = load(m, name)
+    r = find(rooms, room)
+    if r is None:
+        raise ExploreError(f"no room {room!r} in map {name}")
+    side = CELLS.get(cell.lower(), cell.lower())
+    if side not in SIDE_MAX:
+        raise ExploreError(f"no cell {cell!r}: one of {', '.join(CELLS)}")
+    ctx = Ctx(m, by)
+    before = set(rooms)
+    if not r["explored"]:
+        added = fill(ctx, rooms, r)
+    else:
+        cands = [c for c in neighbours(ctx, r, rooms) if _cell_of(c[0]) == side]
+        others = dict(r.get("more") or {})
+        added = _take(ctx, rooms, r, cands, limit)
+        r["more"] = {**{k: v for k, v in others.items() if k != side}, **r["more"]}
+    save(m, name, header, rooms)
+    left = (r.get("more") or {}).get(side, 0)
+    return {"room": r["room"], "cell": cell, "exits_added": added, "new_rooms": sorted(set(rooms) - before),
+            "left_in_matter": left,
+            **({} if added or side == "bottom" else
+               {"note": f"the matter records no more {cell} next to this room: find them yourself "
+                        "(a search, a read) and add them with view explore add --from"})}
 
 
 def new(m: Matter, name: str, anchors: list[str], title: str | None = None, note: str | None = None,
@@ -482,6 +546,15 @@ def summary(header: dict, rooms: dict, here: dict | None = None) -> dict:
                            "exits": [{"room": o, "title": rooms[o]["title"], "kind": rooms[o]["kind"], "rel": rel,
                                       "explored": rooms[o]["explored"]} for o, rel, _ in adj[rid]]}
         out["path"] = [{"room": p, "title": rooms[p]["title"]} for p in here.get("path", []) if p in rooms]
+        # the user selected a cell's "…": "this" is more of that cell, next to the room
+        if here.get("more") and rid in rooms:
+            side = CELLS.get(here["more"], "right")
+            left = (rooms[rid].get("more") or {}).get(side)
+            out["this"] = {"more": here["more"], "room": rid, "title": rooms[rid]["title"],
+                           "in_matter": left if rooms[rid]["explored"] else "not explored yet",
+                           "how": f"view explore more {header['map']} {rid} {here['more']}"
+                                  + ("" if side != "bottom" else
+                                     f"; or think of some: view explore add {header['map']} question:… --from {rid}")}
     return out
 
 
@@ -492,9 +565,10 @@ def summary(header: dict, rooms: dict, here: dict | None = None) -> dict:
 # questions below, each cell labelled, so the place says what a node is and its
 # words can be few. Each node is joined to the room and to nothing else, by
 # right-angled edges: out of the room to a trunk, along it, and into the node,
-# with the relation written where the edge meets the node. A node with more
-# beyond it has a dashed stub leading off ("+7 more"); a cell with more nodes
-# than fit ends in a "+N more" node that opens the whole cell.
+# with the relation a tag on the node's border. A cell with more nodes than
+# fit ends in a "+N more" node that opens the whole cell; a cell that could
+# hold more than the map has (the room isn't explored, or the matter had more
+# than were taken) ends in a "…" node the user can select, to ask for them.
 SIDE = {"person": "left", "entity": "left", "doc": "right", "search": "top", "list": "top", "issue": "top",
         "lobby": "top", "question": "bottom"}
 SIDE_MAX = {"left": 4, "right": 4, "top": 2, "bottom": 2}      # nodes drawn per cell; more are one "+N more" node
@@ -504,6 +578,10 @@ WT, WM = 150, 72                # a node above or below; a "+N more" node
 CW, CH = 212, 104               # the room
 GX, GY = 40, 34                 # between the room's column and a side's, between rows
 PAD, LBL, TRUNK = 26, 24, 20    # outside (for the "…" stubs), a cell's label, the trunk's distance from the room
+WA = 56                         # a "…" node: more of the cell, to ask Claude for
+# the cells a room not explored yet could fill from the matter (where its "…" go)
+UNEXPLORED = {"person": ("left", "right"), "entity": ("left", "right", "top"), "doc": ("left", "right", "top"),
+              "issue": ("left",), "search": ("right",), "list": ("right",)}
 MONTHS = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()
 
 
@@ -572,9 +650,13 @@ def _graph(rooms, adj, rid, exits):
             seen.setdefault((_label(rooms[o]), _short(rooms[o])), []).append(o)
     whose = {o: (rooms[o].get("sub") or "").split(" · ")[-1] for os_ in seen.values() if len(os_) > 1 for o in os_}
 
-    n = {k: len(shown[k]) + (1 if more[k] else 0) for k in sides}
+    # "…": what the map doesn't have yet. None: not looked for (the room isn't explored); N: the matter has N more
+    asks: dict[str, int | None] = ({k: None for k in UNEXPLORED.get(r["kind"], ())} if not r["explored"]
+                                   else {k: v for k, v in (r.get("more") or {}).items() if v and k in SIDE_MAX})
+    n = {k: len(shown[k]) + (1 if more[k] else 0) + (1 if k in asks else 0) for k in sides}
     stack = lambda k: n[k] * H + max(n[k] - 1, 0) * GAP
-    row_w = lambda k: len(shown[k]) * WT + (WM if more[k] else 0) + max(n[k] - 1, 0) * GAP
+    row_w = lambda k: (len(shown[k]) * WT + (WM if more[k] else 0) + (WA if k in asks else 0)
+                       + max(n[k] - 1, 0) * GAP)
     mid_h = max(CH, stack("left"), stack("right"))
     # the rows above and below may reach over the side columns: only the room sets the middle column's width
     col_w = CW
@@ -609,11 +691,13 @@ def _graph(rooms, adj, rid, exits):
         labels.append(f'<span class="gel {align}" style="left:{x}px;top:{y}px;max-width:{W - 24}px" '
                       f'title="{html.escape(text)}">{html.escape(text)}</span>')
 
-    def stub(n_beyond, x1, y1, x2, y2, tx, ty, align):
-        if n_beyond:
-            line(x1, y1, x2, y2, 1.4, True)
-            labels.append(f'<span class="gstub {align}" style="left:{tx}px;top:{ty}px" '
-                          f'title="{n_beyond} more room{"s" * (n_beyond != 1)} beyond this one">…</span>')
+
+    def ask_node(side, x, y):
+        name = CELL[side].lower()
+        tip = (f"{CELL[side]} not looked for yet" if asks[side] is None else f"{asks[side]} more {name} in the matter")
+        boxes.append(f'<a class="gn gask" href="#more-{side}" data-more="{name}" '
+                     f'title="{html.escape(tip)}: select this, then ask Claude about it" '
+                     f'style="left:{x}px;top:{y}px;width:{WA}px;height:{H}px"><span class="gt">…</span></a>')
 
     def more_node(side, x, y, w):
         boxes.append(_box("gn gmore", x, y, w, H, f'<span class="gt">+{more[side]} more</span>',
@@ -629,7 +713,7 @@ def _graph(rooms, adj, rid, exits):
         ends = [cmy]
         for i, (o, rel, _) in enumerate(shown[side]):
             ny = y0 + i * (H + GAP)
-            box, beyond = _node(rooms, adj, rid, o, rel, nx, ny, W, whose.get(o, ""))
+            box, _ = _node(rooms, adj, rid, o, rel, nx, ny, W, whose.get(o, ""))
             boxes.append(box)
             ey = ny + H // 2
             ends.append(ey)
@@ -637,15 +721,18 @@ def _graph(rooms, adj, rid, exits):
             line(near, ey, trunk, ey, _weight(rel))
             if rel:
                 label(rel, nx + W - 8 if side == "left" else nx + 8, ny - 7, "r" if side == "left" else "l")
-            if side == "left":
-                stub(beyond, nx, ey, nx - 10, ey, nx - 10, ey - 8, "r")
-            else:
-                stub(beyond, nx + W, ey, nx + W + 10, ey, nx + W + 10, ey - 8, "l")
+        k = len(shown[side])
         if more[side]:
-            my = y0 + len(shown[side]) * (H + GAP)
+            my = y0 + k * (H + GAP)
             more_node(side, nx, my, W)
             ends.append(my + H // 2)
             line(nx + W if side == "left" else nx, my + H // 2, trunk, my + H // 2, 1.4)
+            k += 1
+        if side in asks:
+            ay, ax = y0 + k * (H + GAP), (nx + W - WA if side == "left" else nx)
+            ask_node(side, ax, ay)
+            ends.append(ay + H // 2)
+            line(ax + WA if side == "left" else ax, ay + H // 2, trunk, ay + H // 2, 1.4, True)
         line(cx if side == "left" else cx + CW, cmy, trunk, cmy, 2.2)
         line(trunk, min(ends), trunk, max(ends), 2.2)
     for side in ("top", "bottom"):
@@ -653,14 +740,14 @@ def _graph(rooms, adj, rid, exits):
             continue
         ny = top_y if side == "top" else bottom_y
         x0 = center_col + (col_w - row_w(side)) // 2
-        # the label on the row's outer side, at its left; the "…" stubs keep to the right of each node
+        # the label on the row's outer side, at its left
         boxes.append(f'<span class="gcell" style="left:{x0}px;top:{ny - LBL + 4 if side == "top" else ny + H + 6}px">'
                      f'{CELL[side]}</span>')
         trunk = cy - TRUNK if side == "top" else cy + CH + TRUNK
         ends = [cmx]
         for i, (o, rel, _) in enumerate(shown[side]):
             nx = x0 + i * (WT + GAP)
-            box, beyond = _node(rooms, adj, rid, o, rel, nx, ny, WT, whose.get(o, ""))
+            box, _ = _node(rooms, adj, rid, o, rel, nx, ny, WT, whose.get(o, ""))
             boxes.append(box)
             ex = nx + WT // 2
             ends.append(ex)
@@ -668,16 +755,16 @@ def _graph(rooms, adj, rid, exits):
             line(ex, near, ex, trunk, _weight(rel))
             if rel:
                 label(rel, ex, near - 7, "c")
-            sx = nx + WT - 16
-            if side == "top":
-                stub(beyond, sx, ny, sx, ny - 8, sx - 11, ny - 8 - 16, "l")
-            else:
-                stub(beyond, sx, ny + H, sx, ny + H + 8, sx - 11, ny + H + 8, "l")
+        mx = x0 + len(shown[side]) * (WT + GAP)
         if more[side]:
-            mx = x0 + len(shown[side]) * (WT + GAP)
             more_node(side, mx, ny, WM)
             ends.append(mx + WM // 2)
             line(mx + WM // 2, ny + H if side == "top" else ny, mx + WM // 2, trunk, 1.4)
+            mx += WM + GAP
+        if side in asks:
+            ask_node(side, mx, ny)
+            ends.append(mx + WA // 2)
+            line(mx + WA // 2, ny + H if side == "top" else ny, mx + WA // 2, trunk, 1.4, True)
         line(cmx, cy if side == "top" else cy + CH, cmx, trunk, 2.2)
         line(min(ends), trunk, max(ends), trunk, 2.2)
 

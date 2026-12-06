@@ -122,11 +122,43 @@ def test_what_is_far_from_the_room_stays_folded(m, monkeypatch):
     assert f'data-of="{anchor["room"]}"' in rest and rest.count(" k-doc") == len(docs)
     # where the user came from stays a neighbour: the start is drawn like any other room
     assert any(rid == "lobby" for _, rid in nodes)
-    # from the lobby, the anchor's exits are two steps away: only a "…" stub off the anchor
+    # from the lobby, the anchor's exits are two steps away: not drawn at all
     lobby = room_html(doc, "lobby")
     assert re.findall(r'<a class="gn [^"]*" href="#room-([^"]+)"', lobby) == [anchor["room"]]
-    assert f'title="{len(anchor["exits"])} more rooms beyond this one">…<' in lobby
-    assert "elsewhere" not in lobby
+    assert "elsewhere" not in lobby and "gask" not in lobby
+
+
+def test_a_cells_dots_ask_for_more_of_it(m, monkeypatch):
+    ctx, senders = emails(m)
+    person = max(senders, key=lambda a: len(senders[a]["sent"]) + len(senders[a]["received"]))
+    monkeypatch.setattr(explore, "EXITS_FILLED", 2)
+    explore.new(m, "t", ["person:" + person])
+    _, rooms = explore.load(m, "t")
+    anchor = rooms[rooms["lobby"]["exits"][0]["to"]]
+    # the matter had more than were taken: counted per cell, and a "…" in that cell to select
+    left = anchor["more"]
+    assert left and sum(left.values()) > 0
+    here = room_html(html_of(m, "t"), anchor["room"])
+    for side in left:
+        assert f'href="#more-{side}" data-more="{explore.CELL[side].lower()}"' in here
+    # a room not explored yet has a "…" in each cell it could fill: nothing has been looked for
+    unexplored = next(rooms[x["to"]] for x in anchor["exits"] if not rooms[x["to"]]["explored"])
+    there = room_html(html_of(m, "t"), unexplored["room"])
+    assert there.count('class="gn gask"') == len(explore.UNEXPLORED[unexplored["kind"]])
+    # selected, it is what "this" means
+    side = next(iter(left))
+    cell = explore.CELL[side].lower()
+    s = explore.summary(*explore.load(m, "t"), {"room": anchor["room"], "more": cell})
+    assert s["this"]["more"] == cell and s["this"]["in_matter"] == left[side]
+    assert s["this"]["how"] == f"view explore more t {anchor['room']} {cell}"
+    # and `more` takes the next of that cell from the matter
+    r = explore.more(m, "t", anchor["room"], cell, limit=1)
+    assert r["exits_added"] == 1 and r["left_in_matter"] == left[side] - 1
+    _, rooms = explore.load(m, "t")
+    assert {k: v for k, v in rooms[anchor["room"]]["more"].items() if k != side} == \
+           {k: v for k, v in left.items() if k != side}
+    with pytest.raises(explore.ExploreError):
+        explore.more(m, "t", anchor["room"], "dates")
 
 
 def test_node_labels_are_short(m):
