@@ -246,3 +246,23 @@ def test_an_issues_timeline_waits_for_claude():
                       {"date": "2026-03-09", "what": "Bellwether says it never came", "by": "claude"}]
     here = room_html(page({"lobby": lobby, "i": issue}), "i")
     assert here.count('class="gtick claude"') == 2 and 'data-more="dates"' not in here
+
+
+def test_a_timeline_breaks_at_gaps_each_piece_its_own_scale():
+    from datetime import date, timedelta
+    march = [date(2026, 3, d) for d in (2, 3, 5, 9, 12, 13)]
+    old = [date(2019, 6, 1)]
+    X, spans, breaks = explore._scale(old + march, 0, 400)
+    # the years between are a break, not 2400 days of axis
+    assert len(spans) == 2 and len(breaks) == 1 and breaks[0][1] == (date(2026, 3, 2) - date(2019, 6, 1)).days
+    # the crowded piece gets most of the width, and its days spread over it
+    (_, _, a0, a1), (_, _, b0, b1) = spans
+    assert b1 - b0 > 3 * (a1 - a0)
+    assert X(date(2026, 3, 13)) - X(date(2026, 3, 2)) > 200
+    assert X(old[0]) < X(march[0]) < X(march[-1])
+    # evenly spread dates aren't cut up
+    weekly = [date(2026, 1, 1) + timedelta(days=7 * i) for i in range(20)]
+    assert len(explore._scale(weekly, 0, 400)[1]) == 1
+    # at most four pieces
+    scattered = [date(2000 + 3 * i, 1, 1) for i in range(8)] + march
+    assert len(explore._pieces(sorted(scattered))) <= explore.PIECES

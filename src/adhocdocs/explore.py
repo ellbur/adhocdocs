@@ -704,6 +704,56 @@ def _day_label(d, year=False) -> str:
     return f"{MONTHS[d.month - 1]} {d.day}" + (f", {d.year}" if year else "")
 
 
+GAP_MIN, PIECES, BRK = 14, 4, 22    # a break: a gap of at least 2 weeks, much wider than usual; pieces at most; its px
+
+
+def _pieces(days: list) -> list[list]:
+    """Sorted distinct days cut into runs at gaps much wider than the usual
+    spacing (at least GAP_MIN days, four times the median), at most PIECES
+    runs: the widest gaps are the cuts."""
+    gaps = sorted(((days[i + 1] - days[i]).days, i) for i in range(len(days) - 1))
+    if not gaps:
+        return [days]
+    usual = sorted(g for g, _ in gaps)[len(gaps) // 2] or 1
+    cuts = sorted(i for g, i in sorted(gaps, reverse=True)[:PIECES - 1] if g >= GAP_MIN and g > 4 * usual)
+    out, start = [], 0
+    for i in cuts:
+        out.append(days[start:i + 1])
+        start = i + 1
+    out.append(days[start:])
+    return out
+
+
+def _scale(days: list, L: float, R: float):
+    """A piecewise scale: each run of dates (between breaks) gets width for
+    how many days it has, and its own days-to-px. Returns X(day), the
+    pieces as (first, last, x0, x1), and the breaks as (x, days skipped)."""
+    pieces = _pieces(days)
+    room = R - L - BRK * (len(pieces) - 1)
+    weights = [len(p) + 1 for p in pieces]
+    spans, x = [], L
+    for p, wt in zip(pieces, weights):
+        w = room * wt / sum(weights)
+        spans.append((p[0], p[-1], x, x + w))
+        x += w + BRK
+    breaks = [(spans[i][3] + BRK / 2, (spans[i + 1][0] - spans[i][1]).days) for i in range(len(spans) - 1)]
+
+    def X(d):
+        for a, b, x0, x1 in spans:
+            if d <= b or (a, b, x0, x1) == spans[-1]:
+                if d < a:               # between pieces: at the break before this one
+                    return round(x0 - BRK / 2)
+                if a == b:
+                    return round((x0 + x1) / 2)
+                return round(x0 + (d - a).days / (b - a).days * (x1 - x0))
+        return round(R)
+    return X, spans, breaks
+
+
+def _gap(days: int) -> str:
+    return f"{days // 365} yr" if days >= 730 else f"{days // 30} mo" if days >= 60 else f"{days // 7} wk"
+
+
 def _timeline(r: dict, x0: int, y0: int, w: int, ask: bool) -> str:
     """The dates cell: the room's dates on a little timeline, not nodes. A
     tick for a day (taller for several), a bar for a range or a month; the
@@ -715,11 +765,16 @@ def _timeline(r: dict, x0: int, y0: int, w: int, ask: bool) -> str:
     right = w - (WA + 12 if ask else 0)
     if pts:
         lo, hi = min(sp[0] for _, sp in pts), max(sp[1] for _, sp in pts)
-        span = max((hi - lo).days, 6)
         L, R = 14, right - 14
-        X = lambda d: round(L + (d - lo).days / span * (R - L) if hi != lo else (L + R) / 2)
+        X, spans, breaks = _scale(sorted({x for _, sp in pts for x in sp}), L, R)
         ay = 34
-        out.append(f'<div class="gtl-axis" style="left:{L - 6}px;width:{R - L + 12}px;top:{ay}px"></div>')
+        # the axis, one stretch per piece, with a break between pieces saying how much was left out
+        for a, b, p0, p1 in spans:
+            out.append(f'<div class="gtl-axis" style="left:{round(p0) - 6}px;width:{round(p1 - p0) + 12}px;top:{ay}px"></div>')
+        for bx, skipped in breaks:
+            out.append(f'<span class="gtl-brk" style="left:{round(bx)}px;top:{ay - 7}px" '
+                       f'title="{skipped} days with nothing">⫽</span>'
+                       f'<span class="gtl-gap" style="left:{round(bx)}px;top:{ay - 21}px">{_gap(skipped)}</span>')
         days: dict = {}
         for d, (a, b) in pts:
             if a == b and len(d["date"]) == 10:
@@ -741,15 +796,23 @@ def _timeline(r: dict, x0: int, y0: int, w: int, ask: bool) -> str:
                        f'data-date="{a.isoformat()}" data-what="{html.escape(words[0])}" '
                        f'data-loc="{html.escape(first.get("loc") or "")}" title="{html.escape(tip)}" '
                        f'style="left:{X(a)}px;top:{ay - h}px;height:{h}px"></a>')
-        # few words: the ends, and the document's own date
+        # few words: the document's own date, each piece's ends (a break makes them needed), the gaps' lengths
         own = next((sp[0] for d, sp in pts if d.get("own")), None)
         placed = []
-        for d, cls in [(own, " own"), (lo, ""), (hi, "")]:
-            if d is None or any(abs(X(d) - p) < 46 for p in placed):
+        ends = [x for a, b, _, _ in spans for x in (a, b)]
+        # a year on the first label of the timeline, and wherever a piece starts in a new year
+        yeared = {spans[0][0]} | {spans[i][0] for i in range(1, len(spans)) if spans[i][0].year != spans[i - 1][1].year}
+        if own is not None and own.year != spans[0][0].year:
+            yeared.add(own)
+        for d, cls in [(own, " own")] + [(x, "") for x in ends]:
+            if d is None:
                 continue
-            placed.append(X(d))
-            out.append(f'<span class="gtl-l{cls}" style="left:{X(d)}px;top:{ay + 6}px">'
-                       f'{_day_label(d, year=(d == lo or lo.year != hi.year))}</span>')
+            text = _day_label(d, year=d in yeared)
+            half = 2.9 * len(text)                  # about half its width at 10px
+            if any(abs(X(d) - p) < half + ph + 6 for p, ph in placed):
+                continue
+            placed.append((X(d), half))
+            out.append(f'<span class="gtl-l{cls}" style="left:{X(d)}px;top:{ay + 6}px">{text}</span>')
     if ask:
         out.append(f'<a class="gn gask" href="#more-dates" data-more="dates" '
                    f'title="{"Dates not looked for yet" if not r["explored"] else "No dates yet"}: select this, then ask Claude about it" '

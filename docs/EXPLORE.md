@@ -77,7 +77,11 @@ Each room is drawn as a small graph on a grid of labelled cells:
 - **Dates** are a cell under everything else, drawn as a little timeline
   rather than nodes: for a document, its own date (the taller blue tick)
   and the dates written in it; a range or a month is a bar, and several
-  mentions of one day make a taller tick. Click one to see its words in
+  mentions of one day make a taller tick. The axis breaks (⫽, with how
+  long was left out) at gaps much wider than the usual spacing, into at
+  most four pieces, each with its own scale and a width for how many dates
+  it holds: a 2019 contract beside a week of March emails is a sliver, a
+  break, and the week spread out. Click one to see its words in
   the document beside the map; it is then *this*, and Claude is pointed at
   `analyze around DAY`. People have no timeline (their dates are their
   documents'). An issue's dates are Claude's to find (`view explore date`),
@@ -189,8 +193,7 @@ The pieces:
 
 - **Dates as rooms.** Dates are a cell of a document's or issue's room,
   not rooms of their own. A day with an event entity or a dated link might
-  become one. The timeline is linear, so one far-off date squeezes the
-  rest.
+  become one.
 - **Saving a walk as a page**: the visited rooms as a literate page, one
   section per room, with clusters (PAGES.md) for each room's documents.
 - **Several maps in one lobby.** Maps are cheap files (`view explore ls`),
