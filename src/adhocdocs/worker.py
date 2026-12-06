@@ -354,6 +354,7 @@ class Job:
         self.stop = False
         self.before = 0                            # found by earlier looks (run)
         self.spec = TASKS[self.task]
+        self.wkey = ex.work_key(self.task, self.date)  # where the room keeps this job's record
         self.near: dict[str, list] = {}            # near: the documents it may look at -> the date mentions in them
 
     # -- the room and what it is about -------------------------------------------------------
@@ -698,7 +699,7 @@ class Job:
                 if not dr.get("note"):
                     dr["note"], dr["by"] = self.finds[i], BY
                 added.append(dr["room"])
-            w = r.setdefault("work", {}).setdefault(self.task, {})
+            w = r.setdefault("work", {}).setdefault(self.wkey, {})
             w["found"] = self.before + len(self.finds)
             if self.date:
                 w.update(date=self.date, until=self.until or self.date)
@@ -751,13 +752,13 @@ class Job:
         intro = self.context()
         # looking again (#109): what was found before is on the map already, so this finds what's new;
         # the room's count is of every look
-        prev = ex.work_of(ex.find(ex.load(self.m, self.map)[1], self.room) or {}, self.task) or {}
+        prev = ex.work_of(ex.find(ex.load(self.m, self.map)[1], self.room) or {}, self.wkey) or {}
         same = self.task != "near" or (prev.get("date"), prev.get("until")) == (self.date, self.until or self.date)
         self.before = int(prev.get("found") or 0) if same else 0
         if self.before:
             intro += (f"\nAn agent looked before ({str(prev.get('at') or prev.get('since') or '')[:10]}) and found "
                       f"{self.before}: they are among the documents on the map. Look for what's new.")
-        ex.set_work(self.m, self.map, self.room, self.task, state="running", since=ex._now(), found=self.before,
+        ex.set_work(self.m, self.map, self.room, self.wkey, state="running", since=ex._now(), found=self.before,
                     model=self.model, **({"date": self.date, "until": self.until or self.date} if self.date else {}))
         emit(type="start", room=self.room, title=self.title, model=self.model)
         client = anthropic.Anthropic(api_key=key, max_retries=2, timeout=60)
@@ -803,7 +804,7 @@ class Job:
             raise
         finally:
             added = self.apply()
-            w = ex.set_work(self.m, self.map, self.room, self.task, state=state, at=ex._now(),
+            w = ex.set_work(self.m, self.map, self.room, self.wkey, state=state, at=ex._now(),
                             found=self.before + len(self.finds), found_last=len(self.finds), searched=self.searches, reads=self.reads,
                             summary=self.summary, cost_usd=round(self.cost(), 5), model=self.model)
             self.show()
