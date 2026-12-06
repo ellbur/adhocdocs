@@ -19,4 +19,5 @@ if ! xdpyinfo -display "$display" >/dev/null 2>&1; then
     until xdpyinfo -display "$display" >/dev/null 2>&1; do :; done
 fi
 annotate=$(cd "$here" && uv run python -c 'from adhocdocs.view import annotate_command; print(annotate_command())')
-DISPLAY=$display "$bin" --matter "$matter" --user user:headless --annotate "$annotate"
+# on a Wayland desktop GTK would otherwise open it there, not on the virtual screen
+env -u WAYLAND_DISPLAY GDK_BACKEND=x11 DISPLAY=$display "$bin" --matter "$matter" --user user:headless --annotate "$annotate"

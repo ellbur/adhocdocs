@@ -2360,6 +2360,9 @@ class HomePane {
     return el("section", { class: "card" }, el("h2", {}, name, count !== null ? el("span", { class: "count" }, count.toLocaleString()) : ""), ...kids);
   }
   empty(text, ask) { return el("div", { class: "empty" }, el("p", {}, text), ask ? this.ask(ask) : ""); }
+  // a section with nothing in it yet: not a card of its own but a line in "Not started yet", so a
+  // new matter's overview isn't a wall of explanations (#96)
+  later(name, what, ask) { return { later: true, name, what, ask }; }
   more(n, shown, what, ask, whats = what + "s") {
     return n > shown ? el("p", { class: "more" }, `${plural(n - shown, "more " + what, "more " + whats)} · `, el("a", { onclick: () => askClaude(ask) }, "ask Claude for them")) : "";
   }
@@ -2374,16 +2377,18 @@ class HomePane {
     const intro = el("header", { class: "home-intro" },
       el("h1", {}, o.matter || "This matter"),
       el("p", { class: "lede" }, lede),
-      el("p", {}, "This window shows the documents and what has been made from them. To search, read, summarize, " +
-        "tag or write about them, ask Claude in its prompt. Claude can open things here for you."),
+      el("p", {}, "To work on these documents, ask Claude in its prompt. It can open things here for you."),
       d.total ? el("div", { class: "asks" }, el("span", { class: "label" }, "Try asking:"),
         this.ask("What is this matter about?"),
         this.ask("What are the key events, in order?"),
-        this.ask("Which documents matter most, and why?"),
-        this.ask("Find anything about …")) : "");
+        this.ask("Which documents matter most, and why?")) : "");
 
-    const cards = [this.documents(d), this.entities(o.entities, d), this.people(o.people, d), this.pages(o.pages), this.lists(o.lists), this.published(o.published),
-                   this.tags(ann), this.productions(o.productions, o.exhibits)];
+    const all = [this.documents(d), this.entities(o.entities, d), this.people(o.people, d), this.pages(o.pages), this.lists(o.lists), this.published(o.published),
+                 this.tags(ann), this.productions(o.productions, o.exhibits)].filter(Boolean);
+    const later = all.filter((c) => c.later), cards = all.filter((c) => !c.later);
+    if (later.length) cards.push(el("section", { class: "card later" }, el("h2", {}, "Not started yet"),
+      el("p", { class: "muted" }, "Click one to copy something to ask Claude."),
+      el("ul", { class: "rows" }, ...later.map((x) => this.row(x.name, x.what, () => askClaude(x.ask), "Copy: " + x.ask)))));
     this.body.replaceChildren(intro, el("div", { class: "cards" }, ...cards),
       el("p", { class: "home-foot" }, "Click a suggestion to copy it, then paste it into Claude. Documents open in a new pane. Press ? for keys."));
   }
@@ -2396,55 +2401,51 @@ class HomePane {
     if (d.no_text) state.push(`${plural(d.no_text, "document")} without text yet, so searches don't reach ${d.no_text === 1 ? "it" : "them"}`);
     if (d.withdrawn) state.push(`${plural(d.withdrawn, "document")} withdrawn`);
     const breakdown = (label, rows, ask) => rows.length ? el("div", { class: "breakdown" }, el("span", { class: "label" }, label),
-      ...rows.slice(0, 8).map((r) => el("button", { class: "tally", title: "Copy a request for these", onclick: () => askClaude(ask(r.name)) }, r.name, el("b", {}, r.n.toLocaleString()))),
-      rows.length > 8 ? el("span", { class: "muted" }, `+${rows.length - 8}`) : "") : "";
+      ...rows.slice(0, HOME_TALLIES).map((r) => el("button", { class: "tally", title: "Copy a request for these", onclick: () => askClaude(ask(r.name)) }, r.name, el("b", {}, r.n.toLocaleString()))),
+      rows.length > HOME_TALLIES ? el("span", { class: "muted" }, `+${rows.length - HOME_TALLIES}`) : "") : "";
     return this.section("Documents", d.total,
       breakdown("By kind", d.kinds, (k) => `List the ${k} documents`),
       breakdown("By custodian", d.custodians.filter((c) => c.name !== "(none)"), (c) => `Summarize ${c}'s documents`),
       state.length ? el("p", { class: "muted" }, state.join(" · ") + ".") : "",
       el("h3", {}, "Added most recently"),
-      el("ul", { class: "rows" }, ...d.recent.map((r) => this.row(r.subject || r.name || short(r.doc),
+      el("ul", { class: "rows" }, ...d.recent.slice(0, RECENT_ROWS).map((r) => this.row(r.subject || r.name || short(r.doc),
         [r.kind, r.custodian, fmtDate(r.date)].filter(Boolean).join(" · "),
         () => openFromPane(this, "doc:" + r.doc, true), r.name || ""))),
-      this.more(d.total - d.attachments, d.recent.length, "document", "List all the documents by date"));
+      this.more(d.total - d.attachments, Math.min(d.recent.length, RECENT_ROWS), "document", "List all the documents by date"));
   }
 
   entities(e, d) {
     const sugg = e.suggested ? el("div", {},
-      el("p", { class: "muted" }, `${plural(e.suggested, "name")} found in the documents ${e.suggested === 1 ? "isn't" : "aren't"} on the list yet` +
-        " (dotted underlines in a document). Most mentioned:"),
-      el("ul", { class: "rows" }, ...e.top_suggested.map((x) => this.row(x.name, [x.kind, plural(x.docs, "document")].filter(Boolean).join(" · "),
+      el("p", { class: "muted", title: "They have dotted underlines in a document" },
+        `${e.total ? "" : "None listed yet. "}${plural(e.suggested, "name")} in the documents ${e.suggested === 1 ? "isn't" : "aren't"} on the list. Most mentioned:`),
+      el("ul", { class: "rows" }, ...e.top_suggested.slice(0, 3).map((x) => this.row(x.name, [x.kind, plural(x.docs, "document")].filter(Boolean).join(" · "),
         () => askClaude(`Who or what is ${x.name}? Add it to the entity list.`))))) : "";
-    if (!e.total) return this.section("Entities", 0,
-      this.empty("The entity list holds the people, companies, defined terms and numbers that matter here, with what each is. " +
-        "Names on it are underlined in documents: hover one to see what it is, or select it and ask Claude.",
-        d.total ? "Who are the main people and companies? Add them to the entity list." : null),
-      sugg);
+    if (!e.total && !e.suggested) return this.later("Entities", "the people, companies and terms that matter, with what each is",
+      d.total ? "Who are the main people and companies? Add them to the entity list." : "What is the entity list for?");
+    if (!e.total) return this.section("Entities", 0, sugg,
+      this.ask("Who are the main people and companies? Add them to the entity list.", "small"));
     const kinds = e.kinds.map((k) => `${k.n} ${k.name}`).join(" · ");
     return this.section("Entities", e.total,
       kinds ? el("p", { class: "muted" }, kinds) : "",
-      el("ul", { class: "rows ent-rows" }, ...e.known.map((x) => this.row(x.name, x.summary || x.kind || "",
+      el("ul", { class: "rows ent-rows" }, ...e.known.slice(0, RECENT_ROWS).map((x) => this.row(x.name, x.summary || x.kind || "",
         () => askClaude(`Tell me about ${x.name}`), [x.kind, x.summary].filter(Boolean).join(": ")))),
-      this.more(e.total, e.known.length, "entity", "Show me the whole entity list", "entities"),
+      this.more(e.total, Math.min(e.known.length, RECENT_ROWS), "entity", "Show me the whole entity list", "entities"),
       sugg);
   }
 
   people(p, d) {
-    if (!p.total) return this.section("People", null,
-      this.empty(d.total ? "No email headers to take names from. Claude can find people named in the documents' text." :
-        "People appear here from the documents' email headers.", d.total ? "Who are the people in these documents, and what are their roles?" : null));
+    if (!p.total) return d.total ? this.later("People", "no email headers to take names from; Claude can find them in the text",
+      "Who are the people in these documents, and what are their roles?") : null;
     return this.section("Email correspondents", p.total,
-      el("ul", { class: "rows" }, ...p.top.map((x) => this.row(x.name || x.address, plural(x.emails, "email"),
+      el("ul", { class: "rows" }, ...p.top.slice(0, RECENT_ROWS).map((x) => this.row(x.name || x.address, plural(x.emails, "email"),
         () => askClaude(`Who is ${x.name || x.address}, and what is their role in this matter?`), x.address))),
-      this.more(p.total, p.top.length, "person", "List everyone in the email headers", "people"),
-      el("p", { class: "muted" }, "From the From, To and Cc lines. For people named only in the text, with their roles:"),
+      this.more(p.total, Math.min(p.top.length, RECENT_ROWS), "person", "List everyone in the email headers", "people"),
       this.ask("Make a cast of characters", "small"));
   }
 
   pages(pages) {
-    if (!pages.length) return this.section("Pages", 0,
-      this.empty("Pages are memos, chronologies and draft sections that Claude writes for you. Every quotation in them comes from a document and is checked against it.",
-        "Write a chronology of the key events, quoting the documents"));
+    if (!pages.length) return this.later("Pages", "memos and chronologies, every quotation checked",
+      "Write a chronology of the key events, quoting the documents");
     return this.section("Pages", pages.length,
       el("ul", { class: "rows" }, ...pages.slice(0, RECENT_ROWS).map((x) => this.row(x.title || x.file,
         [x.refs ? plural(x.refs, "quotation") : "", fmtAgo(x.modified)].filter(Boolean).join(" · "),
@@ -2454,9 +2455,8 @@ class HomePane {
   }
 
   lists(lists) {
-    if (!lists.length) return this.section("Lists", 0,
-      this.empty("Lists are sets of documents Claude found for a question, to step through here. A key set keeps the few that explain a point and says why the rest add nothing.",
-        "Which documents show what happened, and in what order? Give me a key set."));
+    if (!lists.length) return this.later("Lists", "documents Claude found for a question, to step through",
+      "Which documents show what happened, and in what order? Give me a key set.");
     return this.section("Lists", lists.length,
       el("ul", { class: "rows" }, ...lists.slice(0, RECENT_ROWS).map((x) => this.row(x.title || x.question || x.file,
         [x.key_set ? "key set" : "", plural(x.items, "item"), fmtAgo(x.modified)].filter(Boolean).join(" · "),
@@ -2469,9 +2469,8 @@ class HomePane {
     if (!p) return "";
     const items = [...p.pages.map((x) => ({ ...x, what: "page" })), ...p.lists.map((x) => ({ ...x, what: "list" }))]
       .sort((a, b) => b.modified - a.modified);
-    if (!items.length) return this.section("Published", 0,
-      this.empty("Pages and lists published to share with this matter's other installations appear here. Your workspace stays yours until you publish.",
-        "Publish the chronology so the rest of the team has it"));
+    if (!items.length) return this.later("Published", "pages and lists shared with the rest of the team",
+      "Publish the chronology so the rest of the team has it");
     return this.section("Published", items.length,
       el("ul", { class: "rows" }, ...items.slice(0, RECENT_ROWS).map((x) => this.row(x.title || x.question || x.file,
         [x.what === "page" && x.refs ? plural(x.refs, "quotation") : x.what === "list" ? plural(x.items, "item") : "", fmtAgo(x.modified)]
@@ -2484,30 +2483,34 @@ class HomePane {
 
   tags(a) {
     const notes = a.notes ? el("p", { class: "muted" }, `${plural(a.threads, "note")}${a.notes > a.threads ? ` (${plural(a.notes - a.threads, "reply", "replies")})` : ""}.`) : "";
-    if (!a.tags.length) return this.section("Tags", 0,
-      this.empty("Tags record review calls: hot, responsive, privileged, and so on. Once defined, press t on a document (or its hotkey) to tag it.",
-        "Set up review tags: hot, responsive, not responsive"), notes);
+    if (!a.tags.length && !a.notes) return this.later("Tags", "review calls: hot, responsive, privileged…",
+      "Set up review tags: hot, responsive, not responsive");
+    if (!a.tags.length) return this.section("Notes", a.threads, notes,
+      ...a.recent_notes.slice(0, 2).map((n) => this.noteQuote(n)));
     return this.section("Tags", a.tags.length,
       el("ul", { class: "rows" }, ...a.tags.map((t) => this.row(
         el("span", {}, el("span", { class: "swatch", style: t.color ? `background:${t.color}` : "" }), t.tag, t.hotkey ? el("kbd", {}, t.hotkey) : ""),
         t.by_user + t.by_claude ? `on ${t.by_user + t.by_claude}` + (t.by_claude ? ` (${t.by_claude} by Claude)` : "") : "not used yet",
         () => askClaude(`Show me what's tagged ${t.tag}`), t.description || ""))),
       notes,
-      ...a.recent_notes.slice(0, 3).map((n) => el("blockquote", { class: "note", title: "Open the document", onclick: () => openFromPane(this, "doc:" + n.doc, true) },
-        el("span", { class: "who" }, `${n.by === adhoc.user ? "You" : String(n.by || "").startsWith("user:") ? n.by.slice(5) : "Claude"} · ${fmtDate(n.at)}`), String(n.body || "").slice(0, 200))));
+      ...a.recent_notes.slice(0, 2).map((n) => this.noteQuote(n)));
+  }
+  noteQuote(n) {
+    return el("blockquote", { class: "note", title: "Open the document", onclick: () => openFromPane(this, "doc:" + n.doc, true) },
+      el("span", { class: "who" }, `${n.by === adhoc.user ? "You" : String(n.by || "").startsWith("user:") ? n.by.slice(5) : "Claude"} · ${fmtDate(n.at)}`), String(n.body || "").slice(0, 200));
   }
 
   productions(prods, exhibits) {
     const n = prods.length + exhibits.length;
-    if (!n) return this.section("Productions and exhibits", 0,
-      this.empty("Claude can Bates-stamp a production from your tags, with withholding, redactions and a check for possible privilege, and sticker exhibits for a deposition.",
-        "Prepare a production of the documents tagged responsive"));
+    if (!n) return this.later("Productions", "Bates-stamped productions and deposition exhibits",
+      "Prepare a production of the documents tagged responsive");
     const rows = [...prods.map((x) => this.row(x.name, `production · ${plural(x.documents, "document")}`, () => askClaude(`Summarize the production ${x.name}`))),
                   ...exhibits.map((x) => this.row(x.name, `exhibits · ${plural(x.documents, "exhibit")}`, () => askClaude(`Show me the exhibit list ${x.name}`)))];
     return this.section("Productions and exhibits", n, el("ul", { class: "rows" }, ...rows));
   }
 }
-const RECENT_ROWS = 8;
+// few rows and tallies per card: the overview is a first look, and Claude gives the rest on asking
+const RECENT_ROWS = 5, HOME_TALLIES = 5;
 function openHome() {
   const h = adhoc.panes.find((p) => p.kind === "home") || addPane(new HomePane(newPaneId()), true);
   focus(h.id);
