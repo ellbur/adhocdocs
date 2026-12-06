@@ -2240,12 +2240,18 @@ class WebPane {
     this.fitRoom();
     this.cursor = -1; this.selected = [];
     // a document's room shows the document beside the map: the map is for finding, the pane for reading
-    if (push && sec.dataset.kind === "doc" && !sec.dataset.of && paneExists(this.link)) {
-      const loc = sec.dataset.ref;
-      Promise.resolve(callPane(this.link, "seqOpen", { items: [loc], position: 0, from: this.id }, loc)).catch(() => {});
-    }
+    if (push && paneExists(this.link)) this.openRoomDoc(sec);
     this.doc().scrollingElement && (this.doc().scrollingElement.scrollTop = 0);
     changed();
+  }
+  // a document room's document in the pane linked to the map, or a new one beside it if that was closed
+  openRoomDoc(sec) {
+    if (sec?.dataset.kind !== "doc" || sec.dataset.of) return;
+    const loc = sec.dataset.ref;
+    if (paneExists(this.link)) {
+      if (pane(this.link)) reveal(this.link);
+      Promise.resolve(callPane(this.link, "seqOpen", { items: [loc], position: 0, from: this.id }, loc)).catch(() => {});
+    } else openFromPane(this, loc, true, false);
   }
   // the drawing is laid out in px: scaled down to the pane's width, never up
   fitRoom() {
@@ -2316,7 +2322,8 @@ class WebPane {
       const ask = ev.target.closest("[data-ask]");
       if (ask) { ev.preventDefault(); askClaude(ask.dataset.ask); return; }
       const gc = this.rooms && ev.target.closest(".gc");
-      if (gc) { gc.classList.toggle("open"); return; }       // the room's whole title and note
+      // the room's whole title and note; for a document, the document again too
+      if (gc) { gc.classList.toggle("open"); this.openRoomDoc(gc.closest("section[data-room]")); return; }
       if (a && this.rooms && /^#(room-|back$)/.test(a.getAttribute("href"))) {
         ev.preventDefault();
         const h = a.getAttribute("href");

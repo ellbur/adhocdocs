@@ -52,7 +52,7 @@ Each room is drawn as a small graph on a grid of labelled cells:
  [Dana Okafor       ] from┘                     │ Proof of delivery —  │   ├─ reply      [Proof of delivery — …]
                                                 │ Harrowgate's proof … │   └─ replied to [INV-2026/0347 past due]
                                                 └──────────────────────┘
-                       (Ask Claude to look further)   open beside ▸
+                          Ask Claude about this to explore further
 ```
 
 - **The room is the focus**, in the middle with a thick accent border. Click
@@ -67,9 +67,12 @@ Each room is drawn as a small graph on a grid of labelled cells:
   is "sent". Replies and attachments are spelled out, not shown as "RE:".
 - **Where the user came from** stays visible as a neighbour, marked ◀ with
   a dotted outline. Two steps on, it is out of sight like anything else.
-- **A dashed node** hasn't been explored yet. Entering it shows what it is
-  and a button that copies "Explore this: …" for Claude.
-- **A document's room** opens the document in the pane beside the map.
+- **A dashed node** hasn't been explored yet. Entering it shows what it is.
+- **A faint line at the foot** says how to go further: ask Claude about
+  *this*. There is no button to copy a prompt: *this* is the room.
+- **A document's room** opens the document in the pane beside the map (or
+  above it, in a tall window). Clicking the room in the middle shows it
+  again, after the user has moved on in that pane or closed it.
 - **What's new** after Claude adds rooms is marked ✦ until visited, and the
   nav counts what is new *here*.
 - The drawing is laid out at a fixed size and scaled down to the pane.
@@ -115,8 +118,8 @@ Constraints:
    content scripts"). Interactivity is the viewer's own code acting on
    declarative attributes.
 2. **The viewer can't send prompts to Claude Code**
-   ([OPENCODE.md](OPENCODE.md)). The user types "explore this" (or presses
-   a button that copies it), and the viewer's part is to make *this*
+   ([OPENCODE.md](OPENCODE.md)). The user types "explore this", and the
+   viewer's part is to make *this*
    unambiguous through `view state`.
 
 The pieces:
@@ -149,7 +152,7 @@ The pieces:
 - **The rendering** is static HTML: one `<section data-room="ID">` per
   room, every room drawn around itself as described above: positioned
   `<a class="gn" href="#room-ID">` nodes over an SVG of edges, laid out in
-  `explore.py`. Copy-for-Claude buttons carry `data-ask`.
+  `explore.py`.
 - **The viewer** shows only the current room of a pane with `data-rooms`.
   A link to another room switches to it with history instead of scrolling.
   When the content is replaced (Claude added rooms) the pane **keeps the

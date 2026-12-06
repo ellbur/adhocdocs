@@ -688,7 +688,8 @@ def _graph(rooms, adj, rid, exits):
              + (f'<span class="gs">{html.escape(r["sub"])}</span>' if r.get("sub") else "")
              + (f'<span class="gnote">{html.escape(note)}<i>{html.escape(who)}</i></span>' if note else
                 '<span class="gnote gnone">not explored yet</span>' if not r["explored"] else ""))
-    center = (f'<div class="gn gc k-{r["kind"]}" tabindex="0" title="Click to read it all" '
+    tip = "Click to read it all" + (", and to show the document again" if r["kind"] == "doc" else "")
+    center = (f'<div class="gn gc k-{r["kind"]}" tabindex="0" title="{tip}" '
               f'style="left:{cx}px;top:{cy}px;width:{CW}px;min-height:{CH}px;height:{CH}px">{inner}</div>')
     svg = f'<svg class="gedges" width="{width}" height="{height}" viewBox="0 0 {width} {height}">{"".join(lines)}</svg>'
     return (f'<div class="gwrap" data-w="{width}" style="width:{width}px;height:{height}px">'
@@ -701,14 +702,12 @@ def _room_html(header, rooms, adj, rid) -> str:
            '<span class="ex-path" data-room-path></span><span class="ex-newcount" data-room-new></span></nav>')
     exits = adj[rid]
     graph, sides, shown = _graph(rooms, adj, rid, exits)
-    ask = ("Explore this: " if not r["explored"] else "Explore this further: ") + r["title"]
-    foot = [f'<button type="button" data-ask="{html.escape(ask)}">'
-            f'{"Ask Claude to explore this" if not r["explored"] else "Ask Claude to look further"}</button>']
-    if r["kind"] == "doc":
-        foot.append(f'<a class="ex-open" href="loc:{html.escape(r["ref"])}">open beside ▸</a>')
+    # no button to copy a prompt: Claude's "this" is the room the user stands in (view explore state)
+    hint = ("Not explored yet: ask Claude to explore this" if not r["explored"]
+            else "Ask Claude about this to explore further")
     attrs = " ".join(f'data-{k}="{html.escape(str(r[k]))}"' for k in ("kind", "ref", "title"))
     out = [f'<section class="ex-room" data-room="{rid}" id="room-{rid}" {attrs} data-explored="{int(r["explored"])}">'
-           f'{nav}{graph}<div class="ex-foot">{"".join(foot)}</div></section>']
+           f'{nav}{graph}<div class="ex-status">{hint}</div></section>']
     # what didn't fit in a cell: its own view, every node of the cell as a grid, reached from "+N more"
     for side, xs in sides.items():
         if len(xs) == len(shown[side]):
