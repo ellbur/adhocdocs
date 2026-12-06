@@ -143,6 +143,28 @@ def test_image_build_labels_the_setup_version(monkeypatch):
     args = calls[0][0]
     assert f"{container.SETUP_LABEL}={container.SETUP_VERSION}" in args
     assert f"{container.FINGERPRINT_LABEL}=abc123" in args
+    assert f"TOOLS_REFRESH={container.tools_refresh()}" in args
+
+
+def test_tools_are_fetched_again_weekly():
+    import datetime
+    d = datetime.date(2026, 12, 6)
+    assert container.tools_refresh(d) == "2026-W49"
+    assert container.tools_refresh(d + datetime.timedelta(days=1)) == "2026-W50"
+
+
+def test_the_image_puts_what_changes_most_last():
+    """A code change rebuilds only adhocdocs itself, not the dependencies, the model or Claude Code."""
+    import re
+    from adhocdocs.index import semantic
+    lines = container.CONTAINERFILE.read_text(encoding="utf-8").splitlines()
+    at = lambda pat: next(i for i, x in enumerate(lines) if re.search(pat, x))
+    deps, model, claude, src = at(r"^COPY pyproject.toml uv.lock"), at(r"from fastembed import"), \
+        at(r"claude.ai/install.sh"), at(r"^COPY src ")
+    assert deps < model < claude < src
+    # the model is fetched by name before the code is there: the same name as the code's
+    default = re.search(r"^ARG EMBED_MODEL=(\S+)", "\n".join(lines), re.M).group(1)
+    assert default == semantic.MODEL or "ADHOC_EMBED_MODEL" in __import__("os").environ
 
 
 def test_image_from_before_versioning_is_version_zero(monkeypatch):
