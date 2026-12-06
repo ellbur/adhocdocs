@@ -262,10 +262,9 @@ $0.007–0.008 a job.
   takes its words from the "…".
 - **Clusters for the other tasks.** A document's related documents might
   want them too. A question's own documents are already one focus.
-- **Dates the detector misses.** "2/24 2:47pm" isn't read as a date (the
-  time glued on), so a note saying only that isn't a candidate. Searching
-  the whole matter for the day's words would catch it, at the cost of the
-  window's precision.
+- **Dates the detector misses.** A date the detector doesn't read isn't a
+  candidate. Searching the whole matter for the day's words would catch it,
+  at the cost of the window's precision.
 - **Judgment drift.** Haiku decides which focus a document bears on, or
   whether it bears on the map, from a title and a note; it is sometimes generous (an unrelated supplier's email because the
   person signs it). The cap keeps the cost small, and the note says why each

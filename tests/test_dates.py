@@ -48,6 +48,10 @@ def test_partial_and_relative():
         ("March 2026", "month", "2026-03"), ("March 2", "noyear", "--03-02"), ("Feb. 19", "noyear", "--02-19")]
     assert found("you may 5 times") == []                                             # "may" the verb
     assert found("it was due 3/7, and 1/2 of it by 12/31") == [("3/7", "noyear", "--03-07"), ("12/31", "noyear", "--12-31")]
+    # a bare M/D is a date with a time after it or a weekday before it (#137), not before a count
+    assert found("saw it 2/24 2:47pm, again 2/24 at 3pm; Tue 2/24 too") == [
+        ("2/24", "noyear", "--02-24"), ("2/24", "noyear", "--02-24"), ("2/24", "noyear", "--02-24")]
+    assert found("page 2/24 of 30, 1/2 3 cups, 2/24 3 pallets") == []
     rel = dates.detect("Yesterday I called; last Friday too, and next Tuesday. Today is fine.")
     assert [(d["form"], d["rel"]) for d in rel] == [
         ("Yesterday", {"days": -1}), ("last Friday", {"weekday": 4, "dir": -1}), ("next Tuesday", {"weekday": 1, "dir": 1})]
