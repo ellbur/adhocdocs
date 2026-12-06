@@ -1,6 +1,6 @@
 # Integrated Agent Harness (OpenCode)
 
-*Status: design only, not built yet.*
+*Status: v1 implementation in progress; the three container-level checks below still need a live OpenCode run.*
 
 adhocdocs currently relies entirely on vanilla Claude Code running inside a
 container ([CONTAINER.md](CONTAINER.md)), embedded in the viewer as a

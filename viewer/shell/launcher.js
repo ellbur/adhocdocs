@@ -34,7 +34,7 @@ const errText = (r) => r?.err?.error || r?.err?.refused || (r?.code ? `failed (e
 
 const L = {
   next: 1, waiting: new Map(), streams: new Map(),
-  data: { matters: [] }, setup: null, sessions: new Map(), adding: null, busy: new Set(),
+  data: { matters: [] }, setup: null, key: null, sessions: new Map(), adding: null, busy: new Set(),
 
   request(msg, onLine) {
     const id = L.next++;
@@ -54,6 +54,27 @@ const L = {
     const r = await L.run(["matters"]);
     if (r.out) L.data = r.out;
     render();
+  },
+  async checkKey() {
+    const r = await L.run(["key", "status", "anthropic"]);
+    if (r.out) L.key = r.out;
+    renderKey();
+  },
+  async saveKey() {
+    const input = $("#api-key");
+    const key = input.value.trim();
+    if (!key) return;
+    const r = await L.request({ type: "key-set", provider: "anthropic", key });
+    input.value = "";
+    if (r.code) return toast("Couldn't save the key: " + errText(r));
+    await L.checkKey();
+    toast("Anthropic API key saved on this computer.");
+  },
+  async clearKey() {
+    const r = await L.run(["key", "clear", "anthropic"]);
+    if (r.out) L.key = r.out;
+    renderKey();
+    toast("Saved API key cleared.");
   },
   async checkSetup() {
     const r = await L.run(["setup", "--check"]);
@@ -81,6 +102,10 @@ function terminalMode() {
   return m === "app" && !L.data.terminal_app ? "beside" : m;
 }
 
+function agentMode() {
+  return prefGet("adhoc.agent", "claude") === "opencode" ? "opencode" : "claude";
+}
+
 async function newMatter(sample = false) {
   const [path] = await L.pick({ kind: "save", title: sample ? "Where to put the sample matter" : "New matter: where it goes, and its name",
                                 name: sample ? "demo" : "", start: L.data.home });
@@ -102,10 +127,18 @@ async function addExisting() {
 }
 
 async function openSession(m) {
-  const mode = terminalMode();
-  L.sessions.set(m.path, { mode, started: Date.now() });
+  const agent = agentMode();
+  if (agent === "opencode" && !L.key) await L.checkKey();
+  if (agent === "opencode" && !L.key?.configured) {
+    toast("Set an Anthropic API key for OpenCode first.");
+    $("#api-key")?.focus();
+    return;
+  }
+  let mode = terminalMode();
+  if (agent === "opencode" && mode === "app") mode = "beside";
+  L.sessions.set(m.path, { mode, agent, started: Date.now() });
   render();
-  const r = await L.spawn(["open", m.path, "--terminal", mode]);
+  const r = await L.spawn(["open", m.path, "--terminal", mode, "--agent", agent]);
   L.sessions.delete(m.path);
   // in a terminal program, the session runs on after `adhoc open` returns
   if (r.code) toast(`The session for ${m.name} ended with an error: ${errText(r)}`);
@@ -188,6 +221,8 @@ function renderContainerVersion() {
 
 function render() {
   renderContainerVersion();
+  renderAgentChoice();
+  renderKey();
   const ms = L.data.matters || [];
   const list = $("#list");
   if (!ms.length) {
@@ -229,9 +264,10 @@ function row(m) {
       el("div", { class: "l-name" }, el("strong", {}, m.name), el("span", { class: "l-path" }, m.path),
                                     el("span", { class: "l-facts" }, facts), version),
       el("div", { class: "l-buttons" },
-        session ? el("span", { class: "l-badge" }, session.mode === "app" ? "Session starting…" : "Session open")
+        session ? el("span", { class: "l-badge" }, session.agent === "opencode" ? "OpenCode session"
+                                                         : session.mode === "app" ? "Session starting…" : "Session open")
                 : el("button", { class: "primary", disabled: !m.exists || !!whyNoSession(), title: whyNoSession() || null,
-                                 onclick: () => openSession(m) }, "Open with Claude"),
+                                 onclick: () => openSession(m) }, agentMode() === "opencode" ? "Open with OpenCode" : "Open with Claude"),
         el("button", { disabled: !m.exists || !!adding, onclick: () => { L.adding = { matter: m.path, paths: [] }; render(); } }, "Add documents…"),
         more)),
     adding ? addPanel(m, adding) : null);
@@ -311,6 +347,25 @@ function renderTerminalChoice() {
     opt("app", app ? `In ${app}` : "In a terminal program", app ? "your terminal program, in a window of its own" : "none found: set ADHOC_TERMINAL", !app));
 }
 
+function renderAgentChoice() {
+  const mode = agentMode();
+  const opt = (value, label, hint) => el("label", { class: "l-radio" },
+    el("input", { type: "radio", name: "agent", value, checked: mode === value,
+                  onchange: () => { prefSet("adhoc.agent", value); render(); } }),
+    el("span", {}, el("strong", {}, label), el("span", { class: "hint" }, hint)));
+  $("#agent-choice").replaceChildren(
+    opt("claude", "Claude Code", "the unmodified terminal agent, with its own sign-in"),
+    opt("opencode", "OpenCode", "the integrated chat pane; needs an Anthropic API key below"));
+}
+
+function renderKey() {
+  const k = L.key;
+  $("#key-status").textContent = !k ? "Checking…"
+    : k.configured ? (k.source === "file" ? "A key is saved on this computer." : "Using ANTHROPIC_API_KEY from the environment.")
+    : "No API key configured.";
+  $("#key-clear").disabled = k?.source !== "file";
+}
+
 // a small menu under a button (the viewer's #menu styles)
 function menu(anchor, items) {
   const m = $("#menu");
@@ -344,8 +399,12 @@ adhocTerm.init({
 });
 $("#new-matter").onclick = () => newMatter();
 $("#add-existing").onclick = addExisting;
+$("#key-save").onclick = () => L.saveKey();
+$("#key-clear").onclick = () => L.clearKey();
+$("#api-key").addEventListener("keydown", (ev) => { if (ev.key === "Enter") L.saveKey(); });
 applyTheme();
 render();
 L.refresh();
+L.checkKey();
 L.checkSetup();
 setInterval(() => { if (!L.adding && document.hasFocus()) L.refresh(); }, 15000);

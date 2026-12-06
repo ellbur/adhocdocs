@@ -87,9 +87,14 @@ def _open(a, container) -> int:
     terminal = a.terminal
     if terminal == "auto":
         terminal = "here" if sys.stdin.isatty() and sys.stdout.isatty() else "beside"
+        if a.agent == "opencode":
+            terminal = "beside"              # the integrated harness needs the viewer's chat pane
+    if a.agent == "opencode" and terminal not in ("beside", "window"):
+        raise ValueError("OpenCode sessions open in the viewer: use --terminal beside or --terminal window")
     if terminal == "app":
         from .portable import spawn
         argv = [*gui.adhoc_command(), "open", str(m.root), "--terminal", "here", "--hold", "--user", a.user,
+                *(["--agent", a.agent] if a.agent != "claude" else []),
                 *(["--no-viewer"] if a.no_viewer else []), *(["--", *a.command] if a.command else [])]
         proc = spawn(gui.in_terminal_app(argv))
         out({"terminal": gui.terminal_app()[0], "pid": proc.pid})
@@ -98,7 +103,7 @@ def _open(a, container) -> int:
         print(f"\033]0;adhocdocs: {m.root.name}: Claude Code\007", end="", flush=True)      # the terminal window's title
     code = container.open_session(m, a.user, not a.no_viewer, a.command, terminal,
                                   api_socket=Path(a.api_socket).resolve() if a.api_socket else None,
-                                  test_hooks=a.test_hooks)
+                                  test_hooks=a.test_hooks, agent=a.agent)
     if code and a.hold:
         print(f"\nThe session ended with exit status {code}.", file=sys.stderr)
         _hold()
@@ -163,11 +168,13 @@ def adhoc(argv=None):
     s = sub.add_parser("open", help="start a session for a matter: the container, the viewer and the annotation API")
     s.add_argument("path", nargs="?", help="the matter (default: --matter, $ADHOC_MATTER or the enclosing matter)")
     s.add_argument("--no-viewer", action="store_true")
+    s.add_argument("--agent", choices=["claude", "opencode"], default="claude",
+                   help="the agent to open the matter with (default: claude)")
     s.add_argument("--user", default=os.environ.get("USER", "user"), help="who the viewer writes tags and notes as")
     s.add_argument("--terminal", choices=["auto", "here", "beside", "window", "app"], default="auto",
-                   help="where Claude Code runs: here (this terminal), beside (in the viewer, beside the documents), "
+                   help="where the agent runs: here (Claude Code in this terminal), beside (in the viewer, beside the documents), "
                         "window (in the viewer, a window of its own), app (a new window of the system's terminal "
-                        "program). auto: here when started from a terminal, else beside")
+                        "program). auto: here when started from a terminal, else beside; OpenCode uses beside or window")
     s.add_argument("--hold", action="store_true", help="if the session fails, wait for Enter before exiting "
                                                        "(for a terminal window that would close)")
     s.add_argument("command", nargs="*", help="run this instead of claude (after --)")
@@ -176,6 +183,9 @@ def adhoc(argv=None):
     s.add_argument("--test-hooks", action="store_true", help=argparse.SUPPRESS)
     s = sub.add_parser("gui", help="open the launcher: make matters, add documents and open sessions without a command line")
     s.add_argument("--install", action="store_true", help="only add adhocdocs to the desktop's application menu")
+    s = sub.add_parser("key", help="the Anthropic API key for OpenCode sessions (host only, never in a matter)")
+    s.add_argument("action", choices=["set", "status", "clear"])
+    s.add_argument("provider", nargs="?", default="anthropic", choices=["anthropic"])
     s = sub.add_parser("matters", help="the matters on this user's list (the launcher's), most recent first")
     s.add_argument("action", nargs="?", choices=["add", "forget"])
     s.add_argument("path", nargs="?")
@@ -312,6 +322,16 @@ def adhoc(argv=None):
             out({"desktop_entry": str(gui.install_desktop_entry())})
             return
         sys.exit(gui.launch())
+    if a.cmd == "key":
+        from . import keys
+        if a.action == "set":
+            result = keys.set(a.provider, keys.read_stdin())
+        elif a.action == "clear":
+            result = keys.clear(a.provider)
+        else:
+            result = keys.status(a.provider)
+        out(result)
+        return
     if a.cmd == "matters":
         if a.action:
             if not a.path:

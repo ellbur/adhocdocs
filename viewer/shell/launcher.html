@@ -20,6 +20,21 @@
     <div id="container-version" class="l-container-version" hidden></div>
     <div id="list"></div>
     <section class="l-settings">
+      <h2>Agent</h2>
+      <p class="hint">Claude Code uses its own terminal and sign-in. OpenCode is the integrated harness: a chat pane in the viewer, using the Anthropic API.</p>
+      <div id="agent-choice" role="radiogroup"></div>
+    </section>
+    <section class="l-settings">
+      <h2>Anthropic API key</h2>
+      <p class="hint">For OpenCode sessions. Stored on this computer only, never in a matter. Claude Code does not use it.</p>
+      <p id="key-status" class="hint"></p>
+      <div class="row">
+        <input id="api-key" type="password" placeholder="sk-ant-…" autocomplete="off" spellcheck="false">
+        <button id="key-save">Save key</button>
+        <button id="key-clear">Clear</button>
+      </div>
+    </section>
+    <section class="l-settings">
       <h2>Where Claude Code runs</h2>
       <p class="hint">Claude Code works in a terminal. A session started from a terminal stays in it; one opened here gets one:</p>
       <div id="terminal-choice" role="radiogroup"></div>

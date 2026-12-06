@@ -196,10 +196,42 @@ pub fn run(adhoc_json: String) -> ! {
             Event::UserEvent(Ev::Ipc(msg)) => {
                 let Ok(v) = serde_json::from_str::<Value>(&msg) else { return };
                 if std::env::var("ADHOC_VIEWER_DEBUG").is_ok() {
-                    eprintln!("{}", json!({"launcher": v}));
+                    let mut shown = v.clone();
+                    if shown["type"] == "key-set" {
+                        shown["key"] = json!("[redacted]");
+                    }
+                    eprintln!("{}", json!({"launcher": shown}));
                 }
                 let id = v["id"].clone();
                 match v["type"].as_str().unwrap_or("") {
+                    // A key is written to `adhoc key set` on stdin: it never
+                    // appears in argv, logs or the matter.
+                    "key-set" => {
+                        let provider = v["provider"].as_str().unwrap_or("anthropic").to_string();
+                        let key = v["key"].as_str().unwrap_or("").to_string();
+                        let mut cmd = adhoc(&prefix, &["key".into(), "set".into(), provider]);
+                        cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+                        let proxy = proxy.clone();
+                        std::thread::spawn(move || {
+                            let r = match cmd.spawn() {
+                                Ok(mut child) => {
+                                    use std::io::Write;
+                                    if let Some(mut stdin) = child.stdin.take() {
+                                        let _ = stdin.write_all(key.as_bytes());
+                                        let _ = stdin.write_all(b"\n");
+                                    }
+                                    match child.wait_with_output() {
+                                        Ok(o) => outcome(o.status.code().unwrap_or(1),
+                                                         &String::from_utf8_lossy(&o.stdout),
+                                                         &String::from_utf8_lossy(&o.stderr)),
+                                        Err(e) => json!({"code": 1, "out": null, "err": {"error": e.to_string()}}),
+                                    }
+                                }
+                                Err(e) => json!({"code": 1, "out": null, "err": {"error": e.to_string()}}),
+                            };
+                            let _ = proxy.send_event(Ev::Done(id, r));
+                        });
+                    }
                     // an adhoc command, answered with what it printed
                     "run" => {
                         let (mut cmd, proxy) = (adhoc(&prefix, &args_of(&v)), proxy.clone());

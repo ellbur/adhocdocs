@@ -1,8 +1,26 @@
 #!/bin/sh
-# Session entry point. The session has no network: a relay forwards
+# Session entry point. Claude Code sessions have no network: a relay forwards
 # localhost:3128 to the host's allowlist proxy, over a mounted Unix socket.
 # Then catch the indexes up with anything ingested while no session ran, and
 # hand the terminal to Claude Code, unmodified. `-- cmd …` runs cmd instead.
+#
+# OpenCode sessions (ADHOC_AGENT=opencode) use the optional integrated
+# harness instead. Their only network is the host LLM gateway: a relay on
+# 127.0.0.1:3129 forwards to llm.sock, and the host viewer reaches
+# `opencode serve` through svc-opencode.sock (direct on Linux, bridge.py
+# elsewhere). The API key never enters this container.
+if [ "$ADHOC_AGENT" = "opencode" ]; then
+  python -m adhocdocs.proxy relay 127.0.0.1:3129 /run/adhoc/llm.sock 2>/dev/null &
+  python -m adhocdocs.proxy relay-unix /run/adhoc/svc-opencode.sock \
+    "127.0.0.1:${ADHOC_OPENCODE_PORT:-4096}" 2>/dev/null &
+  idx update --background >/dev/null 2>&1 || true
+  if [ "$1" = "--" ]; then
+    shift
+    exec "$@"
+  fi
+  exec opencode serve --hostname 127.0.0.1 --port "${ADHOC_OPENCODE_PORT:-4096}"
+fi
+
 python -m adhocdocs.proxy relay 127.0.0.1:3128 /run/adhoc/proxy.sock 2>/dev/null &
 # Recording or replaying a session for screenshots (tools/screenshots): the Claude
 # API is on a socket from the host, and ANTHROPIC_BASE_URL points here.

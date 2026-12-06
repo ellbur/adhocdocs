@@ -3165,12 +3165,16 @@ function openFiles(focusIt = true) {
   return f;
 }
 // what came of copying files in: say so, mark them in the Files pane
-function filesAdded(r, intoTerminal, filesPane) {
+function filesAdded(r, into, filesPane) {
   for (const e of r.errors || []) toast("Not added: " + e);
   const added = r.added || [];
   if (!added.length) return;
   const what = added.length === 1 ? added[0].name : plural(added.length, "item");
-  if (intoTerminal) {
+  if (into === "chat") {
+    window.adhocChat.paste(added.map((x) => x.path));
+    toast(`Handed OpenCode ${what} (in /matter/workspace/files/uploads). Not a discovery document.`);
+    adhoc.panes.find((p) => p.kind === "files")?.flash(added.map((x) => x.name));
+  } else if (into === "term") {
     window.adhocTerm.paste(added.map((x) => quotePath(x.path)).join(" ") + " ");
     window.adhocTerm.focus();
     toast(`Handed Claude ${what} (in /matter/workspace/files/uploads). Not a discovery document.`);
@@ -3183,13 +3187,15 @@ function filesAdded(r, intoTerminal, filesPane) {
 // Files dragged over the window, from outside (the host sees them over any frame)
 // (the veil ignores the pointer, so what's under it is what the files land on)
 const overTerminal = (x, y) => !!window.adhocTerm?.term && !!document.elementFromPoint(x, y)?.closest("#dock");
+const overChat = (x, y) => !!window.adhocChat?.active && !!document.elementFromPoint(x, y)?.closest("#dock");
+const overAgent = (x, y) => overTerminal(x, y) || overChat(x, y);
 adhoc.dragging = (d) => {
   $("#drop-veil").hidden = !d.over;
-  $("#drop-veil").classList.toggle("term", d.over && overTerminal(d.x, d.y));
+  $("#drop-veil").classList.toggle("term", d.over && overAgent(d.x, d.y));
 };
 adhoc.dropped = (at, r) => {
   $("#drop-veil").hidden = true;
-  filesAdded(r, overTerminal(at.x, at.y), null);
+  filesAdded(r, overChat(at.x, at.y) ? "chat" : overTerminal(at.x, at.y) ? "term" : null, null);
 };
 $("#menu-btn").addEventListener("click", (ev) => showMenu(ev.currentTarget, [
   { label: "⌂ Overview", hint: "H", onclick: () => openHome() },

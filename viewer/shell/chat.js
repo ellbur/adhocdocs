@@ -1,0 +1,391 @@
+// The OpenCode chat dock: a plain-text conversation with the optional
+// integrated agent harness (agent.rs). The host owns the authenticated HTTP
+// connection to `opencode serve` inside the session; this file only renders
+// events and sends actions over IPC. There is no HTML or markdown rendering
+// in v1: every user and assistant string is inserted as text.
+//
+// The page provides #dock and #dock-split, and the host calls
+// adhocChat.attach(info), event(ev), response(req, result), exited(...), and
+// confirmClose(...). shell.js uses adhocChat.paste(paths) for dropped files.
+
+(() => {
+  const post = (msg) => window.ipc.postMessage(JSON.stringify(msg));
+  const mk = (tag, attrs = {}, ...kids) => {
+    const e = document.createElement(tag);
+    for (const [k, v] of Object.entries(attrs)) {
+      if (k.startsWith("on")) e.addEventListener(k.slice(2), v);
+      else if (v !== false && v != null) e.setAttribute(k, v === true ? "" : v);
+    }
+    e.append(...kids.flat().filter((k) => k != null && k !== false));
+    return e;
+  };
+  const textOf = (v) => (typeof v === "string" ? v : v == null ? "" : JSON.stringify(v));
+  const layout = () => { try { window.dockLayout?.(); window.positionPanes?.(); } catch {} };
+
+  const S = {
+    active: false, info: {}, session: null, sessions: [], turns: new Map(), toolLines: new Map(),
+    statusLines: new Map(), busy: false, connected: false, req: 0, pending: new Map(),
+    loadingSessions: false, sent: new Set(),
+  };
+
+  function request(type, fields = {}) {
+    const req = ++S.req;
+    return new Promise((resolve) => {
+      S.pending.set(req, resolve);
+      post({ ...fields, type, req });
+    });
+  }
+
+  function status(text, bad = false) {
+    const el = document.querySelector("#dock .dock-status");
+    if (el) { el.textContent = text; el.classList.toggle("bad", bad); }
+  }
+
+  function note(key, text) {
+    if (!text) S.statusLines.delete(key);
+    else S.statusLines.set(key, text);
+    renderStatus();
+  }
+
+  function renderStatus() {
+    const box = document.querySelector("#dock .chat-status");
+    if (!box) return;
+    const lines = [...S.statusLines.entries()].slice(-8);
+    box.replaceChildren(...lines.map(([k, text]) => mk("div", { class: "chat-status-line", "data-key": k }, text)));
+  }
+
+  function nearBottom(el) {
+    return el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+  }
+
+  function scrollSoon() {
+    const t = document.querySelector("#dock .chat-transcript");
+    if (t) requestAnimationFrame(() => { t.scrollTop = t.scrollHeight; });
+  }
+
+  function turn(kind, id, text) {
+    const transcript = document.querySelector("#dock .chat-transcript");
+    if (!transcript) return null;
+    let t = id ? S.turns.get(id) : null;
+    if (!t) {
+      const body = mk("div", { class: "chat-text" });
+      const root = mk("div", { class: `chat-turn ${kind}` }, mk("div", { class: "chat-who" }, kind === "user" ? "You" : "OpenCode"), body);
+      transcript.append(root);
+      t = { root, body, text: "" };
+      if (id) S.turns.set(id, t);
+    }
+    if (text != null) { t.text = text; t.body.textContent = text; }
+    scrollSoon();
+    return t;
+  }
+
+  function appendDelta(id, delta) {
+    const t = turn("assistant", id, null) || turn("assistant", id, "");
+    t.text += delta;
+    t.body.textContent = t.text;
+    scrollSoon();
+  }
+
+  function toolSummary(input) {
+    if (!input || typeof input !== "object") return textOf(input).slice(0, 160);
+    for (const k of ["command", "filePath", "path", "pattern", "query", "url", "description"]) {
+      if (typeof input[k] === "string") return input[k].slice(0, 180);
+    }
+    return JSON.stringify(input).slice(0, 180);
+  }
+
+  function renderSessions() {
+    const sel = document.querySelector("#dock .chat-session");
+    if (!sel) return;
+    sel.replaceChildren(...S.sessions.map((s) => mk("option", { value: s.id, selected: s.id === S.session }, s.title || s.id)));
+    if (S.session && !S.sessions.some((s) => s.id === S.session)) {
+      sel.append(mk("option", { value: S.session, selected: true }, S.session));
+    }
+  }
+
+  async function refreshSessions() {
+    if (S.loadingSessions) return;
+    S.loadingSessions = true;
+    try {
+      const r = await request("chat-sessions");
+      const list = r?.data?.data;
+      if (!Array.isArray(list)) {
+        if (r?.error && S.connected) note("sessions", "Sessions: " + textOf(r.error).slice(0, 200));
+        return;
+      }
+      S.sessions = list;
+      renderSessions();
+      if (!S.session && list.length) await selectSession(list[0].id);
+      else if (!S.session && !list.length && S.connected) await newSession();
+    } finally {
+      S.loadingSessions = false;
+    }
+  }
+
+  async function selectSession(id) {
+    if (!id) return;
+    S.session = id;
+    S.turns.clear();
+    S.toolLines.clear();
+    S.statusLines.clear();
+    const transcript = document.querySelector("#dock .chat-transcript");
+    transcript?.replaceChildren();
+    renderSessions();
+    renderStatus();
+    const r = await request("chat-load", { session: id });
+    if (S.session !== id) return;
+    const messages = r?.data?.data;
+    if (!Array.isArray(messages)) {
+      if (r?.error) note("load", "Could not load this conversation: " + textOf(r.error).slice(0, 200));
+      return;
+    }
+    for (const m of messages) {
+      if (m.type === "user") turn("user", m.id, m.text || "");
+      else if (m.type === "assistant") {
+        const text = (m.content || []).filter((c) => c.type === "text").map((c) => c.text).join("\n");
+        if (text) turn("assistant", m.id, text);
+      }
+    }
+    scrollSoon();
+  }
+
+  async function newSession() {
+    const r = await request("chat-new");
+    const info = r?.data?.data;
+    if (!info?.id) {
+      note("new", "Could not start a chat: " + textOf(r?.error || "no session").slice(0, 200));
+      return;
+    }
+    S.sessions = [info, ...S.sessions.filter((s) => s.id !== info.id)];
+    await selectSession(info.id);
+  }
+
+  async function send() {
+    const box = document.querySelector("#dock .chat-input textarea");
+    const text = box?.value || "";
+    if (!text.trim()) return;
+    if (!S.session) {
+      await newSession();
+      if (!S.session) return;
+    }
+    box.value = "";
+    S.sent.add(text);
+    turn("user", null, text);
+    S.busy = true;
+    status("working…");
+    const r = await request("chat-send", { session: S.session, text });
+    if (r?.error) {
+      note("send", "Not sent: " + textOf(r.error).slice(0, 300));
+      S.busy = false;
+      status("send failed", true);
+    }
+  }
+
+  function renderNotices() {
+    const box = document.querySelector("#dock .chat-notices");
+    if (!box) return;
+    const text = (S.info.banner || "").trim();
+    box.hidden = !text;
+    box.replaceChildren();
+    if (text) {
+      box.append(mk("div", { class: "chat-notice-text" }, text),
+        mk("button", { class: "link", onclick: () => { box.hidden = true; } }, "Dismiss"));
+    }
+  }
+
+  const C = {
+    get active() { return S.active; },
+
+    attach(info = {}) {
+      S.info = info || {};
+      S.active = true;
+      S.turns.clear();
+      S.statusLines.clear();
+      const dock = document.getElementById("dock");
+      const transcript = mk("div", { class: "chat-transcript", role: "log", "aria-live": "polite" });
+      const input = mk("textarea", { rows: "3", placeholder: "Ask OpenCode about this matter…", spellcheck: "true" });
+      const sendBtn = mk("button", { class: "primary", onclick: send }, "Send");
+      const stopBtn = mk("button", { title: "Interrupt the current turn", onclick: async () => {
+        if (!S.session) return;
+        status("interrupting…");
+        const r = await request("chat-interrupt", { session: S.session });
+        if (r?.error) note("interrupt", "Could not interrupt: " + textOf(r.error).slice(0, 200));
+      } }, "Stop");
+      const sessionSel = mk("select", { class: "chat-session", "aria-label": "Conversation",
+        onchange: (ev) => selectSession(ev.target.value) });
+      const tools = mk("span", { class: "dock-tools" },
+        mk("button", { class: "icon-btn", title: "New chat", onclick: () => newSession() }, "＋"),
+        mk("button", { class: "icon-btn", title: info.alone ? "Put OpenCode back beside the documents" : "Move OpenCode to a window of its own",
+          onclick: () => post({ type: "term-move", to: info.alone ? "back" : "window" }) }, info.alone ? "⇲" : "⇱"));
+      dock.replaceChildren(
+        mk("div", { class: "dock-head" },
+          mk("span", { class: "dock-title" }, info.title || "OpenCode"),
+          sessionSel,
+          mk("span", { class: "dock-status" }, "starting…"),
+          tools),
+        mk("div", { class: "chat-notices", hidden: true }),
+        transcript,
+        mk("div", { class: "chat-status" }),
+        mk("div", { class: "chat-input" }, input, mk("div", { class: "chat-input-buttons" },
+          mk("span", { class: "hint" }, "Enter sends · Shift+Enter for a new line"), sendBtn, stopBtn)),
+        mk("div", { class: "dock-dialog", hidden: true }));
+      dock.hidden = false;
+      document.body.classList.add("has-dock");
+      const split = document.getElementById("dock-split");
+      if (split) split.hidden = false;
+      const w = (() => { try { return localStorage.getItem("adhoc.dockWidth"); } catch { return null; } })();
+      if (w) dock.style.width = w;
+      layout();
+      input.addEventListener("keydown", (ev) => {
+        if (ev.key === "Enter" && !ev.shiftKey && !ev.isComposing) { ev.preventDefault(); send(); }
+      });
+      input.focus();
+      renderNotices();
+      renderSessions();
+      renderStatus();
+      post({ type: "chat-ready" });
+      refreshSessions();
+    },
+
+    detach() {
+      S.active = false;
+      const dock = document.getElementById("dock");
+      dock.replaceChildren();
+      dock.hidden = true;
+      document.body.classList.remove("has-dock");
+      const split = document.getElementById("dock-split");
+      if (split) split.hidden = true;
+      layout();
+    },
+
+    // An answer to a request this pane made (sessions, messages, send, …).
+    response(req, result) {
+      const resolve = S.pending.get(req);
+      if (resolve) { S.pending.delete(req); resolve(result); }
+    },
+
+    event(ev) {
+      if (!ev || !ev.type) return;
+      const d = ev.data || {};
+      switch (ev.type) {
+        case "adhoc.ready":
+          S.connected = true;
+          status("connected");
+          refreshSessions();
+          break;
+        case "adhoc.connection":
+          S.connected = d.state === "connected";
+          status(S.connected ? "connected" : "reconnecting…", !S.connected);
+          if (S.connected) refreshSessions();
+          break;
+        case "adhoc.status":
+          status(d.state === "starting" ? "starting OpenCode…" : "reconnecting…");
+          if (d.error) note("connection", textOf(d.error).slice(0, 240));
+          break;
+        case "session.created":
+          refreshSessions();
+          break;
+        case "session.text.delta":
+          if (d.sessionID === S.session) appendDelta(d.assistantMessageID, d.delta || "");
+          break;
+        case "session.text.ended":
+          if (d.sessionID === S.session && d.text != null) {
+            const t = S.turns.get(d.assistantMessageID);
+            if (t) { t.text = d.text; t.body.textContent = d.text; } else turn("assistant", d.assistantMessageID, d.text);
+          }
+          break;
+        case "session.tool.called": {
+          if (d.sessionID !== S.session) break;
+          const line = `tool ${d.id}: ${toolSummary(d.input)}`;
+          S.toolLines.set(d.id, line);
+          note("tool:" + d.id, line);
+          break;
+        }
+        case "session.tool.progress":
+          if (d.sessionID === S.session && S.toolLines.has(d.id)) note("tool:" + d.id, S.toolLines.get(d.id) + " …");
+          break;
+        case "session.tool.success":
+          if (d.sessionID === S.session) note("tool:" + d.id, (S.toolLines.get(d.id) || `tool ${d.id}`) + " — done");
+          break;
+        case "session.tool.failed":
+          if (d.sessionID === S.session) note("tool:" + d.id,
+            (S.toolLines.get(d.id) || `tool ${d.id}`) + " — failed: " + (d.error?.message || "error"));
+          break;
+        case "experimental.job.updated": {
+          const j = d.info || {};
+          if (j.sessionID && j.sessionID !== S.session) break;
+          const label = j.kind === "subagent" ? `reader ${j.agent || ""}` : j.kind === "shell" ? "background command" : j.kind || "job";
+          note("job:" + j.id, `${label}: ${j.description || j.title || j.command || ""} — ${j.status || ""}`);
+          break;
+        }
+        case "session.retry.scheduled":
+          if (d.sessionID === S.session) note("retry", `retrying (attempt ${d.attempt}): ${d.error?.message || ""}`);
+          break;
+        case "session.compaction.started":
+          if (d.sessionID === S.session) note("compaction", "compacting the conversation…");
+          break;
+        case "session.compaction.ended":
+          if (d.sessionID === S.session) note("compaction", "");
+          break;
+        case "session.execution.started":
+          if (d.sessionID === S.session) { S.busy = true; status("working…"); }
+          break;
+        case "session.execution.succeeded":
+        case "session.execution.interrupted":
+          if (d.sessionID === S.session) {
+            S.busy = false; status("connected");
+            note("retry", ""); note("error", "");
+            refreshSessions();
+          }
+          break;
+        case "session.execution.failed":
+          if (d.sessionID === S.session) {
+            S.busy = false;
+            status("error", true);
+            note("error", d.error?.message || "The turn failed.");
+          }
+          break;
+        case "session.idle":
+          if (d.sessionID === S.session) { S.busy = false; status("connected"); }
+          break;
+        case "permission.asked":
+          note("permission", `Permission requested: ${d.action || ""} ${(d.resources || []).join(", ")}`);
+          break;
+        default:
+          break;
+      }
+    },
+
+    // Loose files dropped on the chat pane: their paths go into the draft.
+    paste(paths) {
+      const box = document.querySelector("#dock .chat-input textarea");
+      if (!box || !paths?.length) return;
+      const add = paths.map((p) => (/^[\w@%+=:,./-]+$/.test(p) ? p : "'" + p.replace(/'/g, "'\\''") + "'")).join(" ") + " ";
+      box.value = box.value ? box.value.replace(/\s*$/, " ") + add : add;
+      box.focus();
+    },
+
+    // The window is being closed while the agent runs: ask first (as term.js).
+    confirmClose(text, choices) {
+      const box = document.querySelector("#dock .dock-dialog");
+      if (!box) return post({ type: "term-close", action: "end" });
+      box.replaceChildren(mk("p", {}, text), mk("div", { class: "row" }, ...(choices || []).map((c) =>
+        mk("button", { class: c.primary ? "primary" : "", onclick: () => {
+          box.hidden = true;
+          if (c.action !== "cancel") post({ type: "term-close", action: c.action });
+        } }, c.label))));
+      box.hidden = false;
+      box.querySelector("button")?.focus();
+    },
+
+    exited(code, message) {
+      S.busy = false;
+      status(code ? `ended (exit ${code})` : "ended", !!code);
+      if (message) note("exit", message);
+      const box = document.querySelector("#dock .chat-input textarea");
+      if (box) box.disabled = true;
+    },
+  };
+
+  window.adhocChat = C;
+})();

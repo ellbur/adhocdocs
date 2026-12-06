@@ -26,6 +26,7 @@ mod export;
 mod files;
 mod launcher;
 mod term;
+mod agent;
 mod protocol;
 mod render;
 
@@ -54,6 +55,8 @@ pub enum UserEvent {
     /// The terminal's output, and its program's exit code.
     TermOut(Vec<u8>),
     TermExit(u32),
+    /// An OpenCode event from the session's agent harness.
+    AgentEvent(String, Value),
     /// A limited copy's original finished fetching: the content, and "here" or "failed".
     Fetched(String, String),
     /// Files dragged over a window from outside: the window, "over", "leave" or "drop",
@@ -74,6 +77,8 @@ struct Args {
     banner: String,
     /// where the terminal starts: "beside" the documents, or in a "window" of its own
     dock: String,
+    /// the session's agent: "claude" (terminal) or "opencode" (chat pane)
+    agent: String,
     launcher: bool,
     /// `locate` in the API: where things are on screen, for scripted screenshots (tools/screenshots)
     test_hooks: bool,
@@ -81,7 +86,7 @@ struct Args {
 
 fn args() -> Result<Args, String> {
     let mut a = Args { matter: PathBuf::new(), socket: None, user: std::env::var("USER").or_else(|_| std::env::var("USERNAME")).unwrap_or("user".into()), annotate: None,
-                      run: vec![], banner: String::new(), dock: "beside".into(), launcher: false, test_hooks: false };
+                      run: vec![], banner: String::new(), dock: "beside".into(), agent: "claude".into(), launcher: false, test_hooks: false };
     let mut it = std::env::args().skip(1);
     while let Some(x) = it.next() {
         match x.as_str() {
@@ -93,9 +98,10 @@ fn args() -> Result<Args, String> {
             "--launcher" => a.launcher = true,
             "--test-hooks" => a.test_hooks = true,
             "--dock" => a.dock = it.next().ok_or("--dock needs beside or window")?,
+            "--agent" => a.agent = it.next().ok_or("--agent needs claude or opencode")?,
             "--run" => { a.run = it.by_ref().collect(); }
             "-h" | "--help" => {
-                println!("adhoc-viewer --matter <dir> [--socket <path>] [--user <id>] [--annotate <cmd>] [--banner <text>] [--test-hooks] [--run <command>…]\n\
+                println!("adhoc-viewer --matter <dir> [--socket <path>] [--user <id>] [--annotate <cmd>] [--banner <text>] [--agent claude|opencode] [--test-hooks] [--run <command>…]\n\
                           adhoc-viewer --launcher --annotate <adhoc command>");
                 std::process::exit(0);
             }
@@ -104,6 +110,9 @@ fn args() -> Result<Args, String> {
     }
     if a.matter.as_os_str().is_empty() && !a.launcher {
         return Err("--matter is required".into());
+    }
+    if a.agent != "claude" && a.agent != "opencode" {
+        return Err("--agent needs claude or opencode".into());
     }
     Ok(a)
 }
@@ -173,6 +182,8 @@ struct App {
     job_tx: mpsc::Sender<Job>,
     proxy: EventLoopProxy<UserEvent>,
     term: Option<Session>,
+    /// the OpenCode harness connection, when the session's agent is opencode
+    agent: Option<agent::Agent>,
     /// started with --test-hooks: `locate` answers
     test_hooks: bool,
 }
@@ -188,6 +199,8 @@ struct Session {
     alone: Option<String>,
     attached_once: bool,
     ended_by_user: bool,
+    /// "claude" (a terminal) or "opencode" (the chat pane)
+    agent: String,
 }
 
 impl Session {
@@ -469,18 +482,26 @@ impl App {
 
     // -- the session's terminal ---------------------------------------------------------------
 
-    /// Show the terminal in its window, redrawn from its output so far.
+    /// Show the harness in its window: the terminal, or OpenCode's chat pane.
     fn term_attach(&mut self) {
         let Some(s) = self.term.as_mut() else { return };
+        let opencode = s.agent == "opencode";
         let info = json!({
-            "title": "Claude Code", "alone": s.alone.as_deref() == Some(s.win.as_str()), "first": !s.attached_once,
+            "title": if opencode { "OpenCode" } else { "Claude Code" },
+            "agent": s.agent,
+            "banner": s.banner,
+            "alone": s.alone.as_deref() == Some(s.win.as_str()), "first": !s.attached_once,
             "exited": s.term.as_ref().and_then(|t| t.exited).filter(|c| *c != 0).map(|c| json!({"code": c})),
         });
         s.attached_once = true;
         let replay = s.term.as_ref().map(|t| b64(t.replay())).unwrap_or_default();
         let win = s.win.clone();
         if self.windows.get(&win).is_some_and(|w| w.ready) {
-            self.eval(&win, &format!("adhocTerm.attach({}, {})", json!(replay), info));
+            if opencode {
+                self.eval(&win, &format!("adhocChat.attach({})", info));
+            } else {
+                self.eval(&win, &format!("adhocTerm.attach({}, {})", json!(replay), info));
+            }
         }
     }
 
@@ -490,7 +511,7 @@ impl App {
         let from = s.win.clone();
         let dest = if to == "window" {
             if s.alone.as_deref() == Some(from.as_str()) { return }
-            let title = format!("{}: Claude Code", self.title);
+            let title = format!("{}: {}", self.title, self.agent_label());
             let w = self.open_window_as(target, Some(title), (900.0, 860.0));
             self.term.as_mut().unwrap().alone = Some(w.clone());
             // the documents' window stays the one Claude's commands go to
@@ -501,7 +522,7 @@ impl App {
             let Some(w) = self.windows.keys().find(others).or_else(|| s.alone.as_ref().filter(|a| **a != from)).cloned() else { return };
             w
         };
-        self.eval(&from, "adhocTerm.detach()");
+        self.eval(&from, if self.opencode() { "adhocChat.detach()" } else { "adhocTerm.detach()" });
         self.term.as_mut().unwrap().win = dest.clone();
         self.term_attach();
         if to != "window" {
@@ -521,8 +542,14 @@ impl App {
             quit(code as i32);
         }
         let win = s.win.clone();
-        let msg = format!("The session ended with an error (exit {}). Its output is above; close the window when you're done.", code);
-        self.eval(&win, &format!("adhocTerm.exited({}, {})", code, json!(msg)));
+        let opencode = s.agent == "opencode";
+        let msg = format!("The {} session ended with an error (exit {}). Its output is above; close the window when you're done.",
+                          if opencode { "OpenCode" } else { "Claude Code" }, code);
+        if opencode {
+            self.eval(&win, &format!("adhocChat.exited({}, {})", code, json!(msg)));
+        } else {
+            self.eval(&win, &format!("adhocTerm.exited({}, {})", code, json!(msg)));
+        }
     }
 
     fn result(&mut self, win: &str, seq: u64, mut result: Value, matter: &Mutex<Matter>) {
@@ -550,6 +577,58 @@ impl App {
                 self.send(&to, json!({"cmd": "adopt", "spec": result}), waiter);
             }
         }
+    }
+
+    fn opencode(&self) -> bool {
+        self.term.as_ref().is_some_and(|s| s.agent == "opencode")
+    }
+
+    fn agent_label(&self) -> &'static str {
+        if self.opencode() { "OpenCode" } else { "Claude Code" }
+    }
+
+    /// Start the session's command at the terminal size the shell gave, if it
+    /// isn't already running. For OpenCode this is the server in the container;
+    /// its output stays off screen (the chat pane is the interface).
+    fn start_command(&mut self, win: &str, cols: u16, rows: u16, proxy: &EventLoopProxy<UserEvent>) {
+        let Some(s) = self.term.as_mut().filter(|s| s.win == win) else { return };
+        if let Some(t) = &s.term {
+            t.resize(cols, rows);
+            return;
+        }
+        let (out, exit) = (proxy.clone(), proxy.clone());
+        let banner = s.banner.replace('\n', "\r\n");
+        let opencode = s.agent == "opencode";
+        match term::Term::spawn(&s.argv, cols, rows, move |b| { let _ = out.send_event(UserEvent::TermOut(b)); },
+                                move |c| { let _ = exit.send_event(UserEvent::TermExit(c)); }) {
+            Ok(mut t) => {
+                if !opencode && !banner.is_empty() {
+                    let b = format!("\x1b[2m{}\x1b[0m\r\n", banner.trim_end());
+                    t.saw(b.as_bytes());
+                    self.eval(win, &format!("adhocTerm.out(\"{}\")", b64(b.as_bytes())));
+                }
+                self.term.as_mut().unwrap().term = Some(t);
+            }
+            Err(e) => {
+                eprintln!("{}", json!({"error": format!("the session's command did not start: {}", e)}));
+                quit(1);
+            }
+        }
+    }
+
+    /// A chat action, answered to the window as `adhocChat.response(req, result)`.
+    fn agent_request(&self, win: &str, req: Value, method: &str, path: String, body: Option<Value>) {
+        let Some(a) = self.agent.as_ref() else {
+            let r = json!({"status": 0, "error": "no OpenCode harness in this session"});
+            self.eval(win, &format!("adhocChat.response({}, {})", req, r));
+            return;
+        };
+        let (dir, password, proxy, win) = (a.dir.clone(), a.password.clone(), self.proxy.clone(), win.to_string());
+        let method = method.to_string();
+        std::thread::spawn(move || {
+            let r = agent::request(&dir, &password, &method, &path, body);
+            let _ = proxy.send_event(UserEvent::Eval(win.clone(), format!("adhocChat.response({}, {})", req, r)));
+        });
     }
 }
 
@@ -627,12 +706,14 @@ fn main() {
         owners: BTreeMap::new(), waiting: HashMap::new(), gathers: HashMap::new(), history: Default::default(), seq: 0,
         title: format!("adhocdocs: {}", root_name), user: a.user.clone(), job_tx, proxy: proxy.clone(),
         term: (!a.run.is_empty()).then(|| Session { argv: a.run.clone(), banner: a.banner.clone(), term: None, win: "w1".into(),
-                                                     alone: None, attached_once: false, ended_by_user: false }),
+                                                     alone: None, attached_once: false, ended_by_user: false,
+                                                     agent: a.agent.clone() }),
+        agent: None,
         test_hooks: a.test_hooks,
     };
     app.open_window(&event_loop);
     if a.dock == "window" && app.term.is_some() {
-        let w = app.open_window_as(&event_loop, Some(format!("{}: Claude Code", app.title)), (900.0, 860.0));
+        let w = app.open_window_as(&event_loop, Some(format!("{}: {}", app.title, app.agent_label())), (900.0, 860.0));
         let s = app.term.as_mut().unwrap();
         s.win = w.clone();
         s.alone = Some(w);
@@ -641,6 +722,12 @@ fn main() {
 
     // The API: commands go to the shells, results come back over IPC.
     let socket = a.socket.clone().unwrap_or_else(|| api::default_socket(&matter.lock().unwrap().root));
+    if a.agent == "opencode" {
+        let password = std::env::var("OPENCODE_PASSWORD")
+            .or_else(|_| std::env::var("OPENCODE_SERVER_PASSWORD")).unwrap_or_default();
+        let dir = socket.parent().map(|p| p.to_path_buf()).unwrap_or_default();
+        app.agent = Some(agent::Agent::new(dir, password));
+    }
     api::serve(socket.clone(), proxy.clone(), panes.clone());
     let _ = SOCKET.set(socket.clone());
     eprintln!("{}", json!({"viewer": "running", "socket": socket}));
@@ -658,9 +745,17 @@ fn main() {
                         choices.push(json!({"label": "Put it back beside the documents", "action": "back"}));
                     }
                     choices.push(json!({"label": "Cancel", "action": "cancel"}));
-                    let text = "Claude Code is still running. Closing its window ends the session. \
-                                (To continue the conversation later: claude --resume.)";
-                    app.eval(&w, &format!("adhocTerm.confirmClose({}, {})", json!(text), json!(choices)));
+                    let text = if app.opencode() {
+                        "OpenCode is still running. Closing its window ends the session."
+                    } else {
+                        "Claude Code is still running. Closing its window ends the session. \
+                         (To continue the conversation later: claude --resume.)"
+                    };
+                    if app.opencode() {
+                        app.eval(&w, &format!("adhocChat.confirmClose({}, {})", json!(text), json!(choices)));
+                    } else {
+                        app.eval(&w, &format!("adhocTerm.confirmClose({}, {})", json!(text), json!(choices)));
+                    }
                 } else if app.windows.len() > 1 {
                     if app.term.as_ref().is_some_and(|s| s.win == w) {
                         app.term_move(target, "back");
@@ -683,6 +778,12 @@ fn main() {
                 app.eval(&win, &format!("adhocTerm.out(\"{}\")", b64(&bytes)));
             }
             Event::UserEvent(UserEvent::TermExit(code)) => app.term_exited(code),
+            Event::UserEvent(UserEvent::AgentEvent(win, event)) => {
+                // The harness belongs to the session, so its events follow
+                // the chat pane if the user moves it to another window.
+                let win = app.term.as_ref().map(|s| s.win.clone()).unwrap_or(win);
+                app.eval(&win, &format!("adhocChat.event({})", event));
+            }
             Event::UserEvent(UserEvent::Command(cmd, reply)) => app.dispatch(target, cmd, reply),
             Event::UserEvent(UserEvent::Service(win, id, result)) => {
                 app.eval(&win, &format!("adhoc.served({}, {})", id, result));
@@ -725,32 +826,35 @@ fn main() {
                         if app.term.as_ref().is_some_and(|s| s.win == win) {
                             app.term_attach();
                         }
+                        if app.opencode() {
+                            let (p, w) = (proxy.clone(), win.clone());
+                            if let Some(a) = app.agent.as_mut() { a.start(p, w); }
+                        }
                     }
                     "term-size" => {
                         let (cols, rows) = (v["cols"].as_u64().unwrap_or(80) as u16, v["rows"].as_u64().unwrap_or(24) as u16);
-                        let Some(s) = app.term.as_mut().filter(|s| s.win == win) else { return };
-                        if let Some(t) = &s.term {
-                            t.resize(cols, rows);
-                            return;
-                        }
-                        // the first size: start the session's command at it
-                        let (out, exit) = (proxy.clone(), proxy.clone());
-                        let banner = s.banner.replace('\n', "\r\n");
-                        match term::Term::spawn(&s.argv, cols, rows, move |b| { let _ = out.send_event(UserEvent::TermOut(b)); },
-                                                move |c| { let _ = exit.send_event(UserEvent::TermExit(c)); }) {
-                            Ok(mut t) => {
-                                if !banner.is_empty() {
-                                    let b = format!("\x1b[2m{}\x1b[0m\r\n", banner.trim_end());
-                                    t.saw(b.as_bytes());
-                                    app.eval(&win, &format!("adhocTerm.out(\"{}\")", b64(b.as_bytes())));
-                                }
-                                app.term.as_mut().unwrap().term = Some(t);
-                            }
-                            Err(e) => {
-                                eprintln!("{}", json!({"error": format!("the session's command did not start: {}", e)}));
-                                quit(1);
-                            }
-                        }
+                        app.start_command(&win, cols, rows, &proxy);
+                    }
+                    "chat-ready" => app.start_command(&win, 80, 24, &proxy),
+                    "chat-sessions" => app.agent_request(&win, v["req"].clone(), "GET",
+                        "/api/session?limit=50&order=desc&parentID=null".into(), None),
+                    "chat-new" => app.agent_request(&win, v["req"].clone(), "POST",
+                        "/api/session".into(), Some(json!({}))),
+                    "chat-load" => {
+                        let id = v["session"].as_str().unwrap_or("");
+                        app.agent_request(&win, v["req"].clone(), "GET",
+                            format!("/api/session/{}/message?limit=500&order=asc", id), None);
+                    }
+                    "chat-send" => {
+                        let id = v["session"].as_str().unwrap_or("");
+                        let body = json!({"text": v["text"].as_str().unwrap_or(""), "delivery": "steer"});
+                        app.agent_request(&win, v["req"].clone(), "POST",
+                            format!("/api/session/{}/prompt", id), Some(body));
+                    }
+                    "chat-interrupt" => {
+                        let id = v["session"].as_str().unwrap_or("");
+                        app.agent_request(&win, v["req"].clone(), "POST",
+                            format!("/api/session/{}/interrupt", id), None);
                     }
                     "term-in" => {
                         let data = v["data"].as_str().unwrap_or("");

@@ -1,0 +1,75 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "model": "anthropic/claude-sonnet-5-5",
+  "small_model": "anthropic/claude-haiku-5-5",
+  "default_agent": "build",
+  "update": "disable",
+  "snapshots": false,
+  "formatter": false,
+  "providers": {
+    "anthropic": {
+      "settings": {
+        "baseURL": "http://127.0.0.1:3129",
+        "transport": "http",
+        "apiKey": "sk-ant-api-on-host-00000000000000000000"
+      },
+      "models": {
+        "claude-sonnet-5-5": {
+          "modelID": "claude-sonnet-5-5",
+          "name": "Claude Sonnet 5.5",
+          "capabilities": {
+            "tools": true,
+            "temperature": false,
+            "input": ["text", "image", "pdf"],
+            "output": ["text"],
+            "reasoning": { "supported": true }
+          },
+          "limit": { "context": 1000000, "output": 128000 }
+        },
+        "claude-opus-5-5": {
+          "modelID": "claude-opus-5-5",
+          "name": "Claude Opus 5.5",
+          "capabilities": {
+            "tools": true,
+            "temperature": false,
+            "input": ["text", "image", "pdf"],
+            "output": ["text"],
+            "reasoning": { "supported": true }
+          },
+          "limit": { "context": 1000000, "output": 128000 }
+        },
+        "claude-haiku-5-5": {
+          "modelID": "claude-haiku-5-5",
+          "name": "Claude Haiku 5.5",
+          "capabilities": {
+            "tools": true,
+            "temperature": false,
+            "input": ["text", "image", "pdf"],
+            "output": ["text"],
+            "reasoning": { "supported": true }
+          },
+          "limit": { "context": 1000000, "output": 128000 }
+        }
+      }
+    }
+  },
+  "permissions": [
+    { "action": "*", "resource": "*", "effect": "allow" }
+  ],
+  "policies": [
+    { "action": "provider.use", "resource": "*", "effect": "deny" },
+    { "action": "provider.use", "resource": "anthropic", "effect": "allow" },
+    { "action": "integration.connect", "resource": "*", "effect": "deny" },
+    { "action": "mcp.use", "resource": "*", "effect": "deny" },
+    { "action": "websearch.use", "resource": "*", "effect": "deny" },
+    { "action": "tool.use", "resource": "webfetch:*", "effect": "deny" },
+    { "action": "tool.use", "resource": "websearch:*", "effect": "deny" },
+    { "action": "tool.use", "resource": "question:*", "effect": "deny" },
+    { "action": "plugin.use", "resource": "*", "effect": "deny" },
+    { "action": "plugin.use", "resource": "adhoc-audit", "effect": "allow" },
+    { "action": "plugin.use", "resource": "/etc/opencode/plugins/adhoc-audit", "effect": "allow" },
+    { "action": "plugin.use", "resource": "file:///etc/opencode/plugins/adhoc-audit", "effect": "allow" }
+  ],
+  "instructions": ["/etc/opencode/CLAUDE.md"],
+  "plugins": ["./plugins/adhoc-audit"]
+}
