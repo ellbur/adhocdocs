@@ -345,7 +345,7 @@ exactly as with a terminal of the system's.
 
 `view highlight` marks a place in a document pane until it's cleared, with
 a label from Claude saying what it is. A pane with highlights gets a bar
-under its header:
+at its very top, above the header:
 
 ```
 Highlights  ‹ Prev  3 of 7  Next ›   §5 Delivery / risk of loss: …
@@ -364,6 +364,11 @@ Highlights  ‹ Prev  3 of 7  Next ›   §5 Delivery / risk of loss: …
 - A pane with a **sequence** (`view sequence`, or a list's preview) shows
   Prev/Next buttons for it too. Then `]` and `[` step through the
   sequence, and the highlights are stepped with their own buttons.
+
+The bar is above the header, the dates strip and the links because those
+change height from one document to the next: below them, the buttons would
+move under the pointer while clicking through a sequence. For the same
+reason the position (`3 of 7`) has a fixed width and the label comes last.
 
 The buttons have tooltips naming the keys, since the keys are easy to
 miss. `view state` marks the highlight the user is on `"current": true`.
