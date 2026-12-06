@@ -2870,9 +2870,9 @@ class WebPane {
     themeFrame(this.frame);
     const d = this.doc();
     if (!d || !d.body) return;
+    for (const ev of ["selectionchange", "mouseup", "keyup"]) d.addEventListener(ev, statusSoon, ev !== "selectionchange");     // "this" (#114)
     d.addEventListener("keydown", onKey);
     d.addEventListener("mousedown", () => focus(this.id), true);
-    for (const ev of ["selectionchange", "mouseup", "keyup"]) d.addEventListener(ev, statusSoon, ev !== "selectionchange");
     d.addEventListener("click", (ev) => {
       const a = ev.target.closest("a[href]");
       if (a && a.getAttribute("href").startsWith("loc:")) {
