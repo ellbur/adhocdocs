@@ -125,7 +125,8 @@ where they stand, not on how big the map is:
 
 - **Only the room's own neighbours** are nodes, at most four on each side
   and two above and below. More become one "+N more" node that opens the
-  whole cell as a grid.
+  whole cell as a grid. Back from the grid is the room as it was, turned
+  the same way, with the same room marked ◀.
 - **Rooms two steps away** are not drawn, and there are no edges between
   neighbours. Stepping to a neighbour shows its own.
 - **What isn't on the map yet** is one "…" per cell at most, never a count

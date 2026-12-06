@@ -2262,12 +2262,17 @@ class WebPane {
     const old = this.room && this.room !== id ? this.roomSection(this.room) : null;
     const shot = old && !old.hidden && !old.dataset.of && !sec.dataset.of ? this.snapshot(old) : null;
     const way = shot && this.wayTo(old, id);
-    if (this.room !== id) {
+    // back from a room's own "+N more" list: the room as it was, turned the same way, with the
+    // same room marked as where the user came from
+    const returning = !!old && old.dataset.of === id;
+    if (this.room !== id && !returning) {
       const back = sec.querySelector(`.gin > a.gn[data-cell][href="#room-${CSS.escape(this.room || "")}"]`);
       this.roomOrient = way && back ? orientFor(back.dataset.cell, OPPOSITE[way]) : sec.dataset.of ? this.roomOrient : null;
     }
     if (push && this.room && this.room !== id) this.roomBack.push(this.room);
-    if (this.room && this.room !== id) this.roomFrom = this.room;
+    // where the user came from: a room's own list, into it or back, isn't a step away from the room;
+    // from a list to one of its rooms, it's the list's room
+    if (this.room && this.room !== id && !returning && sec.dataset.of !== this.room) this.roomFrom = old?.dataset.of || this.room;
     if (this.room !== id) { this.roomPath.push(id); if (this.roomPath.length > 200) this.roomPath.shift(); }
     if (this.room !== id) this.roomMore = this.roomDate = null;     // a selected "…" or date belongs to its room
     this.room = id;
