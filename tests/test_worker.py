@@ -190,4 +190,4 @@ def test_the_room_offers_a_worker_in_its_documents_cell(m):
     html = base64.b64decode(explore.render(*explore.load(m, "t"))["index.html"]).decode()
     sec = html[html.index(f'data-room="{room}"'):]
     sec = sec[:sec.index("</section>")]
-    assert 'data-worker' not in sec and "Claude Haiku found 2 documents" in sec
+    assert 'data-worker' not in sec and "An agent found 2 documents" in sec

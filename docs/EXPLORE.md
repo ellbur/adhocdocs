@@ -102,7 +102,7 @@ Each room is drawn as a small graph on a grid of labelled cells:
 - **A faint line at the foot** says how to go further: ask Claude about
   *this*. There is no button to copy a prompt: *this* is the room.
 - **Workers** ([WORKERS.md](WORKERS.md)): in a person's room the
-  Documents "…" can also be handed to Claude Haiku, which looks for the
+  Documents "…" can also be handed to an agent (Claude Haiku), which looks for the
   documents that mention them while the user walks on. Its "…" spins and
   counts, its room's node carries a ring wherever it's drawn, and what it
   finds is joined to the room as it goes.

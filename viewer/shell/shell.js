@@ -2685,13 +2685,13 @@ class WebPane {
       const w = WORK.get(workKey(map, rid, a.dataset.worker)), on = !!w && working(w);
       a.classList.toggle("working", on);
       $(".gt", a).textContent = on ? (w.found ? String(w.found) : "") : "…";
-      if (on) a.title = `Claude Haiku is looking for documents that mention ${title}: ${w.text || "starting"}`;
+      if (on) a.title = `An agent is looking for documents that mention ${title}: ${w.text || "starting"}`;
     }
     const nav = $(".ex-nav", sec);
     let ind = nav && $(".ex-work", nav);
     if (nav && !ind) { ind = d.createElement("a"); ind.className = "ex-work"; ind.dataset.workGo = ""; nav.append(ind); }
     if (ind) {
-      ind.textContent = atWork.length ? `⟳ Claude Haiku: ${atWork.length} at work` : "";
+      ind.textContent = atWork.length ? `⟳ ${atWork.length === 1 ? "an agent" : `${atWork.length} agents`} at work` : "";
       ind.title = atWork.map((w) => `${w.title}: ${w.text || "starting"}`).join("\n") + (atWork.length ? "\nClick to go there" : "");
     }
     const st = $(".ex-status", sec);
@@ -2707,19 +2707,19 @@ class WebPane {
     };
     let line = null;
     if (job && working(job)) {
-      line = [`Claude Haiku is looking for documents that mention ${title} · ${job.text || "starting"}`
+      line = [`An agent is looking for documents that mention ${title} · ${job.text || "starting"}`
               + (job.found ? ` · ${job.found} found` : "") + " ", button("Stop", "stop", { key: job.key })];
     } else if (job && job.state === "failed") {
-      line = [`Claude Haiku couldn't look: ${job.error || "it stopped"} `,
+      line = [`The agent couldn't look: ${job.error || "it stopped"} `,
               button("Try again", "start", { room: rid, task: job.task })];
     } else if (job && job.state === "done" && !sel) {
-      line = [`Claude Haiku found ${job.found} ${job.found === 1 ? "document" : "documents"} that `
+      line = [`The agent found ${job.found} ${job.found === 1 ? "document" : "documents"} that `
               + `${job.found === 1 ? "mentions" : "mention"} ${title}`
               + (job.searches ? ` (${job.searches} ${job.searches === 1 ? "search" : "searches"}` + (job.cost != null ? `, $${job.cost.toFixed(3)})` : ")") : "")];
       st.title = job.summary || "";
     } else if (sel) {
       line = ["Ask Claude about this to find more documents, or ",
-              button(`Let Claude Haiku look for documents that mention ${title}`, "start", { room: rid, task: sel.dataset.worker })];
+              button(`Let an agent look for documents that mention ${title}`, "start", { room: rid, task: sel.dataset.worker })];
     }
     if (line) { st.replaceChildren(...line.map((x) => typeof x === "string" ? d.createTextNode(x) : x)); st.classList.add("on"); }
   }
@@ -3371,7 +3371,7 @@ function fillTags(d) {
 }
 
 // -- an explore map's workers (workers.rs, worker.py) --------------------------------------------
-// Jobs the user started from a map: Claude Haiku doing one small thing for one room. They
+// Jobs the user started from a map: an agent (Claude Haiku) doing one small thing for one room. They
 // belong to the viewer, not a pane, so they carry on while the user walks, and their progress
 // is shown wherever their map is.
 

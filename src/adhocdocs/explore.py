@@ -973,7 +973,7 @@ def _graph(rooms, adj, rid, exits):
 def _author(by) -> str:
     by = str(by)
     if by.startswith("worker:"):
-        return "Claude " + by.removeprefix("worker:").capitalize()
+        return "an agent"           # Claude Haiku, but the user needn't know which model (#107)
     return by.removeprefix("user:")
 
 
@@ -983,10 +983,10 @@ def _work_line(r: dict) -> str:
     for t, w in (r.get("work") or {}).items():
         n = w.get("found", 0)
         if w.get("state") == "done":
-            out.append(f"Claude Haiku found {n} {'document' if n == 1 else 'documents'} that "
+            out.append(f"An agent found {n} {'document' if n == 1 else 'documents'} that "
                        f"{'mentions' if n == 1 else 'mention'} them" + (f" ({w['at'][:10]})" if w.get("at") else ""))
         elif w.get("state") == "stopped":
-            out.append(f"Claude Haiku was stopped looking for {WORK.get(t, t)} ({n} found)")
+            out.append(f"An agent was stopped looking for {WORK.get(t, t)} ({n} found)")
     return " · ".join(out)
 
 

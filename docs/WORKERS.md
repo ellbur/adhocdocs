@@ -20,21 +20,22 @@ The first and only task: **the documents that mention a person**.
    looked (even when the room is explored: its documents are the emails the
    person sent and received, not the ones that talk *about* them).
 2. Selecting the "…" makes the status line offer both ways on: *Ask Claude
-   about this to find more documents, or* **Let Claude Haiku look for
-   documents that mention Dana Okafor**.
+   about this to find more documents, or* **Let an agent look for
+   documents that mention Dana Okafor**. The map says "an agent", not
+   which model: the user needn't care (#107).
 3. Clicking the button starts it. The "…" becomes a spinning ring with a
    count of what's been found; the status line says what it's doing
    (*searching Okafor AND pallet*, *reading "Cycle count results"*, *found
-   "PO-BMS-26-0112.pdf"*) with **Stop**; the nav says *⟳ Claude Haiku: 1
-   at work*. The user can walk away: the person's node, wherever it is
+   "PO-BMS-26-0112.pdf"*) with **Stop**; the nav says *⟳ an agent at
+   work*. The user can walk away: the person's node, wherever it is
    drawn (a neighbour, a chip two steps away), carries a small spinning
    ring, and clicking the nav's count goes back there.
 4. What it finds is added to the map as it goes, under the map's lock: each
    document joined to the person ("names them"; from the document's room,
-   the person is "named"), with Claude Haiku's few words on how as the
-   document's note ("— Claude Haiku"). New rooms are marked ✦ as anything
+   the person is "named"), with the agent's few words on how as the
+   document's note ("— an agent"). New rooms are marked ✦ as anything
    Claude adds.
-5. When it's done the status line says *Claude Haiku found 6 documents that
+5. When it's done the status line says *The agent found 6 documents that
    mention Dana Okafor (3 searches, $0.003)*, and its own summary is the
    tooltip. The room's foot says so for good.
 
