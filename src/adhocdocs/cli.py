@@ -2666,7 +2666,7 @@ an elided quotation (in order).""")
             files = {"index.html": base64.b64encode(html_doc.encode()).decode(),
                      **{name: base64.b64encode(png).decode() for name, png in page.images.items()}}
             c = {"cmd": "pane", "kind": "page", "files": files, "title": page.meta.get("title") or Path(a.file).stem,
-                 "update": a.pane, "window": a.window}
+                 "update": a.pane, "window": a.window, "source": _source(m, a.file)}
             shown = viewmod.command(m, {k: v for k, v in c.items() if v is not None})
             out({**shown, **literate.summary(results)})
         elif a.cmd == "export":
@@ -2789,6 +2789,19 @@ can check what you said against them. Define or edit the entity first if
 the card would be empty or out of date. `view card --at LOC` shows the
 card for the mention or date at LOC; with neither, the selection's. It
 stays until the user moves on (Escape, a click, another name).
+
+"This": when the user says "this" (explain this, edit this, who's this?),
+`view this` says what they mean: the narrowest thing selected in the pane
+they're in, then what is around it, layer by layer outward (the paragraph
+and its heading, the page or document, the list it was opened from; --out
+N for more, up to the window). It is exact: text selected in a page comes
+with "at", the page file, line and column, and an old_string that occurs
+once in that file, to edit there without searching (exact: false when it
+had to be widened to whole lines to be unique; found: false when the text
+isn't in the source as drawn, as in a quotation). A quotation gives its
+reference ID and the directive that places it; a list's rows their lines
+in the list file; a map its room (as `view explore state`). The status
+line at the bottom of the viewer names "this" for the user.
 
 Exploring: for an overview that isn't one long list, `view explore new`
 starts a map with a few anchors that the user walks room by room; when they
@@ -3016,6 +3029,9 @@ def view(argv=None):
     s.add_argument("--window", help="move: the window to move it to; close: the window")
     s.add_argument("--layout", choices=["tabs", "single", "split-v", "split-h", "grid"], help="new: its layout")
     sub.add_parser("state", help="windows, panes, what's visible, selections, marks, form values")
+    s = sub.add_parser("this", help='what the user means by "this": what they selected, then what is around it, '
+                                    'layer by layer outward; in a page, where it is in the file, for an exact edit')
+    s.add_argument("--out", type=int, default=2, help="how many layers around it (default 2; the window is the last)")
     sub.add_parser("selection", help="the focused pane's selection and marks, and the entity or date it is "
                                      "(a date with its resolved day: analyze around DAY says what is near it)")
     s = sub.add_parser("history")
@@ -3046,6 +3062,10 @@ def view(argv=None):
     if a.cmd == "explore":
         _explore(m, a)
         return
+    if a.cmd == "this":
+        from . import this as thismod
+        out(thismod.resolve(m, viewmod.command(m, {"cmd": "this"}), a.out))
+        return
     c = {"cmd": a.cmd}
     if a.cmd == "card":
         if a.entity:
@@ -3074,7 +3094,7 @@ def view(argv=None):
         header, _ = lists.read(a.file)
         c = {"cmd": "pane", "kind": "list", "files": files, "sequence": sequence,
              "title": header.get("title") or Path(a.file).stem, "update": a.pane,
-             "link": a.preview, "preview_new": not a.preview and not a.pane}
+             "link": a.preview, "preview_new": not a.preview and not a.pane, "source": _source(m, a.file)}
     elif a.cmd == "trace":
         from . import trace as tracemod
         header, _ = lists.read(a.file)
@@ -3284,12 +3304,21 @@ def _explore_pane(m, name):
     return None, None
 
 
+def _source(m, path):
+    """A pane's file, relative to the matter (for `view this`), or None outside it."""
+    try:
+        return str(Path(path).resolve().relative_to(m.root.resolve()))
+    except ValueError:
+        return None
+
+
 def _explore_show(m, name, pane=None):
     from . import explore as ex
     header, rooms = ex.load(m, name)
     files = ex.render(header, rooms)
     pane = pane or _explore_pane(m, name)[0]
-    c = {"cmd": "pane", "kind": "explore", "files": files, "title": header.get("title") or name}
+    c = {"cmd": "pane", "kind": "explore", "files": files, "title": header.get("title") or name,
+         "source": _source(m, ex.path_of(m, name))}
     c.update({"update": pane} if pane else {"preview_new": True})
     try:
         return viewmod.command(m, c)

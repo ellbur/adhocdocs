@@ -107,6 +107,11 @@ body.dock-only #dock { flex: 1; width: auto !important; }
 .lt-tab.home-tab { padding-right: 10px; }
 /* the layout tree: tab groups, splits, and slots the panes are positioned over */
 #panes { flex: 1; position: relative; min-height: 0; }
+/* "this" (#114): what is selected, named so asking Claude about it is the obvious next step */
+#status { flex: none; height: 22px; line-height: 22px; padding: 0 12px; font-size: 12px; color: var(--muted);
+  border-top: 1px solid var(--line); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#status b { font-weight: 600; color: var(--ink); }
+body.launcher #status { display: none; }
 #layout { position: absolute; inset: 0; display: flex; padding: 4px; }
 #panes > .pane { position: absolute; }
 .lt-body { flex: 1; display: flex; min-width: 0; min-height: 0; }
