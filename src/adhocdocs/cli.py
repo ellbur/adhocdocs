@@ -121,6 +121,8 @@ def adhoc(argv=None):
     s.add_argument("--no-viewer", action="store_true", help="don't build the viewer")
     s.add_argument("--no-image", action="store_true", help="don't build the session image")
     s.add_argument("--no-cache", action="store_true", help="rebuild the image from scratch (e.g. for a newer Claude Code)")
+    s.add_argument("--progress", action="store_true",
+                   help="for the launcher: the builds' output to a log, their progress as JSON lines on stdout")
     s = sub.add_parser("ingest", help="add files or directories to the matter",
                        description="Add files or directories to the matter: give paths and --collection, "
                                    "or --manifest for several collections at once.")
@@ -359,7 +361,7 @@ def adhoc(argv=None):
     if a.cmd == "setup":
         from . import setup
         try:
-            out(setup.setup(a.check, not a.no_viewer, not a.no_image, a.no_cache))
+            out(setup.setup(a.check, not a.no_viewer, not a.no_image, a.no_cache, a.progress))
         except setup.SetupError as e:
             print(json.dumps({"error": str(e), **e.summary, **({"missing": e.missing} if e.missing else {})}), file=sys.stderr)
             sys.exit(1)

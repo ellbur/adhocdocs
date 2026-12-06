@@ -7,7 +7,9 @@ cargo and podman reuse what is already built, so a second run takes
 seconds and picks up any changes since the first.
 """
 
+import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -167,15 +169,80 @@ def say(msg=""):
     print(msg, file=sys.stderr, flush=True)
 
 
-def build_viewer():
+def log_path() -> Path:
+    return Path.home() / ".cache" / "adhocdocs" / "setup.log"
+
+
+class Progress:
+    """Setup for the launcher (--progress): the builds' output goes to a log
+    instead of a terminal, and what they're at is a JSON line on stdout,
+    {"progress": {"phase", "text", "fraction"}}, for a progress bar. Cargo
+    counts crates ("Building [==> ] 120/329") and podman counts the
+    Containerfile's steps ("STEP 5/24: …"); each build is a share of the bar."""
+
+    CARGO = re.compile(r"Building \[[^\]]*\] (\d+)/(\d+)")
+    PODMAN = re.compile(r"STEP (\d+)/(\d+):")
+
+    def __init__(self, phases: list[tuple[str, float]]):
+        self.shares = dict(phases)                       # phase -> its share of the bar
+        self.start = {}
+        at = 0.0
+        for name, share in phases:
+            self.start[name], at = at, at + share
+        self.path = log_path()
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.log = open(self.path, "w", encoding="utf-8")
+
+    def emit(self, phase: str, text: str, done: float = 0.0):
+        done = min(1.0, max(0.0, done))
+        f = self.start[phase] + self.shares[phase] * done if phase in self.shares else done    # "done": the whole bar
+        print(json.dumps({"progress": {"phase": phase, "text": text, "fraction": round(f, 4)}}), flush=True)
+
+    def run(self, argv, phase: str, label: str, pattern, unit: str, cwd=None, env=None) -> int:
+        """Run a build to the log, reporting its steps. Returns its exit code."""
+        self.emit(phase, label)
+        self.log.write(f"\n== {' '.join(map(str, argv))} ==\n")
+        self.log.flush()
+        p = subprocess.Popen(argv, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        last, buf = None, b""
+        while chunk := p.stdout.read1(65536) if hasattr(p.stdout, "read1") else p.stdout.read(4096):
+            buf += chunk
+            *lines, buf = re.split(rb"[\r\n]", buf)     # cargo redraws its bar with \r
+            for raw in lines:
+                line = raw.decode("utf-8", "replace").rstrip()
+                if not line:
+                    continue
+                self.log.write(line + "\n")
+                m = pattern.search(line)
+                if m and (n := (int(m[1]), int(m[2]))) != last:
+                    last = n
+                    self.emit(phase, f"{label}: {unit} {n[0]} of {n[1]}", n[0] / max(1, n[1]))
+        self.log.write(buf.decode("utf-8", "replace") + "\n")
+        self.log.flush()
+        return p.wait()
+
+    def fail(self, msg: str) -> "SetupError":
+        return SetupError(f"{msg}. The full output is in {self.path}", log=str(self.path))
+
+
+def build_viewer(progress: Progress | None = None):
+    if progress:
+        env = {**os.environ, "CARGO_TERM_PROGRESS_WHEN": "always", "CARGO_TERM_PROGRESS_WIDTH": "200"}
+        code = progress.run(["cargo", "build", "--release"], "viewer", "Building the viewer", Progress.CARGO,
+                            "crate", cwd=REPO / "viewer", env=env)
+        if code:
+            raise progress.fail("the viewer build failed")
+        return
     say("\n== Building the viewer (cargo build --release in viewer/) ==")
     r = subprocess.run(["cargo", "build", "--release"], cwd=REPO / "viewer")
     if r.returncode != 0:
         raise SetupError("the viewer build failed (output above)")
 
 
-def setup(check_only=False, viewer=True, image=True, no_cache=False) -> dict:
-    """Check, then build. Returns a summary; raises SetupError on failure."""
+def setup(check_only=False, viewer=True, image=True, no_cache=False, progress=False) -> dict:
+    """Check, then build. Returns a summary; raises SetupError on failure.
+    With ``progress`` (the launcher), the builds go to a log and their steps
+    to stdout as JSON lines: see :class:`Progress`."""
     checks = check_all()
     say("Checking prerequisites:")
     for c in checks:
@@ -195,18 +262,31 @@ def setup(check_only=False, viewer=True, image=True, no_cache=False) -> dict:
     if check_only:
         return summary
 
+    # the image is most of the time (minutes, the first time); the viewer, when cargo has little to do, seconds
+    prog = Progress([p for p in (("viewer", 0.3 if image else 1.0) if viewer else None,
+                                 ("image", 0.7 if viewer else 1.0) if image else None) if p]) if progress else None
     if viewer:
-        build_viewer()
+        build_viewer(prog)
         summary["viewer"] = str(REPO / "viewer" / "target" / "release" / ("adhoc-viewer.exe" if WINDOWS else "adhoc-viewer"))
     if image:
         from . import container
-        say("\n== Building the session image (a few minutes the first time) ==")
+        if prog:
+            def run(argv):
+                if prog.run(argv, "image", "Building Claude's container", Progress.PODMAN, "step"):
+                    raise prog.fail("the container build failed")
+        else:
+            run = None
+            say("\n== Building the session image (a few minutes the first time) ==")
         try:
-            container.build_image(no_cache)
+            container.build_image(no_cache, run)
         except (container.ContainerError, subprocess.CalledProcessError) as e:
             raise SetupError(f"the image build failed: {e}") from e
         summary["image"] = container.IMAGE
         summary["container"] = container.setup_status()
+    if prog:
+        prog.emit("done", "Done", 1.0)
+        prog.log.close()
+        summary["log"] = str(prog.path)
     from . import gui
     entry = gui.install_desktop_entry() if viewer else None
     if entry:
@@ -221,10 +301,10 @@ def setup(check_only=False, viewer=True, image=True, no_cache=False) -> dict:
 
 
 class SetupError(Exception):
-    def __init__(self, msg, missing=None, summary=None):
+    def __init__(self, msg, missing=None, summary=None, log=None):
         super().__init__(msg)
         self.missing = missing
-        self.summary = summary or {}
+        self.summary = {**(summary or {}), **({"log": log} if log else {})}
 
 
 def built() -> dict:
