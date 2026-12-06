@@ -238,7 +238,7 @@ pub fn host_pane(cmd: Option<&str>, root: &Path, sub: &str, args: &[String], pan
     }
     match store_files(panes, &reply["files"]) {
         Ok(content) => json!({"content": content, "sequence": reply["sequence"], "title": reply["title"],
-                              "kind": reply["kind"], "preview": reply["preview"]}),
+                              "kind": reply["kind"], "preview": reply["preview"], "map": reply["map"], "room": reply["room"]}),
         Err(e) => json!({"error": e}),
     }
 }

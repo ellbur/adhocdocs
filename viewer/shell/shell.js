@@ -2253,6 +2253,10 @@ class WebPane {
     this.roomsKnown = new Set(ids);
     const start = ids.includes(this.room) ? this.room : ids.includes(box.dataset.start) ? box.dataset.start : ids[0];
     if (start) this.showRoom(start, false);       // the same room again isn't a step
+    // opened at a room (the overview's entities, #113): from the start, so "back" leads to the lobby
+    const goal = this.roomGoal;
+    this.roomGoal = null;
+    if (goal && goal !== this.room && ids.includes(goal)) this.showRoom(goal, true);
     d.defaultView.addEventListener("resize", () => this.fitRoom());
   }
   roomSection(id) { return this.rooms?.querySelector(`section[data-room="${CSS.escape(id)}"]`) || null; }
@@ -3093,7 +3097,8 @@ class HomePane {
     return this.section("Entities", e.total,
       kinds ? el("p", { class: "muted" }, kinds) : "",
       el("ul", { class: "rows ent-rows" }, ...e.known.slice(0, RECENT_ROWS).map((x) => this.row(x.name, x.summary || x.kind || "",
-        () => askClaude(`Tell me about ${x.name}`), [x.kind, x.summary].filter(Boolean).join(": ")))),
+        () => openPane("about", "entity:" + x.entity, this, ["--by", adhoc.user]),
+        `Explore ${x.name} in a map` + (x.summary ? `: ${x.summary}` : "")))),
       this.more(e.total, Math.min(e.known.length, RECENT_ROWS), "entity", "Show me the whole entity list", "entities"),
       sugg);
   }
@@ -3103,7 +3108,7 @@ class HomePane {
       "Who are the people in these documents, and what are their roles?") : null;
     return this.section("Email correspondents", p.total,
       el("ul", { class: "rows" }, ...p.top.slice(0, RECENT_ROWS).map((x) => this.row(x.name || x.address, plural(x.emails, "email"),
-        () => askClaude(`Who is ${x.name || x.address}, and what is their role in this matter?`), x.address))),
+        () => openPane("about", "person:" + x.address, this, ["--by", adhoc.user]), `Explore ${x.address} in a map`))),
       this.more(p.total, Math.min(p.top.length, RECENT_ROWS), "person", "List everyone in the email headers", "people"),
       this.ask("Make a cast of characters", "small"));
   }
@@ -3521,24 +3526,33 @@ async function refreshAnnotations() {
 // documents with a tag… opened as Claude's `view` commands would, without asking Claude.
 const openWaiting = new Map();
 let openSeq = 0;
-function openPane(what, ref, from) {
+function openPane(what, ref, from, args = []) {
   // a map already open somewhere is brought forward, not drawn twice
   const open = what === "map" && adhoc.panes.find((p) => p.rooms?.dataset.map === ref);
   if (open) { reveal(open.id); focus(open.id); return; }
   const id = ++openSeq;
   openWaiting.set(id, from?.id);
   toast("Opening…");
-  post({ type: "open-pane", id, args: [what, ref] });
+  post({ type: "open-pane", id, args: [what, ref, ...args] });
 }
 adhoc.openPaneReady = (id, r) => {
   const from = openWaiting.get(id);
   openWaiting.delete(id);
   if (r.error || r.refused) { toast(r.error || r.refused); return; }
   $("#toast").hidden = true;
+  // an entity's room in a map already open: taken there, the room left behind one step back
+  const open = r.map && adhoc.panes.find((p) => p.rooms?.dataset.map === r.map);
+  if (open) {
+    reveal(open.id); focus(open.id);
+    // a room the pane's drawing doesn't have yet (the map was added to since): drawn again, then shown
+    if (r.room && open.roomSection(r.room)) open.showRoom(r.room); else if (r.room) { open.roomGoal = r.room; open.load(r.content); }
+    return;
+  }
   // a list (its rows open in a document pane beside it) in a tab of its own, as `view list` puts it;
   // anything else beside the overview
   const p = addPane(new WebPane(newPaneId(), r.kind || "custom", r.content, r.title), true, from && !r.preview ? { beside: from } : {});
   p.sequence = r.sequence || null;
+  if (r.room) p.roomGoal = r.room;           // shown once the map is drawn, with its lobby a step back
   if (r.preview) p.link = addPane(new DocumentPane(newPaneId()), false, { beside: p.id }).id;
   renderTabs();
 };
