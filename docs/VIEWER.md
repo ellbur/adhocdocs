@@ -108,7 +108,10 @@ for pasting into Claude's prompt: the viewer still starts nothing.
 **A row opens what it names**, without asking Claude (#111): a document,
 a page, a list or key set, published work, a tag's documents, a kind's
 or a custodian's (the counts under Documents), an explore map (at its
-lobby; one already open is brought forward), every document ("open them
+lobby; one already open is brought forward), an entity or email
+correspondent (at its room in the latest changed map that has one, with
+the lobby a step back; with none, a new map about it, `about-NAME`), every
+document ("open them
 all, by date"), or the documents that mention a name the entities index
 suggested. The viewer runs `adhoc open-pane WHAT REF` on the host
 ([`view.py`](../src/adhocdocs/view.py) `pane_for`), which draws it as

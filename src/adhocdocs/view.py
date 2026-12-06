@@ -363,7 +363,30 @@ def _search_list(m: Matter, title: str, *, tags=(), where=None, query=None) -> d
     return {"kind": "list", "files": files, "sequence": sequence, "title": title, "preview": True}
 
 
-def pane_for(m: Matter, what: str, ref: str) -> dict:
+def about(m: Matter, ref: str, by: str = "user") -> tuple[str, str]:
+    """(map, room): where to explore an entity or person (``entity:ID``, ``person:ADDRESS``) from (#113).
+    The latest changed map with a room for it, or else a new map about it, ``about-NAME``."""
+    from . import explore
+    by = "user:" + re.sub(r"^(user:)+", "", by)     # the viewer's user, however often it says "user:"
+    try:
+        want = explore.describe(explore.Ctx(m, by), ref)
+    except (explore.ExploreError, KeyError) as e:
+        raise OpenError(str(e).strip('"'))
+    names = sorted(explore.names(m), key=lambda n: explore.path_of(m, n).stat().st_mtime, reverse=True)
+    for name in names:
+        _, rooms = explore.load(m, name)
+        for rid, r in rooms.items():
+            if r.get("ref") == want["ref"]:
+                return name, rid
+    base = "about-" + explore._slug(want["title"], 40)
+    name = next(n for n in (base if i == 1 else f"{base}-{i}" for i in range(1, 1000)) if n not in names)
+    # the map is named for them; its lobby stays "Where to start", not their name twice over
+    header, rooms = explore.new(m, name, [ref], by=by)
+    explore.save(m, name, {**header, "title": want["title"]}, rooms)
+    return name, next(rid for rid, r in rooms.items() if r.get("ref") == want["ref"])
+
+
+def pane_for(m: Matter, what: str, ref: str, by: str = "user") -> dict:
     """{kind, files, title, sequence?, preview?}: what an overview row names, drawn for a pane.
 
     page FILE, list FILE      a literate page or list file (FILE: under workspace/ or work/)
@@ -371,6 +394,7 @@ def pane_for(m: Matter, what: str, ref: str) -> dict:
     docs FIELD:VALUE          the documents with that kind: or custodian: (docs all: every one, by date)
     search QUERY              a keyword search's documents (a name the entity index suggested)
     map NAME                  an explore map (workspace/explore/NAME.map.jsonl), at its lobby
+    about REF                 an entity or person (entity:ID, person:ADDRESS) in a map: see about()
     """
     if what == "page":
         from . import pages
@@ -388,13 +412,14 @@ def pane_for(m: Matter, what: str, ref: str) -> dict:
         header, _ = lists.read(p)
         return {"kind": "list", "files": files, "sequence": sequence, "preview": True,
                 "title": header.get("title") or Path(ref).name.removesuffix(".list.jsonl")}
-    if what == "map":
+    if what in ("map", "about"):
         from . import explore
-        if ref not in explore.names(m):
-            raise OpenError(f"there's no map {ref!r}")
-        header, rooms = explore.load(m, ref)
+        name, room = (ref, None) if what == "map" else about(m, ref, by)
+        if name not in explore.names(m):
+            raise OpenError(f"there's no map {name!r}")
+        header, rooms = explore.load(m, name)
         return {"kind": "explore", "files": explore.render(header, rooms), "preview": True,
-                "title": header.get("title") or ref}
+                "title": header.get("title") or name, "map": name, "room": room}
     if what == "tagged":
         return _search_list(m, f"Tagged {ref}", tags=[ref])
     if what == "docs" and ref == "all":

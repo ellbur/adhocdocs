@@ -180,6 +180,16 @@ def test_the_overview_opens_what_a_row_names(m):
     r = view.pane_for(m, "map", "pallet")
     assert r["kind"] == "explore" and r["title"] == "The pallet" and r["preview"]
     assert 'data-map="pallet"' in base64.b64decode(r["files"]["index.html"]).decode()
+    # an entity or person: their room in the latest map that has one, or a new map about them (#113)
+    addr = sorted(explore.Ctx(m, "user:u").mail)[0]
+    r = view.pane_for(m, "about", "person:" + addr, by="user:user:u")
+    assert r["map"].startswith("about-") and r["room"].startswith("person-")
+    header, rooms = explore.load(m, r["map"])
+    assert header["by"] == "user:u" and rooms["lobby"]["title"] == "Where to start" and r["room"] in rooms
+    again = view.pane_for(m, "about", "person:" + addr)
+    assert (again["map"], again["room"]) == (r["map"], r["room"])           # not a second map
+    with pytest.raises(view.OpenError):
+        view.pane_for(m, "about", "person:nobody@nowhere.example")
     # nothing outside the work product, and only the filters the overview uses
     for what, ref in [("page", "matter.toml"), ("page", "workspace/../matter.toml"), ("list", "/etc/passwd"),
                       ("list", "workspace/lists/none.list.jsonl"), ("docs", "date:2026"), ("docs", "kind:a b"), ("map", "none"), ("map", "../x"), ("x", "y")]:

@@ -209,6 +209,7 @@ def adhoc(argv=None):
     s = sub.add_parser("open-pane", help=argparse.SUPPRESS)      # the overview's rows: what they name, for a pane
     s.add_argument("what")
     s.add_argument("ref")
+    s.add_argument("--by", default="user")
     s = sub.add_parser("meta-pane", help=argparse.SUPPRESS)      # the viewer's "list parts" links (read only)
     s.add_argument("ref")
     s.add_argument("--of", action="store_true")
@@ -436,7 +437,7 @@ def adhoc(argv=None):
     elif a.cmd == "open-pane":
         # The viewer's overview opens what a row names, without Claude (#111): host only.
         try:
-            out(viewmod.pane_for(m, a.what, a.ref))
+            out(viewmod.pane_for(m, a.what, a.ref, a.by))
         except (viewmod.OpenError, ValueError, OSError) as e:
             print(json.dumps({"error": str(e)}), file=sys.stderr)
             sys.exit(1)
