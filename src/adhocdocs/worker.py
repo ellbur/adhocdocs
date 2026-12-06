@@ -74,6 +74,9 @@ class Limits:
     reads: int = 8
     finds: int = 12
     aside: int = 3               # found that don't bear on the map's subject
+    per_focus: int = 12          # clustered: found for one focus
+    other: int = 4               # clustered: found for none (the person's broader role)
+    clustered_finds: int = 20    # clustered: found in all
     seconds: float = 180
     results: int = 15            # documents shown from one search
     read_chars: int = 2400       # characters shown from one document
@@ -124,10 +127,15 @@ part of their address before the @. """ + SYNTAX + """ One or two words \
 alone match too much; combine them.
 2. Record each document that mentions them with `found`, with how, in a \
 few words a lawyer can scan ("asks Zoë to call her about the receipt"), \
-and whether it bears on what the map is about. Those are what the lawyer \
-wants: record every one you find. Mentions that don't (a potluck list, a \
-birthday note) only say who the person is: record at most three, the ones \
-that say most about their role.
+and the cluster it goes in: the focus it bears on (f1, f2…: what the lawyer \
+is looking into here, listed below), or `other`. A result's `about` says \
+which focus it touches on the map already: take it unless the document says \
+otherwise. Documents for a focus are what the lawyer wants first: record \
+every one you find. `other` is for mentions that bear on none of them: they \
+say who the person is and what else they do (a potluck list or a birthday \
+note says little; a role, a title, who they work with says more): record \
+the few that say most about their role. In `done`, name a cluster by \
+what it is about, not f1.
 3. Call `done` when the searches stop turning up new documents, or a limit \
 is reached. Don't search the same thing twice.
 """
@@ -179,11 +187,12 @@ class Task:
     record: str                  # what `found` records
     how: str                     # what `found`'s `how` says
     headers: bool                # whether a hit only in an email's headers counts
+    clustered: bool = False      # finds go in clusters, by focus (explore.focus_rooms), not straight to the room
 
 
 TASKS = {
     "mentions": Task(SYSTEM, "Find the documents that mention them.", "this person",
-                     "a document that mentions the person", "how it mentions them", headers=False),
+                     "a document that mentions the person", "how it mentions them", headers=False, clustered=True),
     "related": Task(RELATED_SYSTEM, "Find the documents about the same events.", "this document",
                     "a document about the same events", "how it bears on the same events", headers=True),
     "bears": Task(BEARS_SYSTEM, "Find the documents that bear on it.", "this question",
@@ -191,12 +200,17 @@ TASKS = {
 }
 
 
-def tools(task: Task) -> list[dict]:
+def tools(task: Task, clusters: list[str] | None = None) -> list[dict]:
+    """The worker's tools; ``clusters``: the keys a clustered task's `found` files under (f1…, other)."""
+    where = ({"cluster": {"type": "string", "enum": list(clusters),
+                          "description": "the focus it bears on (f1, f2…), or other"}} if task.clustered else
+             {"bears_on_map": {"type": "boolean", "description": "whether it bears on what the map is about"}})
     return [
     {"name": "search", "strict": True,
      "description": "Keyword search over the matter's documents. Returns the documents with a hit"
                     + ("" if task.headers else " outside the email headers")
-                    + ", newest first, each with an id (d1, d2…) and snippets around the hits. "
+                    + (", those that touch a focus first (`about`: which), then newest first" if task.clustered
+                       else ", newest first") + ", each with an id (d1, d2…) and snippets around the hits. "
                     f"Documents already on the map next to {task.subject} are left out and counted.",
      "input_schema": {"type": "object", "additionalProperties": False, "required": ["query"],
                       "properties": {"query": {"type": "string", "description": "the search, in keyword syntax"}}}},
@@ -206,12 +220,11 @@ def tools(task: Task) -> list[dict]:
                       "properties": {"id": {"type": "string", "description": "a document id from a search: d1, d2…"}}}},
     {"name": "found", "strict": True,
      "description": f"Record {task.record}. It is added to the map at once.",
-     "input_schema": {"type": "object", "additionalProperties": False, "required": ["id", "how", "bears_on_map"],
+     "input_schema": {"type": "object", "additionalProperties": False, "required": ["id", "how", *where],
                       "properties": {"id": {"type": "string", "description": "a document id from a search"},
                                      "how": {"type": "string",
                                              "description": f"{task.how}, at most about 12 words"},
-                                     "bears_on_map": {"type": "boolean",
-                                                      "description": "whether it bears on what the map is about"}}}},
+                                     **where}}},
     {"name": "done", "strict": True,
      "description": "Finish, with one or two sentences on what you found and what you didn't look for.",
      "input_schema": {"type": "object", "additionalProperties": False, "required": ["summary"],
@@ -219,7 +232,7 @@ def tools(task: Task) -> list[dict]:
     ]
 
 
-TOOLS = tools(TASKS["mentions"])
+TOOLS = tools(TASKS["mentions"], ["f1", "other"])
 
 
 @dataclass
@@ -248,6 +261,9 @@ class Job:
         self.by_text: dict[str, str] = {}          # a copy's text -> the id of the first copy seen
         self.finds: dict[str, str] = {}            # id -> how
         self.relevant: set[str] = set()            # of those, the ones that bear on what the map is about
+        self.cluster: dict[str, str] = {}          # clustered: id -> f1, f2… or other
+        self.focus: dict[str, dict] = {}           # clustered: f1 -> the focus room
+        self.touch: dict[str, set[str]] = {}       # clustered: f1 -> the documents (sha256:…) it touches on the map
         self.applied: set[str] = set()
         self.searches: list[str] = []
         self.reads = 0
@@ -272,8 +288,12 @@ class Job:
         self.known = {rooms[o]["ref"].removeprefix("doc:") for o, _, _ in adj if rooms[o]["kind"] == "doc"}
         if r["kind"] == "doc":
             self.known.add(r["ref"].removeprefix("doc:"))
+        for c in ex.clusters_of(rooms, r):         # what earlier looks filed in its clusters
+            self.known |= {rooms[d]["ref"].removeprefix("doc:") for d in ex.cluster_docs(rooms, c)}
         self.known_text = {t for t in map(self.text_key, self.known) if t}
         lines = {"mentions": self.person, "related": self.document, "bears": self.question}[self.task](r, rooms, adj)
+        if self.spec.clustered:
+            lines += self.focus_lines(r, rooms)
         others = [f"{rooms[o]['title']} ({rel})" if rel else rooms[o]["title"]
                   for o, rel, _ in adj if rooms[o]["kind"] != "doc"][:12]
         lobby = rooms.get("lobby") or {}
@@ -285,8 +305,40 @@ class Job:
                   + ("them already (emails they sent or received, and others)" if self.task == "mentions" else "it already")
                   + ": searches leave these out.",
                   f"Limits: {self.limits.searches} searches, {self.limits.reads} reads, "
-                  f"{self.limits.finds} documents found."]
+                  + (f"{self.limits.per_focus} documents found for each focus and {self.limits.other} for other, "
+                     f"{self.limits.clustered_finds} in all." if self.spec.clustered else
+                     f"{self.limits.finds} documents found.")]
         return "\n".join(lines)
+
+    def focus_lines(self, r, rooms) -> list[str]:
+        """What the lawyer is looking into next to the room (explore.focus_rooms), as f1, f2…, and the
+        documents each touches on the map already: a search room's hits, a list's rows, the documents
+        next to it, or next to its entities. What a result touches is the code's, not the model's."""
+        ctx = ex.Ctx(self.m)
+        adj = ex.adjacency(rooms)
+        lines = ["What the lawyer is looking into here, to file each document under (the cluster):"]
+        for i, f in enumerate(ex.focus_rooms(rooms, r), 1):
+            k = f"f{i}"
+            self.focus[k] = f
+            docs = {rooms[o]["ref"] for o, _, _ in adj[f["room"]] if rooms[o]["kind"] == "doc"}
+            try:
+                near = ex.neighbours(ctx, f, rooms) if f["kind"] in ("search", "list", "issue") else []
+            except Exception:
+                near = []
+            for ref, _ in near:
+                if ref.startswith("doc:"):
+                    docs.add(ref)
+                elif ref.startswith("entity:"):                # an issue's entities: what rests on them
+                    try:
+                        docs |= {x for x, _ in ex.neighbours(ctx, {"kind": "entity", "ref": ref, "room": ref}, rooms)
+                                 if x.startswith("doc:")}
+                    except Exception:
+                        pass
+            self.touch[k] = {d.removeprefix("doc:") for d in docs}
+            what = {"lobby": " (the map's subject)", "issue": " (an issue)", "question": " (a question)"}.get(f["kind"], "")
+            lines.append(f"{k}: {f['title']}{what}" + (f": {f['note']}" if f.get("note") else ""))
+        lines.append("other: none of these: who they are, and what else they do")
+        return lines
 
     def person(self, r, rooms, adj) -> list[str]:
         names, addrs = {r["title"]}, set()
@@ -350,6 +402,8 @@ class Job:
         held = privscreen.screened(self.m, {it["loc"].removeprefix("doc:") for it in items})
         out, header_only, known, screened = [], 0, 0, 0
         items.sort(key=lambda it: str((it.get("doc") or {}).get("date") or ""), reverse=True)
+        if self.touch:                         # what touches a focus first: the rest are many, and mostly beside it
+            items.sort(key=lambda it: not self.about(it["loc"].removeprefix("doc:")))
         for it in items:
             h = it["loc"].removeprefix("doc:")
             body = [x for x in it.get("hits") or [] if self.spec.headers or "header" not in (x.get("in") or [])]
@@ -385,6 +439,7 @@ class Job:
             out.append({"id": i, "date": str(row.get("date") or "")[:10], "kind": row.get("kind"),
                         "title": row.get("subject") or row.get("name"),
                         **({"from": row["from"][0]} if row.get("from") else {}),
+                        **({"about": self.about(h)} if self.about(h) else {}),
                         **({"found": True} if i in self.finds else {}),
                         **({"copies": len(d.copies)} if d.copies else {}),
                         "snippets": [(x.get("snippet") or {}).get("text", "") for x in body[:2]]})
@@ -395,6 +450,11 @@ class Job:
                 **({"on_the_map_already": known} if known else {}),
                 **({"held_back_for_privilege": screened} if screened else {}),
                 "results": out}
+
+    def about(self, h: str) -> list[str]:
+        """The focuses (f1…) a document touches on the map, or a copy of it does."""
+        tk = self.text_key(h)
+        return [k for k, ds in self.touch.items() if h in ds or (tk and any(self.text_key(d) == tk for d in ds if d != h))]
 
     def read(self, i: str) -> dict:
         d = self.docs.get(i)
@@ -429,9 +489,11 @@ class Job:
             n += len(piece)
         return {"id": i, "title": d.row.get("subject") or d.row.get("name"), "text": "\n[…]\n".join(parts)}
 
-    def found(self, i: str, how: str, relevant: bool = True) -> dict:
+    def found(self, i: str, how: str, relevant: bool = True, cluster: str | None = None) -> dict:
         if i not in self.docs:
             return {"error": f"no document {i}: use an id from a search"}
+        if self.spec.clustered:
+            return self.file(i, how, cluster or "other")
         if len(self.finds) >= self.limits.finds and i not in self.finds:
             return {"error": "enough found: call done"}
         if not relevant and i not in self.finds and len(self.finds) - len(self.relevant) >= self.limits.aside:
@@ -444,6 +506,26 @@ class Job:
         emit(type="progress", step="found", id=i, title=d.row.get("subject") or d.row.get("name"),
              how=self.finds[i], found=len(self.finds))
         return {"recorded": i, "found": len(self.finds)}
+
+    def file(self, i: str, how: str, cluster: str) -> dict:
+        """Record a find in a cluster, each with its own budget: a focus's documents are what the lawyer
+        wants first; the others only say who the person is."""
+        if cluster != "other" and cluster not in self.focus:
+            return {"error": f"no cluster {cluster}: use one of {', '.join([*self.focus, 'other'])}"}
+        if i not in self.finds:
+            if len(self.finds) >= self.limits.clustered_finds:
+                return {"error": "enough found: call done"}
+            cap = self.limits.other if cluster == "other" else self.limits.per_focus
+            if sum(1 for c in self.cluster.values() if c == cluster) >= cap:
+                return {"error": f"{cap} recorded under {cluster} already: record only the others"}
+        self.cluster[i] = cluster
+        if cluster != "other":
+            self.relevant.add(i)
+        self.finds[i] = " ".join(how.split())[:120]
+        d = self.docs[i]
+        emit(type="progress", step="found", id=i, title=d.row.get("subject") or d.row.get("name"),
+             how=self.finds[i], cluster=cluster, found=len(self.finds))
+        return {"recorded": i, "cluster": cluster, "found": len(self.finds)}
 
     # -- the map ---------------------------------------------------------------------------------
 
@@ -460,7 +542,14 @@ class Job:
             for i in new:
                 d = self.docs[i]
                 dr = ex.room_for(ctx, rooms, "doc:" + d.doc)
-                ex._join(r, dr, ex.TASKS[self.task]["rel"], BY)
+                if self.spec.clustered:              # in its cluster, made if need be (explore.cluster_room)
+                    f = self.focus.get(self.cluster.get(i, "other"))
+                    c = ex.cluster_room(rooms, r, rooms.get(f["room"]) if f else None, BY)
+                    ex._join(c, dr, "in it", BY)
+                    n = len(ex.cluster_docs(rooms, c))
+                    c["sub"] = f"{n} {'document' if n == 1 else 'documents'}"
+                else:
+                    ex._join(r, dr, ex.TASKS[self.task]["rel"], BY)
                 if not dr.get("note"):
                     dr["note"], dr["by"] = self.finds[i], BY
                 added.append(dr["room"])
@@ -525,7 +614,7 @@ class Job:
         emit(type="start", room=self.room, title=self.title, model=self.model)
         client = anthropic.Anthropic(api_key=key, max_retries=2, timeout=60)
         messages = [{"role": "user", "content": intro + "\n\n" + self.spec.ask}]
-        system, tool_defs = self.spec.system, tools(self.spec)
+        system, tool_defs = self.spec.system, tools(self.spec, [*self.focus, "other"])
         state = "done"
         try:
             for turn in range(self.limits.turns):
@@ -581,7 +670,8 @@ class Job:
             if name == "read":
                 return self.read(str(args.get("id", "")))
             if name == "found":
-                return self.found(str(args.get("id", "")), str(args.get("how", "")), bool(args.get("bears_on_map", True)))
+                return self.found(str(args.get("id", "")), str(args.get("how", "")), bool(args.get("bears_on_map", True)),
+                                  args.get("cluster"))
             if name == "done":
                 self.summary = " ".join(str(args.get("summary", "")).split())[:500] or None
                 return {"ok": True}

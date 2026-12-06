@@ -2274,6 +2274,9 @@ class DocumentPane {
 
 const GEO = { W: 158, H: 42, GAP: 13, WT: 150, WM: 72, CW: 212, CH: 104, GX: 40, GY: 34, PAD: 26, LBL: 24, TRUNK: 20, WA: 56 };
 const CAP = { left: 4, right: 4, top: 2, bottom: 2 };              // a cell drawn there shows this many, then "+N more"
+// a Documents cell in groups (explore.py: _groups): a heading's height, the boxes before the pile,
+// closed and opened, how far the cards under a pile's top one peek out, and the space between groups
+const GROUP = { HH: 19, BOXES: 2, OPEN: 6, PEEK: 4, GG: 16 };
 const CELL_HOME = { people: "left", documents: "right", topics: "top", questions: "bottom" };
 const CELL_LABEL = { people: "People", documents: "Documents", topics: "Topics", questions: "Questions" };
 const VEC = { left: [-1, 0], right: [1, 0], top: [0, -1], bottom: [0, 1] };
@@ -2531,6 +2534,11 @@ class WebPane {
       if (a.classList.contains("gask")) asks[p] = a; else all[p].push(a);
     }
     const from = this.roomFrom && "#room-" + this.roomFrom, shown = {}, more = {}, n = {};
+    gin.querySelectorAll(".gpiletop").forEach((a) => { a.classList.remove("gpiletop"); delete a.dataset.pile; delete a.dataset.pileTo; });
+    // the Documents cell in groups: laid out as blocks, each a heading, boxes, then a pile
+    const heads = [...gin.querySelectorAll(":scope > .ghead")], gp = heads.length ? orient.documents || "right" : null;
+    const blocks = gp ? this.groupBlocks(sec, heads, all[gp], from) : [];
+    if (gp) all[gp] = [];
     for (const p of Object.keys(all)) {
       const xs = all[p], i = xs.findIndex((a) => a.getAttribute("href") === from);
       if (i >= CAP[p]) xs.unshift(...xs.splice(i, 1));           // where the user came from is always drawn
@@ -2539,16 +2547,20 @@ class WebPane {
       more[p] = xs.length - shown[p].length;
       n[p] = shown[p].length + (more[p] ? 1 : 0) + (asks[p] ? 1 : 0);
     }
-    const stack = (p) => n[p] * H + Math.max(n[p] - 1, 0) * GAP;
-    const rowW = (p) => shown[p].length * WT + (more[p] ? WM : 0) + (asks[p] ? WA : 0) + Math.max(n[p] - 1, 0) * GAP;
+    if (gp) n[gp] = blocks.length + (asks[gp] ? 1 : 0);
+    const gsum = (f) => blocks.reduce((t, b) => t + f(b), 0) + Math.max(blocks.length - 1, 0) * GROUP.GG;
+    const stack = (p) => p === gp ? gsum((b) => b.h) + (asks[p] ? GAP + H : 0) : n[p] * H + Math.max(n[p] - 1, 0) * GAP;
+    const rowW = (p) => p === gp ? gsum(() => W) + (asks[p] ? GAP + WA : 0)
+      : shown[p].length * WT + (more[p] ? WM : 0) + (asks[p] ? WA : 0) + Math.max(n[p] - 1, 0) * GAP;
+    const rowH = (p) => p === gp ? Math.max(H, ...blocks.map((b) => b.h)) : H;
     const midH = Math.max(CH, stack("left"), stack("right")), wide = Math.max(rowW("top"), rowW("bottom"));
     let x = PAD + (n.left ? W + GX : 0);
     const centerCol = Math.max(x, PAD + (wide - CW) / 2), leftX = centerCol - GX - W, rightX = centerCol + CW + GX;
     let width = Math.max(n.right ? rightX + W : centerCol + CW, centerCol + (CW + wide) / 2) + PAD;
     const topY = n.top ? PAD / 2 + LBL + 8 : null;
-    const midY = (n.top ? topY + H + GY : PAD / 2) + LBL;
+    const midY = (n.top ? topY + rowH("top") + GY : PAD / 2) + LBL;
     const bottomY = n.bottom ? midY + midH + GY : null;
-    let height = (n.bottom ? bottomY + H + LBL + 8 : midY + midH) + PAD / 2;
+    let height = (n.bottom ? bottomY + rowH("bottom") + LBL + 8 : midY + midH) + PAD / 2;
     const cx = centerCol, cy = midY + (midH - CH) / 2, cmx = cx + CW / 2, cmy = cy + CH / 2;
     const put = (e, x, y, w, h) => Object.assign(e.style, { left: x + "px", top: y + "px", width: w + "px", height: h + "px" });
     const gen = (tag, cls, text, x, y, attrs = {}) => {
@@ -2583,6 +2595,25 @@ class WebPane {
       const trunk = p === "left" ? cx - TRUNK : cx + CW + TRUNK, ends = [cmy];
       const near = p === "left" ? nx + W : nx;
       let k = 0;
+      if (p === gp) {                                   // groups, one under another
+        let gy = y0;
+        for (const b of blocks) {
+          for (const ey of this.drawBlock(b, nx, gy, W, gen, put)) {
+            ends.push(ey);
+            line(near, ey, trunk, ey, 1.6);
+          }
+          gy += b.h + GROUP.GG;
+        }
+        if (asks[p]) {
+          const ax = p === "left" ? nx + W - WA : nx, ay = gy - GROUP.GG + GAP;
+          put(asks[p], ax, ay, WA, H);
+          ends.push(ay + H / 2);
+          line(p === "left" ? ax + WA : ax, ay + H / 2, trunk, ay + H / 2, 1.4, true);
+        }
+        line(p === "left" ? cx : cx + CW, cmy, trunk, cmy, 2.2);
+        line(trunk, Math.min(...ends), trunk, Math.max(...ends), 2.2);
+        continue;
+      }
       for (const a of shown[p]) {
         const ny = y0 + k++ * (H + GAP), ey = ny + H / 2;
         put(a, nx, ny, W, H);
@@ -2608,9 +2639,27 @@ class WebPane {
     for (const p of ["top", "bottom"]) {
       if (!n[p]) continue;
       const ny = p === "top" ? topY : bottomY, x0 = centerCol + (CW - rowW(p)) / 2;
-      gen("span", "gcell", CELL_LABEL[cellAt[p]], x0, p === "top" ? ny - LBL + 4 : ny + H + 6);
+      gen("span", "gcell", CELL_LABEL[cellAt[p]], x0, p === "top" ? ny - LBL + 4 : ny + rowH(p) + 6);
       const trunk = p === "top" ? cy - TRUNK : cy + CH + TRUNK, ends = [cmx], near = p === "top" ? ny + H : ny;
       let mx = x0;
+      if (p === gp) {                                   // groups side by side, one edge each
+        for (const b of blocks) {
+          const by = p === "top" ? ny + rowH(p) - b.h : ny, ex = mx + W / 2;
+          this.drawBlock(b, mx, by, W, gen, put);
+          ends.push(ex);
+          line(ex, p === "top" ? by + b.h : by, ex, trunk, 1.6);
+          mx += W + GROUP.GG;
+        }
+        if (asks[p]) {
+          const ay = p === "top" ? ny + rowH(p) - H : ny;
+          put(asks[p], mx, ay, WA, H);
+          ends.push(mx + WA / 2);
+          line(mx + WA / 2, p === "top" ? ay + H : ay, mx + WA / 2, trunk, 1.4, true);
+        }
+        line(cmx, p === "top" ? cy : cy + CH, cmx, trunk, 2.2);
+        line(Math.min(...ends), trunk, Math.max(...ends), trunk, 2.2);
+        continue;
+      }
       for (const a of shown[p]) {
         put(a, mx, ny, WT, H);
         const ex = mx + WT / 2;
@@ -2647,6 +2696,43 @@ class WebPane {
     svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
     g.dataset.w = width; g.dataset.h = height;
     Object.assign(g.style, { width: width + "px", height: height + "px" });
+  }
+  // A grouped Documents cell's groups (explore.py: _groups), each: its heading, its first boxes, and
+  // the rest as a pile, its top card drawn whole and the ones under it only peeking out. A closed
+  // pile opens (more boxes) when clicked; one still left after that leads to the group's own room.
+  groupBlocks(sec, heads, nodes, from) {
+    const { H, GAP } = GEO, { HH, BOXES, OPEN, PEEK } = GROUP;
+    this.roomPiles ||= new Set();
+    return heads.map((head) => {
+      const gid = head.dataset.group, xs = nodes.filter((a) => a.dataset.group === gid);
+      const i = xs.findIndex((a) => a.getAttribute("href") === from);
+      if (i > 0) xs.unshift(...xs.splice(i, 1));          // where the user came from is always drawn
+      const open = this.roomPiles.has(sec.dataset.room + "|" + gid), k = open ? OPEN : BOXES;
+      const total = Math.max(Number(head.dataset.total) || 0, xs.length);
+      const whole = total <= k + 1;                       // a pile of one is just a box
+      const boxes = whole ? xs : xs.slice(0, k), top = whole ? null : xs[k] || null;
+      for (const a of xs) a.style.display = boxes.includes(a) || a === top ? "" : "none";
+      const cards = boxes.length + (top ? 1 : 0);
+      return { head, gid, open, boxes, top, hidden: total - cards,
+               to: open && head.getAttribute("href") || "",
+               h: HH + cards * (H + GAP) - (cards ? GAP : 0) + (top ? 2 * PEEK : 0) };
+    });
+  }
+  drawBlock(b, x, y, w, gen, put) {
+    const { H, GAP } = GEO, { HH, PEEK } = GROUP, mids = [];
+    Object.assign(b.head.style, { left: x + "px", top: y + "px", width: w + "px", height: HH + "px" });
+    let yy = y + HH;
+    for (const a of b.boxes) { put(a, x, yy, w, H); mids.push(yy + H / 2); yy += H + GAP; }
+    if (b.top) {
+      const tip = b.open ? `${b.hidden} more: all of them, in their own room` : `${b.hidden} more: show some`;
+      const mark = (e) => { e.dataset.pile = b.gid; e.dataset.pileTo = b.to; e.title = tip; return e; };
+      for (const i of [2, 1]) put(mark(gen("span", "gpile", "", 0, 0)), x + i * PEEK, yy + i * PEEK, w, H);
+      put(b.top, x, yy, w, H);
+      mark(b.top).classList.add("gpiletop");
+      mark(gen("span", "gpilen", `+${b.hidden}`, x + w - 4, yy - 7));
+      mids.push(yy + H / 2);
+    }
+    return mids;
   }
   // The user's earlier rooms two steps away, as small chips beside the neighbour that leads to them,
   // so where they came from stays in sight. Their place says nothing about their kind (the colour
@@ -2969,6 +3055,18 @@ class WebPane {
         if (!same && a.dataset.loc) this.openRoomLoc(a.dataset.loc);
         this.drawRoomChrome(this.roomSection(this.room));
         changed();
+        return;
+      }
+      // a pile of documents: open it (more of them), or, opened, go to all of them in their room
+      const pile = this.rooms && ev.target.closest("[data-pile]");
+      if (pile) {
+        ev.preventDefault();
+        const sec = this.roomSection(this.room);
+        if (pile.dataset.pileTo) this.showRoom(decodeURIComponent(pile.dataset.pileTo.slice(6)));
+        else {
+          this.roomPiles.add(this.room + "|" + pile.dataset.pile);
+          this.layoutRoom(sec); this.drawSecondaries(sec); this.drawWork(sec); this.fitRoom();
+        }
         return;
       }
       const gc = this.rooms && ev.target.closest(".gc");
