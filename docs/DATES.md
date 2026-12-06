@@ -95,8 +95,9 @@ small file. The rules, with examples, are in `dates.py`'s docstring:
 - Written dates: "March 9, 2026", "9 Mar 2026", "2026-03-09", "3/9/2026".
 - Months: "March 2026".
 - Dates without a year: "March 9", and a bare "3/7" only after a word that
-  takes a date ("due 3/7", "by 12/31"), so "1/2" is still a half. The year
-  comes from the document's date.
+  takes a date ("due 3/7", "by 12/31"), before a time ("2/24 2:47pm",
+  "2/24 at 3pm") or after a weekday ("Tue 2/24"), so "1/2" is still a half.
+  The year comes from the document's date.
 - Relative dates: "yesterday", "last Friday", "next Tuesday", "last week",
   "next month", counted from the document's date. ("Today" is left out,
   because it only repeats the document's date.)
