@@ -209,6 +209,29 @@ records kept that day (logs, rosters, camera notes, reports). `read` one \
 when its snippets don't make clear what it says.
 """
 
+LOOKUP_SYSTEM = """\
+You look up one name in a legal matter's documents for a lawyer reading \
+one of them, """ + ALONE + """
+What they want is who or what it is in this matter: shown when they hover \
+the name, so they needn't stop reading to find out. The passage where they \
+met it is below.
+
+How to work:
+1. Search for the name, its other spellings, and what the passage says \
+about it (a title, a company, a role). """ + SYNTAX + """
+2. Record with `found` the few documents that best show who or what it is \
+(at most four): a signature block, an introduction, a list of staff, a \
+contract's parties, the email where they explain their part. `how`: what it \
+shows, in a few words ("signs as receiving clerk at Dock 4").
+3. Call `done` with the summary: one or two sentences, who or what it is \
+and its part in the matter, as the documents say. Where they only suggest \
+it, say "appears to". Don't guess beyond them: a name like another (an \
+initial, a surname) isn't the same person unless a document says so. Say \
+it in your own words, without quoting: the passages you recorded are shown \
+beside it. If the documents say little, say that.
+"""
+
+
 @dataclass(frozen=True)
 class Task:
     system: str
@@ -218,6 +241,7 @@ class Task:
     how: str                     # what `found`'s `how` says
     headers: bool                # whether a hit only in an email's headers counts
     clustered: bool = False      # finds go in clusters, by focus (explore.focus_rooms), not straight to the room
+    lookup: bool = False         # an entity, not a map: what is found is its evidence (Lookup)
 
 
 TASKS = {
@@ -229,6 +253,8 @@ TASKS = {
                   "a document that bears on the question or issue", "how it bears on it", headers=True),
     "near": Task(NEAR_SYSTEM, "Find what happened around the date.", "this room",
                  "a document from around the date", "what it says happened then", headers=True, clustered=True),
+    "lookup": Task(LOOKUP_SYSTEM, "Find who or what it is.", "the name",
+                   "a document that shows who or what it is", "what it shows", headers=True, lookup=True),
 }
 
 
@@ -236,6 +262,7 @@ def tools(task: Task, clusters: list[str] | None = None) -> list[dict]:
     """The worker's tools; ``clusters``: the keys a clustered task's `found` files under (f1…, other)."""
     where = ({"cluster": {"type": "string", "enum": list(clusters),
                           "description": "the focus it bears on (f1, f2…), or other"}} if task.clustered else
+             {} if task.lookup else
              {"bears_on_map": {"type": "boolean", "description": "whether it bears on what the map is about"}})
     return [
     {"name": "search", "strict": True,
@@ -246,8 +273,8 @@ def tools(task: Task, clusters: list[str] | None = None) -> list[dict]:
                     + ("" if task.headers else " outside the email headers")
                     + (", those that touch a focus first (`about`: which), then nearest the date" if task is TASKS.get("near")
                        else ", those that touch a focus first (`about`: which), then newest first" if task.clustered
-                       else ", newest first") + ", each with an id (d1, d2…) and snippets around the hits. "
-                    f"Documents already on the map next to {task.subject} are left out and counted.",
+                       else ", newest first") + ", each with an id (d1, d2…) and snippets around the hits."
+                    + ("" if task.lookup else f" Documents already on the map next to {task.subject} are left out and counted."),
      "input_schema": {"type": "object", "additionalProperties": False, "required": ["query"],
                       "properties": {"query": {"type": "string", "description": "the search, in keyword syntax"}}}},
     {"name": "read", "strict": True,
@@ -255,14 +282,17 @@ def tools(task: Task, clusters: list[str] | None = None) -> list[dict]:
      "input_schema": {"type": "object", "additionalProperties": False, "required": ["id"],
                       "properties": {"id": {"type": "string", "description": "a document id from a search: d1, d2…"}}}},
     {"name": "found", "strict": True,
-     "description": f"Record {task.record}. It is added to the map at once.",
+     "description": f"Record {task.record}. " + ("It is shown beside the summary, as its evidence." if task.lookup
+                                                   else "It is added to the map at once."),
      "input_schema": {"type": "object", "additionalProperties": False, "required": ["id", "how", *where],
                       "properties": {"id": {"type": "string", "description": "a document id from a search"},
                                      "how": {"type": "string",
                                              "description": f"{task.how}, at most about 12 words"},
                                      **where}}},
     {"name": "done", "strict": True,
-     "description": "Finish, with one or two sentences on what you found and what you didn't look for.",
+     "description": ("Finish, with the summary: one or two sentences on who or what it is in the matter, "
+                     "in your own words" if task.lookup else
+                     "Finish, with one or two sentences on what you found and what you didn't look for."),
      "input_schema": {"type": "object", "additionalProperties": False, "required": ["summary"],
                       "properties": {"summary": {"type": "string"}}}},
     ]
@@ -613,7 +643,7 @@ class Job:
         emit(type="progress", step="read", id=i, title=d.row.get("subject") or d.row.get("name"), reads=self.reads)
         st = self.m.state
         layer = st.primary_layer(st.documents[d.doc]) if d.doc in st.documents else None
-        text = layer.text if layer else ""
+        text = self.m.objects.get_text(layer.text) if layer else ""      # layer.text is the text's hash
         if not text:
             return {"error": "no text"}
         # the words around each hit, merged, up to the limit
@@ -749,17 +779,7 @@ class Job:
         key = keys.get("anthropic")
         if not key:
             raise RuntimeError("no Anthropic API key: add one in the launcher (or set ANTHROPIC_API_KEY)")
-        intro = self.context()
-        # looking again (#109): what was found before is on the map already, so this finds what's new;
-        # the room's count is of every look
-        prev = ex.work_of(ex.find(ex.load(self.m, self.map)[1], self.room) or {}, self.wkey) or {}
-        same = self.task != "near" or (prev.get("date"), prev.get("until")) == (self.date, self.until or self.date)
-        self.before = int(prev.get("found") or 0) if same else 0
-        if self.before:
-            intro += (f"\nAn agent looked before ({str(prev.get('at') or prev.get('since') or '')[:10]}) and found "
-                      f"{self.before}: they are among the documents on the map. Look for what's new.")
-        ex.set_work(self.m, self.map, self.room, self.wkey, state="running", since=ex._now(), found=self.before,
-                    model=self.model, **({"date": self.date, "until": self.until or self.date} if self.date else {}))
+        intro = self.begin(self.context())
         emit(type="start", room=self.room, title=self.title, model=self.model)
         client = anthropic.Anthropic(api_key=key, max_retries=2, timeout=60)
         messages = [{"role": "user", "content": intro + "\n\n" + self.spec.ask}]
@@ -785,7 +805,7 @@ class Job:
                 results, finished = [], False
                 for b in uses:
                     out = self.call(b.name, b.input)
-                    if b.name == "done":
+                    if b.name == "done" and "error" not in out:      # a summary refused is the model's to redo
                         finished = True
                     results.append({"type": "tool_result", "tool_use_id": b.id,
                                     "content": json.dumps(out, ensure_ascii=False),
@@ -803,14 +823,32 @@ class Job:
             state, self.summary = "failed", f"{type(e).__name__}: {e}"[:300]
             raise
         finally:
-            added = self.apply()
-            w = ex.set_work(self.m, self.map, self.room, self.wkey, state=state, at=ex._now(),
-                            found=self.before + len(self.finds), found_last=len(self.finds), searched=self.searches, reads=self.reads,
-                            summary=self.summary, cost_usd=round(self.cost(), 5), model=self.model)
+            self.apply()
+            w = self.end(state)
             self.show()
         emit(type="done", state=state, found=len(self.finds), before=self.before, searches=len(self.searches), reads=self.reads,
              summary=self.summary, cost_usd=w["cost_usd"], tokens=self.usage)
         return w
+
+    def begin(self, intro: str) -> str:
+        """The room records the job as running; ``intro`` gains what an earlier look found."""
+        # looking again (#109): what was found before is on the map already, so this finds what's new;
+        # the room's count is of every look
+        prev = ex.work_of(ex.find(ex.load(self.m, self.map)[1], self.room) or {}, self.wkey) or {}
+        same = self.task != "near" or (prev.get("date"), prev.get("until")) == (self.date, self.until or self.date)
+        self.before = int(prev.get("found") or 0) if same else 0
+        if self.before:
+            intro += (f"\nAn agent looked before ({str(prev.get('at') or prev.get('since') or '')[:10]}) and found "
+                      f"{self.before}: they are among the documents on the map. Look for what's new.")
+        ex.set_work(self.m, self.map, self.room, self.wkey, state="running", since=ex._now(), found=self.before,
+                    model=self.model, **({"date": self.date, "until": self.until or self.date} if self.date else {}))
+        return intro
+
+    def end(self, state: str) -> dict:
+        """The room records how the job ended; returns the record (with ``cost_usd``)."""
+        return ex.set_work(self.m, self.map, self.room, self.wkey, state=state, at=ex._now(),
+                           found=self.before + len(self.finds), found_last=len(self.finds), searched=self.searches,
+                           reads=self.reads, summary=self.summary, cost_usd=round(self.cost(), 5), model=self.model)
 
     def call(self, name: str, args: dict) -> dict:
         try:
@@ -829,14 +867,136 @@ class Job:
         return {"error": f"no tool {name}"}
 
 
+@dataclass
+class Lookup(Job):
+    """One name looked up, for the entity card: who or what it is (#135). The user started it from
+    the card, so the name is in the entity list already (the viewer adds it, as the user's); this
+    writes the summary and its evidence (``see``) to it as Claude's, marked as an agent's
+    (``agent``), with the user who asked (``requested_by``). A summary the user wrote isn't
+    replaced: the agent's goes in the recap."""
+    entity: str = ""
+    doc: str | None = None       # the document the user was reading, where they met the name
+    user: str = "user"
+
+    def __post_init__(self):
+        super().__post_init__()
+        self.limits = Limits(turns=8, searches=5, reads=4, finds=4, seconds=120)
+
+    def context(self) -> str:
+        from . import annotations
+        ann = annotations.Annotations.load(self.m)
+        e = ann.entities.get(ann.entity_alias.get(self.entity, self.entity))
+        if e is None:
+            raise ValueError(f"no entity {self.entity}")
+        self.e, self.entity, self.title = e, e["entity"], e["name"]
+        self.known, self.known_text = set(), set()
+        lines = [f"The name: {e['name']} ({e.get('kind') or 'other'})"]
+        others = [a for a in e.get("aliases") or [] if a != e["name"]]
+        if others:
+            lines.append("Also written: " + "; ".join(others[:8]))
+        if e.get("summary"):
+            lines.append(f"What the entity list says now: {e['summary']}")
+        lines += self.passage([e["name"], *others])
+        lines.append(f"Limits: {self.limits.searches} searches, {self.limits.reads} reads, "
+                     f"{self.limits.finds} documents found.")
+        return "\n".join(lines)
+
+    def passage(self, names: list[str]) -> list[str]:
+        """Where the user met the name: the words around its first mention in their document."""
+        st = self.m.state
+        d = st.documents.get((self.doc or "").removeprefix("doc:"))
+        layer = st.primary_layer(d) if d else None
+        text = self.m.objects.get_text(layer.text) if layer else ""
+        at = next((x for x in (re.search(r"\s+".join(map(re.escape, n.split())), text, re.I) for n in names if n.strip()) if x),
+                  None)
+        if not at:
+            return []
+        a, b = max(0, at.start() - 500), min(len(text), at.end() + 500)
+        row = self.fields_row(self.doc)
+        title = row.get("subject") or row.get("name") or "the document"
+        return [f"Where the lawyer met it, in {title}:",
+                ("…" if a else "") + text[a:b] + ("…" if b < len(text) else "")]
+
+    def fields_row(self, doc) -> dict:
+        from .index import open_index
+        try:
+            return open_index(self.m, "fields").rows().get(str(doc).removeprefix("doc:"), {})
+        except Exception:
+            return {}
+
+    def begin(self, intro: str) -> str:
+        if (self.e.get("looked_up") or {}).get("at"):
+            intro += "\nAn agent looked it up before: look again, the matter may have more now."
+        return intro
+
+    def apply(self):
+        return []
+
+    def show(self):
+        pass
+
+    def call(self, name: str, args: dict) -> dict:
+        if name == "done":
+            from . import annotations
+            summary = " ".join(str(args.get("summary", "")).split())[:600]
+            if not summary:
+                return {"error": "the summary is empty: say who or what it is, or that the documents say little"}
+            if annotations.entity_check(self.m, {"summary": summary}):
+                return {"error": "the summary quotes the documents' words: say it in your own words "
+                                 "(the passages you recorded are shown beside it)"}
+            self.summary = summary
+            return {"ok": True}
+        return super().call(name, args)
+
+    def evidence(self) -> list[dict]:
+        """A passage from each document found: its first hit, in its primary layer."""
+        st, out = self.m.state, []
+        for i in self.finds:
+            d = self.docs[i]
+            layer = st.primary_layer(st.documents[d.doc]) if d.doc in st.documents else None
+            if layer and d.hits:
+                a, b = d.hits[0]
+                out.append({"doc": d.doc, "layer": layer.id, "select": {"char": [a, b]}})
+            else:
+                out.append({"doc": d.doc})
+        return out
+
+    def end(self, state: str) -> dict:
+        from . import annotations
+        written = False
+        if state == "done" and self.summary:
+            e = annotations.Annotations.load(self.m).entities.get(self.entity) or self.e
+            mine = annotations.is_user(e.get("set_by", {}).get("summary", ""))
+            req = {"op": "edit-entity", "entity": self.entity, "agent": "haiku", "requested_by": self.user,
+                   ("recap" if mine else "summary"): self.summary}
+            see = self.evidence()
+            if see and not annotations.is_user(e.get("set_by", {}).get("see", "")):
+                req["see"] = see
+            try:
+                annotations.write(self.m, annotations.CLAUDE, req)
+                written = True
+            except annotations.Refused as x:
+                state, self.summary = "failed", f"couldn't record it: {x}"
+        return {"state": state, "written": written, "summary": self.summary, "cost_usd": round(self.cost(), 5)}
+
+
+def lookup(m: Matter, entity: str, doc: str | None = None, user: str = "user") -> dict:
+    job = Lookup(m, "", entity, task="lookup", entity=entity, doc=doc, user=user)
+    return _running(job)
+
+
 def run(m: Matter, task: str, name: str, room: str, path=None, date: str | None = None,
         until: str | None = None) -> dict:
-    if task not in TASKS:
-        raise ValueError(f"no task {task!r}: the tasks are {', '.join(TASKS)}")
+    if task not in TASKS or TASKS[task].lookup:
+        raise ValueError(f"no map task {task!r}: the tasks are {', '.join(t for t in TASKS if not TASKS[t].lookup)}")
     if (task == "near") != bool(date):
         raise ValueError("--date is for the near task, and it needs one")
     job = Job(m, name, room, list(path or []), task=task, date=date, until=until)
+    return _running(job)
 
+
+def _running(job: Job) -> dict:
+    """Run a job, ending it (with what it found) on SIGTERM or SIGINT."""
     def stop(*_):
         # between turns this ends the loop; in the middle of a request it ends the request
         if not job.stop:

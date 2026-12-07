@@ -1008,6 +1008,9 @@ fn main() {
                     "worker-start" => {
                         // a map's worker, started by the user's click (workers.rs)
                         let root = matter.lock().unwrap().root.clone();
+                        // a lookup writes for the user who asked (worker.py: requested_by)
+                        let mut v = v.clone();
+                        v["user"] = json!(app.user);
                         let r = app.workers.start(annotate.as_deref(), &root, &v, proxy.clone());
                         app.eval(&win, &format!("adhoc.workerStarted({}, {})", json!(v["pane"]), r));
                     }

@@ -50,6 +50,9 @@ impl Workers {
     /// Start a job, queue it, or say it's at work already. `req`: {pane, task, map, room, path: [titles]},
     /// and for "near" {date, until}.
     pub fn start(&self, cmd: Option<&str>, root: &Path, req: &Value, proxy: EventLoopProxy<UserEvent>) -> Value {
+        if req["task"] == "lookup" {
+            return self.lookup(cmd, root, req, proxy);
+        }
         let (Some(pane), Some(task), Some(map), Some(room)) = (arg(req, "pane"), arg(req, "task"), arg(req, "map"), arg(req, "room"))
         else { return json!({"error": "a worker needs a pane, task, map and room"}) };
         if !TASKS.contains(&task.as_str()) {
@@ -72,11 +75,36 @@ impl Workers {
         args.extend(path);
         // explore.work_key: where the room keeps the job's record
         let key = match &date { Some(d) => format!("{}/{}/{}:{}", map, room, task, d), None => format!("{}/{}/{}", map, room, task) };
+        self.enqueue(Waiting { key, pane, cmd: cmd.map(String::from), args, proxy })
+    }
+
+    /// An entity looked up for its card (#135): `req` {pane, entity: "e_…", doc: "sha256:…", user}.
+    /// Keyed "@entity/ID/lookup" ('@' starts no map's name), one at a time for an entity.
+    fn lookup(&self, cmd: Option<&str>, root: &Path, req: &Value, proxy: EventLoopProxy<UserEvent>) -> Value {
+        let ok = |s: &str, pre: &str| s.starts_with(pre) && s.len() < 100 && s[pre.len()..].chars().all(|c| c.is_ascii_alphanumeric());
+        let (Some(pane), Some(entity)) = (arg(req, "pane"), arg(req, "entity").filter(|e| ok(e, "e_")))
+        else { return json!({"error": "a lookup needs a pane and an entity"}) };
+        let mut args: Vec<String> = vec!["--matter".into(), root.to_string_lossy().into(), "worker".into(), "lookup".into(),
+                                         "--entity".into(), entity.clone()];
+        if let Some(d) = arg(req, "doc").map(|d| d.trim_start_matches("doc:").to_string()).filter(|d| ok(d, "sha256:")) {
+            args.extend(["--doc".into(), d]);
+        }
+        // as annotate-as-user names them: user:ID (the viewer's --user may carry the prefix already)
+        if let Some(u) = arg(req, "user").filter(|u| !u.contains(char::is_whitespace)) {
+            let mut id = u.as_str();
+            while let Some(rest) = id.strip_prefix("user:") { id = rest; }
+            args.extend(["--user".into(), format!("user:{}", id)]);
+        }
+        self.enqueue(Waiting { key: format!("@entity/{}/lookup", entity), pane, cmd: cmd.map(String::from), args, proxy })
+    }
+
+    /// Start a job, queue it, or say it's at work already.
+    fn enqueue(&self, job: Waiting) -> Value {
+        let key = job.key.clone();
         let mut pool = self.0.lock().unwrap();
         if pool.running.contains_key(&key) || pool.waiting.iter().any(|w| w.key == key) {
             return json!({"running": key});
         }
-        let job = Waiting { key: key.clone(), pane, cmd: cmd.map(String::from), args, proxy };
         if pool.running.len() >= MAX {
             pool.waiting.push_back(job);
             return json!({"queued": key, "ahead": pool.waiting.len() - 1});

@@ -468,3 +468,52 @@ def test_what_happened_around_a_date(m, monkeypatch):
 def test_near_needs_a_date(m):
     with pytest.raises(ValueError):
         worker.run(m, "near", "t", DANA)
+
+
+# -- a name looked up, for its card (#135) ---------------------------------------------------------
+
+def call_lookup(m, monkeypatch, script, entity, doc=None, user="user:u"):
+    import anthropic
+    monkeypatch.setattr(anthropic, "Anthropic", script)
+    return worker.lookup(m, entity, doc, user)
+
+
+def test_a_name_looked_up_gets_a_summary_and_its_evidence(m, monkeypatch, capsys):
+    (ev,) = annotations.write(m, "user:u", {"op": "define-entity", "name": "Tom Kettering", "kind": "person",
+                                            "aliases": ["Kettering"]})
+    eid = ev["entity"]
+    notes = None
+    got = {}
+    script = Script([[call("search", 1, query="Kettering")],
+                     lambda msgs: [call("read", 2, id=first_id(msgs))],
+                     lambda msgs: (got.update(read=results(msgs)[0]),
+                                   [call("found", 3, id="d1", how="signs as receiving supervisor")])[1],
+                     [call("done", 4, summary='He wrote "I was offsite at a training session all that afternoon"')],          # a typed quotation: refused
+                     lambda msgs: (got.update(refused=results(msgs)[0]), [call("done", 5, summary="Bellwether's receiving supervisor at Dock 4; appears to have been offsite.")])[1]])
+    w = call_lookup(m, monkeypatch, script, eid, doc=notes)
+    assert w["state"] == "done" and w["written"]
+    intro = script.requests[0]["messages"][0]["content"]
+    assert "The name: Tom Kettering (person)" in intro and "Also written: Kettering" in intro
+    assert script.requests[0]["tools"][2]["input_schema"]["required"] == ["id", "how"]     # no map, no cluster
+    # read gives the document's words, not its text's hash
+    assert "sha256:" not in got["read"]["text"] and "Kettering" in got["read"]["text"]
+    assert "own words" in got["refused"]["error"]
+    e = annotations.Annotations.load(m).entities[eid]
+    assert e["summary"].startswith("Bellwether's receiving supervisor") and e["set_by"]["summary"] == "claude"
+    assert e["looked_up"]["agent"] == "haiku" and e["looked_up"]["by"] == "user:u"
+    assert len(e["see"]) == 1 and e["see"][0]["quote"]["exact"]             # a passage, checkable
+    assert e["by"] == "user:u"                                                  # the user's entity still
+    # the user's own summary is theirs: the agent's goes in the recap
+    annotations.write(m, "user:u", {"op": "edit-entity", "entity": eid, "summary": "Receiving supervisor."})
+    script = Script([[call("done", 1, summary="Looked again: the receiving supervisor.")]])
+    call_lookup(m, monkeypatch, script, eid)
+    e = annotations.Annotations.load(m).entities[eid]
+    assert e["summary"] == "Receiving supervisor." and e["recap"] == "Looked again: the receiving supervisor."
+    assert "looked it up before" in script.requests[0]["messages"][0]["content"]
+
+
+def test_a_lookup_needs_an_entity_and_isnt_a_map_task(m):
+    with pytest.raises(ValueError):
+        worker.lookup(m, "e_nothing")
+    with pytest.raises(ValueError):
+        worker.run(m, "lookup", "t", DANA)

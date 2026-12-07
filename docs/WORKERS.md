@@ -20,6 +20,7 @@ A worker fills a room's Documents "…", with one task for each kind of room:
 | a document | `related` | the documents about the same events: the same order, shipment or incident, told from another side (a log entry, a report, a later letter), beyond the document's own thread, which the room has | "same events" |
 | a question or an issue | `bears` | the documents that bear on it, whichever way they point | "bears on it" / "bears on" |
 | a date on a document's or an issue's timeline | `near` | the documents from around the date: what happened then; filed in [clusters](#clusters) | "near it" / "near" (the cluster), "in it" / "in" (its documents) |
+| a name in a document (its entity card) | `lookup` | who or what it is: [a summary and its evidence](#a-name-looked-up-for-its-card), written to the entity list | — |
 
 Each task has its own prompt and its own context (below); the harness,
 the tools, the limits and the privilege screen are the same. The examples
@@ -116,6 +117,37 @@ candidates): the Dock 4 log, the carrier's POD, the shift roster,
 Kettering's emails and deposition filed under the report or the
 question; the litigation hold and the carrier's claim letter as Other.
 $0.007–0.008 a job.
+
+## A name, looked up for its card
+
+Workers aren't only for maps. A document's entity layer
+([ENTITIES.md](ENTITIES.md)) marks names, and hovering one shows a card;
+for a suggestion, the card says only what the rules saw ("a possible
+person: a role beside it"). The card's **Look it up** button (#135) hands
+the name to an agent (task `lookup`, `worker.Lookup`), one name at a time:
+
+- **It adds the name to the entities.** A suggestion the user asks about
+  is worth noticing again, so the viewer first adds it, as the user's
+  (named as `e` would name it); a known entity is looked up as it is.
+- **The agent finds who or what it is.** Its context is the name, its
+  other spellings, what the entity list says now, and the words around
+  it in the document the user was reading. It searches the matter,
+  records with `found` the few documents that show it best (at most
+  four), and writes a summary of one or two sentences in its own words,
+  saying "appears to" where the documents only suggest. A summary that
+  quotes the documents is refused, and the agent writes it again.
+- **What it writes:** an `edit-entity` as Claude's, stamped `agent:
+  haiku` and `requested_by` the user: the summary, and `see`, a passage
+  from each document it found. The entity remembers it (`looked_up`), and
+  the card says "described by an agent" and offers **Look it up again**.
+  A summary the user wrote stays: the agent's goes in the recap.
+- **Busy on the document.** While it works, the name shimmers wherever it
+  is in an open document, with a small spinner beside it; the card says
+  what the agent is doing. When it's done, the marks flash once and the
+  card shows the summary. The pool and the queue are the map's.
+- **Not the whole document at once.** A button to look up every name in a
+  document was left out: one by one, as the user wonders, is what's
+  useful, and costs a few cents a name at most.
 
 ## What the user sees
 
