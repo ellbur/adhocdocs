@@ -40,7 +40,7 @@ mark inference as inference, and ask the user when the evidence is thin.
    say what was searched and what wasn't (`coverage`, `exhaustive`).
 3. **Locators are the currency.** Pass them whole; never edit offsets or quotes.
 4. **Point the user at things.** `view open`/`highlight` what you find and
-   `view list` a set. "This" means `view this`: the selection, what's around it, where to edit.
+   `view list` a set (in OpenCode's chat, `--inline` on `view list|timeline|graph|pane` shows it in your reply: sum it up, not item by item). "This" means `view this`: the selection, what's around it, where to edit.
    Having said who or what something is, record it as an entity, and how it connects as a link (`ann --help`); `view card` shows it.
 5. **The user's tags and notes are theirs.** You can't change them; ask.
    Pass `--requested-by user` when the user asked you to tag.

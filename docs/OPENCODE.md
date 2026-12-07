@@ -1,6 +1,6 @@
 # Integrated Agent Harness (OpenCode)
 
-*Status: v1 implementation in progress; the three container-level checks below still need a live OpenCode run.*
+*Status: v1 runs: a live session in the viewer (Dec 2026) answered prompts, ran tools and reopened its conversations. The three container-level checks below are still to be done one by one.*
 
 adhocdocs currently relies entirely on vanilla Claude Code running inside a
 container ([CONTAINER.md](CONTAINER.md)), embedded in the viewer as a
@@ -249,6 +249,36 @@ the existing `#dock` column and `#dock-split` splitter instead of `term.js` /
   handler (`viewer/src/main.rs`, `viewer/src/files.rs`): dropping files onto
   the chat pane copies them into `workspace/files/uploads/` and inserts their
   `/matter/workspace/files/uploads/…` paths into the text box without sending.
+
+## Shown in the chat (#129)
+
+In the chat, the agent can answer with a list, timeline, diagram or page
+rather than in words: the `view` commands that open those in a pane take
+`--inline` (`view list|timeline|graph|pane … --inline`). In an OpenCode
+session (`ADHOC_AGENT=opencode`):
+
+- **The command keeps it, not the viewer.** What would have been sent as a
+  pane is written to `workspace/chat/inline/ID.json` (`view.save_inline`),
+  and the command prints `{"inline": "i_…", …}`. Nothing is sent to the
+  viewer then, so a conversation reopened later can draw it again.
+- **The chat draws it where the command ran.** `chat.js` reads each shell
+  command's output (live in `session.tool.success`, and in the stored
+  messages when a conversation is opened); for a `view … --inline` command
+  that printed an ID, it asks the host (`chat-inline`: `api::inline_pane`,
+  which checks the ID's form and sanitizes the HTML as it does a pane's)
+  and puts what `shell.js` draws (`adhoc.inlineElement`) in the transcript.
+- **What it is in the chat.** A box with the kind and title, the page in an
+  iframe up to 440 px tall (it scrolls past that), and **Open as a pane**.
+  A row or a reference in it opens its document in a pane, one reused for
+  everything opened from the chat.
+- **Elsewhere** (Claude Code's terminal), `--inline` opens a pane as before,
+  with a note saying so.
+
+The instructions (`container/CLAUDE.md`) tell the agent to answer with it
+and say in a sentence or two what it shows. In the first live run it also
+listed the items in words; the command's reply now says not to.
+With a pane above the chat (#130) the two can be used together; whether
+both are wanted is open.
 
 ## Verify before building
 
