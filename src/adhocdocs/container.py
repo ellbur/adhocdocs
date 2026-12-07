@@ -269,6 +269,27 @@ def build_image(no_cache=False, run=None):
         podman(*args, str(REPO), capture=False)
 
 
+# Sessions run as the image's user (--userns=keep-id). Rootless Podman's overlay storage can't
+# shift owners as it mounts ("Supports shifting: false" in `podman info`), so the first container
+# with that mapping waits while Podman makes a copy of the whole image with its files' owners
+# remapped: over a minute for this image, once for each image built. Setup makes that copy right
+# after the build, so the first session after `adhoc setup` starts in a second, not a minute.
+USERNS = f"--userns=keep-id:uid={IMAGE_UID},gid={IMAGE_UID}"
+
+
+def warm_args() -> list[str]:
+    return ["run", "--rm", "--network", "none", USERNS, "--entrypoint", "true", IMAGE]
+
+
+def warm_image(run=None):
+    """Start the image once, as a session does, and do nothing: Podman's copy for sessions is made
+    now. ``run``, if given, runs the podman command (setup's --progress)."""
+    if run:
+        run(["podman", *warm_args()])
+    else:
+        podman(*warm_args(), capture=False)
+
+
 # -- the session ----------------------------------------------------------------------------
 
 def _bind(src: Path, dst: str, ro=False, bridged=False) -> list[str]:
@@ -323,7 +344,7 @@ def session_args(m: Matter, name: str, sockets: Path, command=(), volumes: tuple
         else (root / "opencode-home", "/home/adhoc/opencode-home")
     args = ["run", "--rm", *(["-it"] if tty else ["-i"]), "--name", name, "--hostname", "adhoc",
             "--network", "none",          # loopback only: no route out, no DNS
-            f"--userns=keep-id:uid={IMAGE_UID},gid={IMAGE_UID}",
+            USERNS,
             "--cap-drop=ALL", "--security-opt=no-new-privileges", "--pids-limit=4096",
             *_bind(root / "store", "/matter/store", ro=True, bridged=bridged),
             *_bind(root / "annotations", "/matter/annotations", ro=True, bridged=bridged),
@@ -369,7 +390,7 @@ def bridge_args(name: str, volumes: tuple[str, str]) -> list[str]:
     """The `podman run` arguments for a session's bridge. Pure, so it can be
     tested. Its token comes from the launcher's environment, by name."""
     args = ["run", "-d", "--rm", "--name", f"{name}-bridge", "--hostname", "adhoc-bridge",
-            f"--userns=keep-id:uid={IMAGE_UID},gid={IMAGE_UID}",     # the session's user, so each can use the other's sockets
+            USERNS,                                                  # the session's user, so each can use the other's sockets
             "--cap-drop=ALL", "--security-opt=no-new-privileges",
             "-p", f"127.0.0.1::{BRIDGE_PORT}",                       # on the host's loopback only
             "-v", f"{volumes[0]}:/run/adhoc", "-v", f"{volumes[1]}:/run/adhoc-audit",
