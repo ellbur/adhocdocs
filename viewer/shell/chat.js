@@ -2,7 +2,8 @@
 // integrated agent harness (agent.rs). The host owns the authenticated HTTP
 // connection to `opencode serve` inside the session; this file only renders
 // events and sends actions over IPC. There is no HTML or markdown rendering
-// in v1: every user and assistant string is inserted as text.
+// in v1: every user and assistant string is inserted as text. What the agent
+// shows with `view … --inline` (#129) is drawn by shell.js, as a pane is.
 //
 // The page provides #dock and #dock-split, and the host calls
 // adhocChat.attach(info), event(ev), response(req, result), exited(...), and
@@ -24,7 +25,7 @@
 
   const S = {
     active: false, info: {}, session: null, sessions: [], turns: new Map(), toolLines: new Map(),
-    statusLines: new Map(), busy: false, connected: false, req: 0, pending: new Map(),
+    statusLines: new Map(), toolCommands: new Map(), busy: false, connected: false, req: 0, pending: new Map(),
     loadingSessions: false, sent: new Set(),
   };
 
@@ -79,6 +80,29 @@
     return t;
   }
 
+  // Something the agent showed in the chat (#129): a shell command's output with {"inline": ID}
+  // (view.py: save_inline). The element goes where the command ran, after what was said before it.
+  const INLINE = /"inline":\s*"(i_[0-9a-f]{16})"/;
+  function inlineId(command, content) {
+    if (!/\bview\b/.test(command || "") || !/--inline\b/.test(command || "")) return null;
+    const text = (content || []).filter((c) => c?.type === "text").map((c) => c.text).join("\n");
+    return INLINE.exec(text)?.[1] || null;
+  }
+  function showInline(id) {
+    const transcript = document.querySelector("#dock .chat-transcript");
+    if (!transcript || !id || transcript.querySelector(`[data-inline="${id}"]`)) return;
+    const slot = mk("div", { class: "chat-turn inline", "data-inline": id }, mk("div", { class: "chat-who" }, "OpenCode"),
+                    mk("div", { class: "ci-wait" }, "…"));
+    transcript.append(slot);
+    const stick = nearBottom(transcript);
+    if (stick) scrollSoon();
+    request("chat-inline", { id }).then((r) => {
+      if (r?.error || !r?.content) { slot.lastChild.textContent = "(not shown: " + textOf(r?.error || "no content") + ")"; return; }
+      slot.lastChild.replaceWith(window.adhoc?.inlineElement ? window.adhoc.inlineElement(r) : mk("div", {}, r.title || id));
+      if (stick) scrollSoon();
+    });
+  }
+
   function appendDelta(id, delta) {
     const t = turn("assistant", id, null) || turn("assistant", id, "");
     t.text += delta;
@@ -127,6 +151,7 @@
     S.session = id;
     S.turns.clear();
     S.toolLines.clear();
+    S.toolCommands.clear();
     S.statusLines.clear();
     const transcript = document.querySelector("#dock .chat-transcript");
     transcript?.replaceChildren();
@@ -139,11 +164,15 @@
       if (r?.error) note("load", "Could not load this conversation: " + textOf(r.error).slice(0, 200));
       return;
     }
-    for (const m of messages) {
+    // newest first from the host (the newest 200): in order here
+    for (const m of [...messages].reverse()) {
       if (m.type === "user") turn("user", m.id, m.text || "");
       else if (m.type === "assistant") {
         const text = (m.content || []).filter((c) => c.type === "text").map((c) => c.text).join("\n");
         if (text) turn("assistant", m.id, text);
+        for (const c of m.content || []) {
+          if (c.type === "tool" && c.state?.status === "completed") showInline(inlineId(c.state.input?.command, c.state.content));
+        }
       }
     }
     scrollSoon();
@@ -298,6 +327,7 @@
           if (d.sessionID !== S.session) break;
           const line = `tool ${d.id}: ${toolSummary(d.input)}`;
           S.toolLines.set(d.id, line);
+          if (typeof d.input?.command === "string") S.toolCommands.set(d.id, d.input.command);
           note("tool:" + d.id, line);
           break;
         }
@@ -305,7 +335,10 @@
           if (d.sessionID === S.session && S.toolLines.has(d.id)) note("tool:" + d.id, S.toolLines.get(d.id) + " …");
           break;
         case "session.tool.success":
-          if (d.sessionID === S.session) note("tool:" + d.id, (S.toolLines.get(d.id) || `tool ${d.id}`) + " — done");
+          if (d.sessionID === S.session) {
+            note("tool:" + d.id, (S.toolLines.get(d.id) || `tool ${d.id}`) + " — done");
+            showInline(inlineId(S.toolCommands.get(d.id), d.content));
+          }
           break;
         case "session.tool.failed":
           if (d.sessionID === S.session) note("tool:" + d.id,

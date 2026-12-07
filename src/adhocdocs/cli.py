@@ -3061,6 +3061,12 @@ def view(argv=None):
     s = sub.add_parser("serve", help="answer a pane's <form action=\"svc:NAME\"> with a command (run in the background)")
     s.add_argument("name")
     s.add_argument("command", nargs="+", help="after --: gets {form, selection, pane} as JSON on stdin, prints the new HTML")
+    # shown in the conversation itself (#129), in the OpenCode chat
+    for name in ("pane", "list", "timeline", "graph"):
+        sub.choices[name].add_argument(
+            "--inline", action="store_true",
+            help="show it in the chat, in place of a reply in words, not in a pane (OpenCode's chat; "
+                 "elsewhere it opens in a pane). The user can open it as a pane from there")
     matter_everywhere(sub)
     a = p.parse_args(argv)
     m = Matter.find(a.matter)
@@ -3206,7 +3212,14 @@ def view(argv=None):
         c["pane"] = a.pane
     if a.cmd in ("open", "sequence", "pane", "list", "timeline", "graph", "meta"):
         c.update(window=a.window, new_window=a.new_window)
-    result = viewmod.command(m, {k: v for k, v in c.items() if v is not None and v is not False})
+    inline = getattr(a, "inline", False) and c.get("cmd") == "pane"
+    if inline and os.environ.get("ADHOC_AGENT") == "opencode":
+        # the chat draws it below this command (chat.js), from the file, now and when the conversation is reopened
+        result = viewmod.save_inline(m, c)
+    else:
+        result = viewmod.command(m, {k: v for k, v in c.items() if v is not None and v is not False})
+        if inline:
+            result["note"] = "only OpenCode's chat shows things inline: opened in a pane"
     if a.cmd == "timeline":
         result["timeline"] = {k: summary[k] for k in ("items", "dated", "undated", "lanes", "segments", "truncated")}
         if a.entity and links_summary["no_evidence"]:

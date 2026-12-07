@@ -857,7 +857,17 @@ fn main() {
                     "chat-load" => {
                         let id = v["session"].as_str().unwrap_or("");
                         app.agent_request(&win, v["req"].clone(), "GET",
-                            format!("/api/session/{}/message?limit=500&order=asc", id), None);
+                            // the newest 200 (the most OpenCode gives at once), newest first: chat.js puts them in order
+                            format!("/api/session/{}/message?limit=200&order=desc", id), None);
+                    }
+                    "chat-inline" => {
+                        // something the agent showed in the chat (#129): its pane content, from the workspace
+                        let (root, panes, proxy) = (matter.lock().unwrap().root.clone(), panes.clone(), proxy.clone());
+                        let (req, id) = (v["req"].clone(), v["id"].as_str().unwrap_or("").to_string());
+                        std::thread::spawn(move || {
+                            let r = api::inline_pane(&root, &id, &panes);
+                            let _ = proxy.send_event(UserEvent::Eval(win, format!("adhocChat.response({}, {})", req, r)));
+                        });
                     }
                     "chat-send" => {
                         let id = v["session"].as_str().unwrap_or("");

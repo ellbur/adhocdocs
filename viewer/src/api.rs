@@ -243,8 +243,49 @@ pub fn host_pane(cmd: Option<&str>, root: &Path, sub: &str, args: &[String], pan
     }
 }
 
+/// Something the agent showed in the chat (#129: `view … --inline`, view.py's save_inline): read
+/// from the workspace, its HTML sanitized as a pane's is. `id` is checked, as the model wrote it.
+pub fn inline_pane(root: &Path, id: &str, panes: &Panes) -> Value {
+    let ok = id.len() == 18 && id.starts_with("i_") && id[2..].bytes().all(|b| b.is_ascii_hexdigit());
+    if !ok {
+        return json!({"error": "not an inline id"});
+    }
+    let path = root.join("workspace").join("chat").join("inline").join(format!("{}.json", id));
+    let spec: Value = match std::fs::read(&path).map(|b| serde_json::from_slice(&b)) {
+        Ok(Ok(v)) => v,
+        _ => return json!({"error": "it is gone from the workspace"}),
+    };
+    match store_files(panes, &spec["files"]) {
+        Ok(content) => json!({"id": id, "content": content, "kind": spec["kind"], "title": spec["title"],
+                              "sequence": spec["sequence"], "source": spec["source"]}),
+        Err(e) => json!({"error": e}),
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn inline_pane_reads_only_what_view_saved() {
+        use base64::Engine;
+        let root = std::env::temp_dir().join(format!("adhoc-inline-{}", std::process::id()));
+        let dir = root.join("workspace/chat/inline");
+        std::fs::create_dir_all(&dir).unwrap();
+        let html = base64::engine::general_purpose::STANDARD.encode("<h1>Hi</h1><script>x()</script>");
+        std::fs::write(dir.join("i_0123456789abcdef.json"),
+                       serde_json::json!({"kind": "list", "title": "T", "files": {"index.html": html}}).to_string()).unwrap();
+        let panes: super::Panes = std::sync::Arc::new(std::sync::Mutex::new(std::collections::HashMap::new()));
+        let r = super::inline_pane(&root, "i_0123456789abcdef", &panes);
+        assert_eq!(r["kind"], "list");
+        let content = r["content"].as_str().unwrap().to_string();
+        let page = String::from_utf8(panes.lock().unwrap()[&content]["index.html"].clone()).unwrap();
+        assert!(page.contains("<h1>Hi</h1>") && !page.contains("<script"));      // sanitized, as a pane is
+        for bad in ["../../etc/passwd", "i_0123", "i_0123456789abcdeg", "x_0123456789abcdef"] {
+            assert!(super::inline_pane(&root, bad, &panes)["error"].is_string(), "{}", bad);
+        }
+        assert!(super::inline_pane(&root, "i_ffffffffffffffff", &panes)["error"].is_string());   // not there
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     #[test]
     fn meta_pane_stores_what_the_host_tool_lists() {
         // a stand-in for `adhoc … meta-pane REF`: checks its arguments, prints a pane's files

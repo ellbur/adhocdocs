@@ -3768,6 +3768,66 @@ function openFromPane(p, loc, newIfUnlinked, forceNew = false, mode = undefined)
   target.open(loc, opts);
 }
 
+// -- shown in the chat (#129) ------------------------------------------------------------------
+// The agent's `view list|timeline|graph|pane --inline` (view.py: save_inline): chat.js asks the host
+// for the content and puts what this draws in the conversation, where the command ran. A click on a
+// row or a reference opens the document in a pane (one pane for the chat's, reused); "Open as a pane"
+// puts the whole thing among the panes, for more room or to keep it.
+const INLINE_KIND = { list: "List", timeline: "Timeline", graph: "Diagram", page: "Page", custom: "Page" };
+let chatDocPane = null;
+function openFromChat(loc) {
+  let p = pane(chatDocPane);
+  if (!p || p.kind !== "document") { p = addPane(new DocumentPane(newPaneId()), true); chatDocPane = p.id; }
+  focus(p.id);
+  p.open(loc, { source: "pane" });
+}
+adhoc.inlineElement = (spec) => {
+  const frame = el("iframe", { class: "ci-frame", title: spec.title || spec.kind });
+  const box = el("div", { class: "chat-inline" },
+    el("div", { class: "ci-head" },
+      el("span", { class: "ci-kind" }, INLINE_KIND[spec.kind] || "Page"),
+      el("span", { class: "ci-title" }, spec.title || ""),
+      el("button", { class: "ci-open", title: "Open it among the panes, with more room",
+                     onclick: () => commands.pane({ kind: spec.kind, content: spec.content, title: spec.title,
+                                                    sequence: spec.sequence || null, source: spec.source || null }) },
+         "Open as a pane")),
+    frame);
+  const fit = () => {
+    const d = frame.contentDocument;
+    if (!d?.documentElement) return;
+    frame.style.height = Math.min(440, Math.max(80, d.documentElement.scrollHeight + 2)) + "px";
+  };
+  frame.addEventListener("load", () => {
+    themeFrame(frame);
+    const d = frame.contentDocument;
+    if (!d?.body) return;
+    d.body.classList.add("inline");
+    // the title is in the header above: not again as the page's own first heading
+    const h = d.body.querySelector("h1");
+    if (h && spec.title && h.textContent.trim() === String(spec.title).trim()) h.hidden = true;
+    timelineOrient(d);
+    fillAttributes(d);
+    d.addEventListener("keydown", onKey);
+    d.addEventListener("click", (ev) => {
+      const a = ev.target.closest("a[href]");
+      if (a?.getAttribute("href").startsWith("loc:")) { ev.preventDefault(); return openFromChat(a.getAttribute("href").slice(4)); }
+      const orient = ev.target.closest("[data-tl-orient]");
+      if (orient) { prefSet("adhoc.timelineOrient", orient.dataset.tlOrient); timelineOrient(d); return setTimeout(fit, 50); }
+      if (a && /^[a-z]+:/i.test(a.getAttribute("href"))) { ev.preventDefault(); return; }
+      const item = ev.target.closest("[data-locator]");
+      if (item && !ev.target.closest("input,select,textarea,button,label")) {
+        for (const x of d.querySelectorAll("[data-locator].adhoc-current")) x.classList.remove("adhoc-current");
+        item.classList.add("adhoc-current", "adhoc-visited");
+        openFromChat(item.dataset.locator);
+      }
+    });
+    fit();
+    setTimeout(fit, 300);           // after fonts and images
+  });
+  frame.src = `/pane/${spec.content}/index.html`;
+  return box;
+};
+
 // Declarative attributes in a pane's static HTML, carried out here.
 async function fillAttributes(d) {
   for (const e of d.querySelectorAll("[data-text]")) {

@@ -463,3 +463,27 @@ def pane_for(m: Matter, what: str, ref: str, by: str = "user") -> dict:
     if what == "search":
         return _search_list(m, f"Documents that mention {ref}", query=f'"{ref}"')
     raise OpenError(f"nothing to open as {what!r}")
+
+
+# -- shown in the chat (#129) ---------------------------------------------------------------------
+# `view list|timeline|graph|pane --inline`, in an OpenCode session: what would be a pane is kept in
+# workspace/chat/inline/ID.json, and the command prints {"inline": ID}. The chat (viewer/shell/chat.js)
+# sees that in the command's output and draws it there, below the command: when the command ends,
+# and again when the conversation is opened later. The viewer reads the file (main.rs: chat-inline)
+# and sanitizes its HTML as it does a pane's.
+
+INLINE_DIR = "chat/inline"
+INLINE_ID = re.compile(r"^i_[0-9a-f]{16}$")
+
+
+def save_inline(m, c: dict) -> dict:
+    import secrets
+    keep = {k: c[k] for k in ("kind", "title", "files", "sequence", "source") if c.get(k) is not None}
+    keep.setdefault("kind", "custom")
+    iid = "i_" + secrets.token_hex(8)
+    d = m.workspace / INLINE_DIR
+    d.mkdir(parents=True, exist_ok=True)
+    (d / f"{iid}.json").write_text(json.dumps(keep), encoding="utf-8")
+    return {"inline": iid, "kind": keep["kind"], **({"title": keep["title"]} if keep.get("title") else {}),
+            "shown": "in the chat, below this command, where the user sees it: say what it shows "
+                     "in a sentence or two, not item by item"}

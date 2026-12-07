@@ -87,6 +87,16 @@ body.dock-only #dock { flex: 1; width: auto !important; }
 .chat-turn { margin: 0 0 14px; }
 .chat-turn .chat-who { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin-bottom: 2px; }
 .chat-turn.user .chat-text { color: var(--term-ink); }
+/* what the agent showed in the chat (#129): a list, timeline, diagram or page, drawn as a pane is */
+.chat-turn.inline .chat-who { display: none; }
+.chat-inline { border: 1px solid var(--line); border-radius: 7px; overflow: hidden; background: var(--pane); }
+.chat-inline .ci-head { display: flex; align-items: center; gap: 8px; padding: 4px 6px 4px 10px; background: var(--head); border-bottom: 1px solid var(--line); }
+.chat-inline .ci-kind { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+.chat-inline .ci-title { flex: 1; min-width: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-inline .ci-open { font: 12px/1.6 system-ui, sans-serif; border: 1px solid var(--line); background: var(--pane); color: var(--ink); border-radius: 5px; padding: 0 8px; cursor: pointer; flex: none; }
+.chat-inline .ci-open:hover { background: var(--hover); }
+.chat-inline .ci-frame { display: block; width: 100%; height: 120px; border: 0; background: var(--pane); }
+.ci-wait { color: var(--muted); }
 .chat-text { white-space: pre-wrap; overflow-wrap: anywhere; font: 13px/1.45 system-ui, sans-serif; }
 .chat-status { flex: none; max-height: 130px; overflow-y: auto; padding: 4px 12px; color: var(--muted); font-size: 12px;
   border-top: 1px solid var(--line); background: var(--term-bg); }
@@ -383,6 +393,7 @@ table.grid td.cur { outline: 2px solid var(--accent); outline-offset: -2px; }
 
 /* inside presentations and web panes */
 body.adhoc-presentation, body.adhoc-pane { font: 14px/1.5 system-ui, sans-serif; margin: 12px 16px; color: var(--ink); background: var(--pane); }
+body.adhoc-pane.inline { margin: 8px 10px; font-size: 13px; }    /* in the chat (#129) */
 body.adhoc-presentation { max-width: 52em; padding: 4px 0 24px; }
 .adhoc-flow p { margin: 0 0 .2em; }
 .adhoc-flow p.header { font-weight: 600; }

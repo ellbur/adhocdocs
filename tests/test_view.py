@@ -107,6 +107,31 @@ def test_window_commands(m, monkeypatch, capsys):
             run(*bad)
 
 
+def test_inline_in_the_opencode_chat(m, tmp_path, monkeypatch, capsys):
+    """`view list --inline` (#129): in an OpenCode session, kept for the chat to draw, not sent to the
+    viewer; in a Claude Code session, a pane as usual, with a note."""
+    from adhocdocs import cli
+    sent = []
+    monkeypatch.setattr(view, "command", lambda _m, c: sent.append(c) or {"pane": "p2"})
+    path = tmp_path / "l.list.jsonl"
+    lists.write(path, *lists.new("Camera footage", ["doc:" + d for d in sorted(m.state.documents)[:2]]))
+    run = lambda *args: cli.view(["--matter", str(m.root), *args])
+
+    monkeypatch.setenv("ADHOC_AGENT", "opencode")
+    capsys.readouterr()
+    run("list", str(path), "--inline")
+    r = json.loads(capsys.readouterr().out)
+    assert not sent and view.INLINE_ID.match(r["inline"]) and r["kind"] == "list" and r["title"] == "Camera footage"
+    saved = json.loads((m.workspace / view.INLINE_DIR / f"{r['inline']}.json").read_text())
+    assert saved["kind"] == "list" and "index.html" in saved["files"] and len(saved["sequence"]) == 2
+    assert not {"link", "preview_new", "update", "window"} & set(saved)          # a pane's placement isn't kept
+
+    monkeypatch.setenv("ADHOC_AGENT", "claude")
+    run("list", str(path), "--inline")
+    r = json.loads(capsys.readouterr().out)
+    assert sent[0]["cmd"] == "pane" and "inline" not in sent[0] and r["pane"] == "p2" and "OpenCode" in r["note"]
+
+
 # -- loose files (view files, view deliver; the viewer's Files pane is viewer/src/files.rs) ----------
 
 
