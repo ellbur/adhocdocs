@@ -95,7 +95,8 @@ def main():
             # next shot, and the scenarios replayed on the same matter, start from the same matter
             before = set(m.workspace.rglob("*"))
             try:
-                v = Viewer(m, screen, tmp / "home" / name, shot.get("theme", "light"))
+                # terminal = ["bash"]: a command in the dock beside the documents, as a session's chat is
+                v = Viewer(m, screen, tmp / "home" / name, shot.get("theme", "light"), run=shot.get("terminal"))
                 # parked out of the way (hovering changes things), and jumping, not gliding: see Pointer
                 steps = Steps(v, ids, work, Pointer(screen, human=False))
                 for step in shot.get("steps", []):

@@ -359,6 +359,17 @@ there), and Ctrl+Shift+C and Ctrl+Shift+V copy and paste.
 - **Either way, while it runs:** ⇱ in the terminal's header moves it to a
   window of its own, and ⇲ puts it back. The new window is redrawn from the
   last 2 MB of output, kept in memory for this and for nothing else.
+- **A pane above it** (#130): with the terminal (or OpenCode's chat)
+  beside the documents, the column it is in can hold one pane above it, so
+  a timeline or a map sits beside the conversation while the documents keep
+  the rest of the window. Right-click a tab: **Put above the chat**. The
+  bar over it has ⇥ (back with the documents) and ×; the line between it
+  and the chat drags. Putting another pane there sends the one there back
+  to the tabs, and so does the chat leaving the window (⇱). Claude does
+  the same with `view side PANE` and `view side --back`; `view state`
+  names it (`above_chat`). The Overview stays with the documents. When
+  OpenCode can show pages in the chat itself ([#129](OPENCODE.md)), this
+  and that may be one or the other.
 - **Closing** the terminal's window while Claude Code runs asks first, as it
   ends the session. When Claude Code exits, the viewer closes, as in a
   terminal. If the session fails, the window stays open with its output

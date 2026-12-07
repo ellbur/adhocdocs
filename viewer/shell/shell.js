@@ -325,7 +325,8 @@ document.addEventListener("keyup", statusSoon, true);
 function snapshot() {
   return {
     running: true, focused: adhoc.focused, facet: adhoc.facet,
-    windows: [{ id: adhoc.window, layout: adhoc.tile || "tabs", tree: treeSpec(), panes: leaves() }],
+    windows: [{ id: adhoc.window, layout: adhoc.tile || "tabs", tree: treeSpec(),
+                panes: [...leaves(), ...(adhoc.side ? [adhoc.side] : [])], ...(adhoc.side ? { above_chat: adhoc.side } : {}) }],
     panes: adhoc.panes.map((p) => p.state()),
   };
 }
@@ -349,6 +350,73 @@ adhoc.tree = tabsNode();
 adhoc.tile = null;          // null: the root's tabs one at a time; or "split-v", "split-h", "grid" to tile them
 adhoc.focusStack = [];      // most recently focused last, for where focus goes when a pane closes
 adhoc.portrait = false;     // the panes' area is tall and narrow: side-by-side splits are drawn one above the other
+adhoc.side = null;          // the pane above the chat (#130), out of the tree; only while the chat is in this window
+
+// -- above the chat (#130) ------------------------------------------------------------------
+// When the chat (or Claude Code's terminal) is docked in the window, the column it is in
+// can hold one pane above it: a timeline or a map beside the conversation, while the
+// documents keep the rest of the window. Like every pane, it stays in #panes, drawn over
+// #side-cell. Without a dock it goes back among the tabs.
+const hasDock = () => document.body.classList.contains("has-dock") && !$("#dock").hidden;
+const canSide = (id) => hasDock() && !!pane(id) && pane(id).kind !== "home";
+function toSide(id) {
+  if (!canSide(id) || adhoc.side === id) return;
+  const was = adhoc.side;
+  removeLeaf(id);
+  adhoc.side = id;
+  if (was && pane(was)) placeTop(was);          // one pane there: the one it replaces goes back to the tabs
+  focus(id);
+}
+function fromSide(focusIt = true) {
+  const id = adhoc.side;
+  if (!id) return;
+  adhoc.side = null;
+  if (pane(id)) placeTop(id);
+  if (focusIt && pane(id)) focus(id); else renderTabs();
+}
+// the chat went away (or moved to a window of its own): the pane above it comes back
+function sideCheck() {
+  if (adhoc.side && (!hasDock() || !pane(adhoc.side))) { const id = adhoc.side; adhoc.side = null; if (pane(id)) placeTop(id); return true; }
+  return false;
+}
+function drawSide() {
+  const on = !!adhoc.side && hasDock();
+  $("#side-slot").hidden = !on; $("#side-split").hidden = !on;
+  if (!on) return;
+  const p = pane(adhoc.side);
+  $("#side-bar").replaceChildren(
+    el("span", { class: "side-label" }, "Above the chat"),
+    el("button", { class: "icon-btn", "aria-label": "Back with the documents", title: "Back with the documents",
+                   onclick: () => fromSide() }, "⇥"),
+    el("button", { class: "icon-btn", "aria-label": "Close " + (p?.title() || ""), title: "Close",
+                   onclick: () => closePane(adhoc.side) }, "×"));
+  try { const h = localStorage.getItem("adhoc.sideHeight"); if (h) $("#side-slot").style.flexBasis = h; } catch {}
+}
+// dragging the line between the pane above and the chat
+document.addEventListener("mousedown", (ev) => {
+  if (ev.target.id !== "side-split") return;
+  ev.preventDefault();
+  const slot = $("#side-slot"), dock = $("#dock");
+  const startY = ev.clientY, startH = slot.getBoundingClientRect().height, max = dock.getBoundingClientRect().height - 160;
+  document.body.classList.add("dragging", "drag-h");
+  const move = (e) => { slot.style.flexBasis = Math.max(120, Math.min(max, startH + e.clientY - startY)) + "px"; positionPanes(); };
+  const up = () => {
+    document.removeEventListener("mousemove", move); document.removeEventListener("mouseup", up);
+    document.body.classList.remove("dragging", "drag-h");
+    try { localStorage.setItem("adhoc.sideHeight", slot.style.flexBasis); } catch {}
+    positionPanes();
+  };
+  document.addEventListener("mousemove", move); document.addEventListener("mouseup", up);
+});
+new ResizeObserver(() => positionPanes()).observe($("#side-cell"));
+// the menu a tab's right-click shows: for now, where the pane goes
+function tabMenu(ev, node) {
+  if (node.type !== "pane" || !canSide(node.id)) return;
+  ev.preventDefault();
+  showMenu(pointAnchor(ev.clientX, ev.clientY), [
+    { label: "Put above the chat", title: "Beside the conversation, while the documents keep the rest of the window",
+      onclick: () => toSide(node.id) }], "left");
+}
 
 // A split as drawn: side by side ("v") becomes stacked ("h") in a portrait area.
 const splitDir = (node) => (adhoc.portrait && node.dir === "v" ? "h" : node.dir);
@@ -434,6 +502,7 @@ function tabTitle(node) {
 }
 
 function renderTabs() {
+  sideCheck();
   const slots = new Map();
   const focusedPath = adhoc.focused ? pathTo(adhoc.focused) || [] : [];
   const strip = (node, into) => {
@@ -442,6 +511,7 @@ function renderTabs() {
       const home = c.type === "pane" && pane(c.id)?.kind === "home";
       const cls = ["lt-tab", i === node.active ? "on" : "", focusedPath.includes(c) ? "focused" : "", home ? "home-tab" : ""].filter(Boolean).join(" ");
       return el("div", { class: cls, role: "tab", title: home ? "Overview: what this matter holds (H)" : tabTitle(c),
+                         oncontextmenu: (ev) => tabMenu(ev, c),
                          onclick: () => focus(adhoc.focusStack.findLast((id) => leaves(c).includes(id)) || leaves(c)[0]) },
         el("span", { class: "label" }, tabLabel(c)),
         home ? "" : el("span", { class: "x", title: c.type === "pane" ? "Close" : "Close these panes",
@@ -472,6 +542,8 @@ function renderTabs() {
   };
   checkPortrait();
   $("#layout").replaceChildren(build(adhoc.tree, true));
+  drawSide();
+  if (adhoc.side && hasDock()) slots.set(adhoc.side, $("#side-cell"));
   adhoc.slots = slots;
   dockLayout();
   for (const p of adhoc.panes) p.root.classList.toggle("focused", p.id === adhoc.focused);
@@ -487,6 +559,8 @@ function renderTabs() {
 }
 // A window holding only the terminal shows only the terminal.
 function dockLayout() {
+  if (sideCheck()) return renderTabs();
+  drawSide();
   document.body.classList.toggle("dock-only", !adhoc.panes.length && document.body.classList.contains("has-dock"));
 }
 // Each pane over its slot; panes in tabs not showing are hidden.
@@ -534,6 +608,7 @@ function treeSpec(node = adhoc.tree) {
 
 // Show a pane: every group on the way shows the tab that leads to it.
 function reveal(id, render = true) {
+  if (id === adhoc.side && pane(id)) { if (render) renderTabs(); return true; }
   const path = pathTo(id);
   if (!path) return false;
   for (let i = 0; i < path.length - 1; i++) if (path[i].type === "tabs") path[i].active = path[i].children.indexOf(path[i + 1]);
@@ -565,11 +640,12 @@ function closePane(id, moving = false) {
   clearInterval(p.timer);
   adhoc.panes = adhoc.panes.filter((x) => x !== p);
   removeLeaf(id);
+  if (adhoc.side === id) adhoc.side = null;
   adhoc.focusStack = adhoc.focusStack.filter((x) => x !== id);
   if (!moving) for (const q of adhoc.panes) if (q.link === id) q.link = null;
   if (adhoc.focused === id) {
     adhoc.focused = null;
-    const next = adhoc.focusStack[adhoc.focusStack.length - 1] || leaves()[0];
+    const next = adhoc.focusStack[adhoc.focusStack.length - 1] || leaves()[0] || adhoc.side;
     if (next) return focus(next);
   }
   if (adhoc.focused) reveal(adhoc.focused); else renderTabs();
@@ -4724,6 +4800,15 @@ const commands = {
   async layout(c) {
     if (!["tabs", "single", "split-v", "split-h", "grid"].includes(c.layout)) throw new Error("layout is tabs, split-v, split-h or grid");
     adhoc.tile = c.layout === "tabs" || c.layout === "single" ? null : c.layout; renderTabs(); return {};
+  },
+  // a pane above the chat (#130), or back with the documents
+  async side(c) {
+    if (c.back) { if (!adhoc.side) return { note: "no pane is above the chat" }; const id = adhoc.side; fromSide(); return { back: id }; }
+    if (!pane(c.pane)) throw new Error("no pane " + c.pane);
+    if (pane(c.pane).kind === "home") throw new Error("the Overview stays with the documents");
+    if (!hasDock()) throw new Error("the chat isn't in this window: there is no room above it");
+    toSide(c.pane);
+    return { above_chat: c.pane };
   },
   async state() { return snapshot(); },
   async this() { return thisOf(); },

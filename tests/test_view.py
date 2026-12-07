@@ -98,6 +98,13 @@ def test_window_commands(m, monkeypatch, capsys):
     with pytest.raises(SystemExit):
         run("open", doc, "--window", "w2", "--new-window")
     assert len(sent) == 6
+    # above the chat (#130): the pane goes to its own window's dock; --back to the documents
+    run("side", "p3")
+    run("side", "--back", "--window", "w2")
+    assert sent[6:] == [{"cmd": "side", "pane": "p3"}, {"cmd": "side", "back": True, "window": "w2"}]
+    for bad in (("side",), ("side", "p3", "--back")):
+        with pytest.raises(SystemExit):
+            run(*bad)
 
 
 # -- loose files (view files, view deliver; the viewer's Files pane is viewer/src/files.rs) ----------

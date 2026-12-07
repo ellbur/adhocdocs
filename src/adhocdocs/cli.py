@@ -3038,6 +3038,11 @@ def view(argv=None):
     s = sub.add_parser("layout", help="a window's tabs one at a time (tabs, the default) or tiled")
     s.add_argument("layout", choices=["tabs", "single", "split-v", "split-h", "grid"], help="single: the same as tabs")
     s.add_argument("--window", help="default: the window the user last used")
+    s = sub.add_parser("side", help="put a pane above the chat, when the chat is docked in the viewer's window "
+                                    "(one pane; the one there goes back to the tabs), or --back")
+    s.add_argument("pane", nargs="?")
+    s.add_argument("--back", action="store_true", help="put the pane above the chat back with the documents")
+    s.add_argument("--window", help="--back: default, the window the user last used")
     s = sub.add_parser("window", help="windows: new (optionally moving a pane into it), move a pane, close")
     s.add_argument("action", choices=["new", "move", "close"])
     s.add_argument("--pane", help="new, move: the pane to move")
@@ -3185,6 +3190,10 @@ def view(argv=None):
         return
     elif a.cmd in ("layout", "home"):
         c.update(layout=getattr(a, "layout", None), window=a.window)
+    elif a.cmd == "side":
+        if bool(a.pane) == a.back:
+            raise ValueError("view side takes a pane, or --back")
+        c.update(pane=a.pane, back=a.back, window=None if a.pane else a.window)
     elif a.cmd == "window":
         if a.action in ("move",) and not (a.pane and a.window):
             raise ValueError("view window move needs --pane and --window")

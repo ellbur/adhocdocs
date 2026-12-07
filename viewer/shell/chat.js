@@ -217,7 +217,7 @@
         mk("button", { class: "icon-btn", title: "New chat", onclick: () => newSession() }, "＋"),
         mk("button", { class: "icon-btn", title: info.alone ? "Put OpenCode back beside the documents" : "Move OpenCode to a window of its own",
           onclick: () => post({ type: "term-move", to: info.alone ? "back" : "window" }) }, info.alone ? "⇲" : "⇱"));
-      dock.replaceChildren(
+      (document.getElementById("dock-main") || dock).replaceChildren(
         mk("div", { class: "dock-head" },
           mk("span", { class: "dock-title" }, info.title || "OpenCode"),
           sessionSel,
@@ -250,7 +250,7 @@
     detach() {
       S.active = false;
       const dock = document.getElementById("dock");
-      dock.replaceChildren();
+      (document.getElementById("dock-main") || dock).replaceChildren();
       dock.hidden = true;
       document.body.classList.remove("has-dock");
       const split = document.getElementById("dock-split");

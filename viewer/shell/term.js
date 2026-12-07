@@ -55,7 +55,7 @@
       const tools = mk("span", { class: "dock-tools" }, ...(T.opts.buttons?.(info) || []).map((b) =>
         mk("button", { class: "icon-btn", "aria-label": b.title, onclick: b.onclick }, b.label)));
       const screen = mk("div", { class: "dock-screen" });
-      dock.replaceChildren(mk("div", { class: "dock-head" }, mk("span", { class: "dock-title" }, info.title || T.opts.title || "Terminal"), status, tools),
+      (document.getElementById("dock-main") || dock).replaceChildren(mk("div", { class: "dock-head" }, mk("span", { class: "dock-title" }, info.title || T.opts.title || "Terminal"), status, tools),
                            screen, mk("div", { class: "dock-dialog", hidden: true }));
       dock.hidden = false;
       document.body.classList.add("has-dock");
@@ -94,7 +94,7 @@
       const dock = document.getElementById("dock");
       T.term?.dispose();
       T.term = null; T.fit = null;
-      dock.replaceChildren();
+      (document.getElementById("dock-main") || dock).replaceChildren();
       dock.hidden = true;
       document.body.classList.remove("has-dock");
       const split = document.getElementById("dock-split");
