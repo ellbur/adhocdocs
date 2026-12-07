@@ -3803,7 +3803,7 @@ adhoc.inlineElement = (spec) => {
     if (!d?.body) return;
     d.body.classList.add("inline");
     // the title is in the header above: not again as the page's own first heading
-    const h = d.body.querySelector("h1");
+    const h = d.body.querySelector("h1, h2");          // a list's is an h2 (view.py: list_html)
     if (h && spec.title && h.textContent.trim() === String(spec.title).trim()) h.hidden = true;
     timelineOrient(d);
     fillAttributes(d);
