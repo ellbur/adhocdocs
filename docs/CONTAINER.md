@@ -214,6 +214,17 @@ matter store on the host directly, not through the VM.
 
 Signing in has to be done by a person, so it hasn't been tested yet.
 
+**The first start after a build.** Sessions run as the image's user
+(`--userns=keep-id:uid=1000,gid=1000`). Rootless Podman's overlay storage
+can't shift file owners as it mounts (`podman info`: "Supports shifting:
+false"), so the first container with that mapping waits while Podman makes a
+copy of the whole image with its owners remapped ("creating an ID-mapped copy
+of layer"): 76 s for this image on Linux, then 0.3 s for every start after,
+until the next build. `adhoc setup` makes that copy right after it builds the
+image (`container.warm_image`), so the user waits for it there and not when
+they open a session. If it fails, setup says so and goes on: the first session
+is only slower.
+
 **Not built yet:**
 - macOS and Windows: Unix sockets don't cross `podman machine`'s file sharing. The way in is designed and built, but not yet tried on either: a bridge container in the VM, and a link on the host that dials into it ([WINDOWS.md](WINDOWS.md)).
 - Keeping Claude Code current: its auto-update writes into the container, which is discarded after each session. A rebuild gets the latest once a week (above); `adhoc setup --no-cache` (or `adhoc image build --no-cache`) gets it now.

@@ -146,6 +146,32 @@ def test_image_build_labels_the_setup_version(monkeypatch):
     assert f"TOOLS_REFRESH={container.tools_refresh()}" in args
 
 
+def test_setup_prepares_the_image_as_sessions_use_it(tmp_path, monkeypatch):
+    """The copy Podman makes for a session's user mapping is made in setup (warm_image): with the
+    same --userns as a session and its bridge, or a session would still wait for one of its own."""
+    from adhocdocs import setup
+    m = Matter.create(tmp_path / "m")
+    userns = lambda args: [a for a in args if a.startswith("--userns")]
+    assert userns(container.warm_args()) == userns(container.session_args(m, "s1", tmp_path / "run")) \
+        == userns(container.bridge_args("s1", ("v1", "v2"))) == [container.USERNS]
+    assert container.warm_args()[-1] == container.IMAGE and "--network" in container.warm_args()
+    calls = []
+    monkeypatch.setattr(setup, "check_all", lambda: [])
+    monkeypatch.setattr(setup, "build_viewer", lambda prog=None: None)
+    monkeypatch.setattr(container, "podman", lambda *a, **k: calls.append(a) or "")
+    monkeypatch.setattr(container, "setup_status", lambda: {})
+    import adhocdocs.gui as gui
+    monkeypatch.setattr(gui, "install_desktop_entry", lambda: None)
+    summary = setup.setup(viewer=False)
+    assert calls[0][0] == "build" and list(calls[1]) == container.warm_args() and summary["warmed"] is True
+    # a failure to prepare it doesn't fail setup: the first session is only slower
+    def fail(*a, **k):
+        if a[0] == "run":
+            raise container.ContainerError("no")
+    monkeypatch.setattr(container, "podman", fail)
+    assert setup.setup(viewer=False)["warmed"] is False
+
+
 def test_tools_are_fetched_again_weekly():
     import datetime
     d = datetime.date(2026, 12, 6)

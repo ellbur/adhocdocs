@@ -263,8 +263,10 @@ def setup(check_only=False, viewer=True, image=True, no_cache=False, progress=Fa
         return summary
 
     # the image is most of the time (minutes, the first time); the viewer, when cargo has little to do, seconds
-    prog = Progress([p for p in (("viewer", 0.3 if image else 1.0) if viewer else None,
-                                 ("image", 0.7 if viewer else 1.0) if image else None) if p]) if progress else None
+    # and after the image, its copy for sessions (container.warm_image): about a minute, the first time
+    prog = Progress([p for p in (("viewer", 0.25 if image else 1.0) if viewer else None,
+                                 ("image", 0.55 if viewer else 0.75) if image else None,
+                                 ("warm", 0.2 if viewer else 0.25) if image else None) if p]) if progress else None
     if viewer:
         build_viewer(prog)
         summary["viewer"] = str(REPO / "viewer" / "target" / "release" / ("adhoc-viewer.exe" if WINDOWS else "adhoc-viewer"))
@@ -283,6 +285,19 @@ def setup(check_only=False, viewer=True, image=True, no_cache=False, progress=Fa
             raise SetupError(f"the image build failed: {e}") from e
         summary["image"] = container.IMAGE
         summary["container"] = container.setup_status()
+        # not needed for a session to start, only for it to start quickly: a failure here is a note
+        try:
+            if prog:
+                if prog.run(["podman", *container.warm_args()], "warm",
+                            "Preparing the image for sessions (a minute or so)", Progress.PODMAN, "step"):
+                    raise container.ContainerError("see the log")
+            else:
+                say("\n== Preparing the image for sessions (a minute or so, after each build) ==")
+                container.warm_image()
+            summary["warmed"] = True
+        except (container.ContainerError, subprocess.CalledProcessError, OSError) as e:
+            summary["warmed"] = False
+            say(f"  (not prepared: {e}; the first session will take a minute longer to start)")
     if prog:
         prog.emit("done", "Done", 1.0)
         prog.log.close()
