@@ -301,7 +301,11 @@ function renderStatus() {
   let t = null;
   try { t = thisOf().this; } catch { t = null; }
   const label = t && thisLabel(t);
-  bar.replaceChildren(...(label ? [el("span", {}, "This: "), el("b", {}, label), el("span", { class: "hint" }, " · ask Claude about “this”")] : []));
+  // a passage selected in a document: an agent can check it against the rest of the matter
+  const p = focusedPane(), check = t?.what === "selection" && t.text && p?.kind === "document" && p.selection?.select?.char;
+  bar.replaceChildren(...(label ? [el("span", {}, "This: "), el("b", {}, label), el("span", { class: "hint" }, " · ask Claude about “this”"),
+    ...(check ? [el("span", { class: "hint" }, " · or "), el("a", { class: "status-act", title: "An agent searches the matter for what contradicts it, confirms it, or adds to it (a minute or so)",
+      onmousedown: (ev) => ev.preventDefault(), onclick: () => startCheck(p, t.text) }, "does anything say otherwise?")] : [])] : []));
 }
 function thisLabel(t) {
   const ent = t.entity?.known?.[0]?.name || t.entity?.suggested?.name;
@@ -2133,6 +2137,38 @@ class DocumentPane {
     queueMicrotask(() => this.markOutline());
     return [head, box];
   }
+  // passages of this document an agent checked (worker.py: Otherwise): does anything say otherwise?
+  checksSide() {
+    const doc = this.info?.doc;
+    if (!doc) return [];
+    const kept = this.info.checks || [];
+    const all = [...kept, ...(CHECKED.get(doc) || []).filter((c) => !kept.some((k) => k.check === c.check))];
+    const busy = [...CHECKING.values()].filter((c) => c.doc === doc);
+    if (!all.length && !busy.length) return [];
+    const go = (c) => this.highlight({ doc, layer: c.layer || this.layer, select: { char: c.select?.char || c.chars } }, "the passage checked");
+    const quote = (c) => el("div", { class: "check-passage", title: "Go to the passage", onclick: () => go(c) },
+      "“" + clip((c.passage || "").replace(/\s+/g, " ").trim(), 160) + "”");
+    const LABEL = { disagrees: "Says otherwise", agrees: "Agrees", adds: "Adds" };
+    const kids = [el("div", { class: "side-h", title: "Passages an agent checked against the rest of the matter" }, "Does anything say otherwise?")];
+    for (const c of busy) kids.push(el("div", { class: "ann check busy" + (c.state === "failed" ? " failed" : "") }, quote(c),
+      el("div", { class: "who" }, c.state === "failed" ? "the agent couldn't: " + (c.error || "it stopped")
+        : c.state === "queued" ? "waiting for a free agent…" : "an agent is checking it: " + (c.text || "starting")),
+      ...(working(c) ? [el("a", { class: "check-stop", onclick: () => post({ type: "worker-stop", pane: this.id, key: c.key }) }, "stop")] : [])));
+    for (const c of all.slice().reverse()) {
+      const parts = [quote(c), el("div", { class: "check-sum" }, c.summary || (c.state === "stopped" ? "Stopped before it answered." : "No answer."))];
+      for (const st of ["disagrees", "agrees", "adds"]) {
+        const fs = (c.finds || []).filter((f) => f.stance === st);
+        if (!fs.length) continue;
+        parts.push(el("div", { class: "check-h " + st }, `${LABEL[st]} · ${fs.length}`));
+        for (const f of fs) parts.push(el("div", { class: "check-find " + st, title: "Open it beside, at the place that shows this",
+          onclick: () => openFromPane(this, locString(f.loc), true) },
+          el("div", {}, f.how || ""), el("div", { class: "who" }, [f.title, f.date].filter(Boolean).join(" · ") + (f.quotes_it ? " · quotes the passage" : ""))));
+      }
+      parts.push(el("div", { class: "who" }, `an agent${c.at ? ", " + shortDate(c.at) : ""} · its words, not the documents'`));
+      kids.push(el("div", { class: "ann check" }, ...parts));
+    }
+    return kids;
+  }
   // the part of the outline being read now, marked as the pane scrolls
   markOutline() {
     const o = this.outline(), rows = this.outlineRows;
@@ -2218,7 +2254,7 @@ class DocumentPane {
     const carriedBits = (c, what, req) => c ? [el("div", { class: "carried-note", title: carriedNote(c) },
       "↪ carried over" + (c.unplaced ? " (its passage isn't in this version)" : "") + ": may not reflect what changed. ",
       el("a", { onclick: (e) => { e.stopPropagation(); confirmCarried(req, what); } }, "confirm"))] : [];
-    const kids = [...this.askedSide(), ...this.outlineSide()];
+    const kids = [...this.askedSide(), ...this.checksSide(), ...this.outlineSide()];
     // the highlights, labelled, in document order: click one to go to it
     const hs = this.hlList();
     if (hs.length) kids.push(el("div", { class: "side-h" }, "Highlights"));
@@ -4055,6 +4091,44 @@ function lookupEvent(key, ev) {
   }
   redrawMarks();
 }
+// -- a passage checked (worker.py: Otherwise): does anything say otherwise? ------------------------
+// Started from the status line while a passage is selected. Claude Sonnet searches the matter for what
+// contradicts it, confirms it, or adds to it; the answer is kept (workspace/checks) and shown beside the
+// document, under "Does anything say otherwise?".
+const CHECKING = new Map();      // "@check/DOC/A-B" -> {key, pane, doc, layer, chars, passage, state, text, error}
+const CHECKED = new Map();       // doc -> the checks finished in this session (kept ones come with the document)
+function startCheck(p, text) {
+  const sel = p?.selection?.select?.char;
+  if (p?.kind !== "document" || !sel || !p.info) return;
+  const [a, b] = sel;
+  if (b - a > 4000) return toast("Select at most about a page to check");
+  const key = `@check/${p.info.doc}/${a}-${b}`;
+  if (CHECKING.get(key) && working(CHECKING.get(key))) return;
+  const layer = p.selection.layer || p.layer;
+  CHECKING.set(key, { key, pane: p.id, doc: p.info.doc, layer, chars: [a, b], passage: text || "", state: "starting", text: "starting" });
+  post({ type: "worker-start", pane: p.id, task: "otherwise", doc: p.info.doc, layer, start: a, end: b, user: adhoc.user });
+  p.renderAnnotations();
+}
+function checkEvent(key, ev) {
+  const c = CHECKING.get(key);
+  if (!c) return;
+  if (ev.type === "start") Object.assign(c, { state: "running", text: "starting" });
+  else if (ev.type === "progress")
+    c.text = ev.step === "search" ? `searching ${ev.query}` : ev.step === "read" ? `reading “${ev.title}”` : ev.step === "found" ? `found “${ev.title}”` : c.text;
+  else if (ev.type === "check") {
+    const list = CHECKED.get(c.doc) || CHECKED.set(c.doc, []).get(c.doc);
+    list.push(ev);
+    c.state = "done";
+  } else if (ev.type === "error") Object.assign(c, { state: "failed", error: ev.error });
+  else if (ev.type === "exit") {
+    if (ev.dropped) c.state = "stopped";
+    else if (working(c)) Object.assign(c, ev.code === 0 ? { state: "done" } : { state: "failed", error: c.error || ev.stderr || "it stopped" });
+  }
+  if (c.state === "failed" && !c.told) { c.told = true; toast(`The agent couldn't check the passage: ${c.error || "it stopped"}`); }
+  if (c.state === "done" || c.state === "stopped") CHECKING.delete(key);      // its record is in CHECKED
+  for (const q of adhoc.panes) if (q.kind === "document" && q.info?.doc === c.doc) q.renderAnnotations();
+}
+
 // -- a document read by an agent (docread.py): its outline, or a question's answers ---------------
 const READING = new Map();       // "@doc/DOC/outline", "@doc/DOC/find:N" -> {key, pane, task, layer, state, …}
 const OUTLINES = new Map();      // layer -> the outline an agent just made (a kept one comes with the document)
@@ -4086,6 +4160,16 @@ function redrawWork() {
 }
 adhoc.workerStarted = (paneId, r) => {
   const lk = String(r.queued || r.started || r.running || "");
+  if (lk.startsWith("@check/")) {
+    const c = CHECKING.get(lk);
+    if (c && r.queued && c.state === "starting") c.state = "queued";
+    if (c) for (const q of adhoc.panes) if (q.kind === "document" && q.info?.doc === c.doc) q.renderAnnotations();
+    return;
+  }
+  if (r.error && [...CHECKING.values()].some((c) => c.state === "starting" && c.pane === paneId)) {
+    for (const [k, c] of CHECKING) if (c.state === "starting" && c.pane === paneId) { Object.assign(c, { state: "failed", error: r.error }); checkEvent(k, { type: "noop" }); }
+    return;
+  }
   if (lk.startsWith("@doc/")) {
     const j = READING.get(lk);
     if (j && r.queued && j.state === "starting") j.state = "queued";
@@ -4117,6 +4201,7 @@ adhoc.workerStarted = (paneId, r) => {
 adhoc.workerEvent = (paneId, key, ev) => {
   if (key.startsWith("@entity/")) return lookupEvent(key, ev);
   if (key.startsWith("@doc/")) return readingEvent(key, ev);
+  if (key.startsWith("@check/")) return checkEvent(key, ev);
   if (ev.type === "exit" && ev.dropped) { WORK.delete(key); redrawWork(); return; }     // stopped while waiting
   const [map, room, tk] = key.split("/"), [task, date] = tk.split(":");
   const w = WORK.get(key) || WORK.set(key, { key, map, room, task, ...(date ? nearWork({ dataset: { from: date } }) : {}),

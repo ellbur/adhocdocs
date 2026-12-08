@@ -520,3 +520,62 @@ def test_a_lookup_needs_an_entity_and_isnt_a_map_task(m):
         worker.lookup(m, "e_nothing")
     with pytest.raises(ValueError):
         worker.run(m, "lookup", "t", DANA)
+
+
+# -- a passage checked: does anything say otherwise? (#135) ---------------------------------------
+
+def test_a_passage_is_checked_against_the_rest_of_the_matter(m, monkeypatch, capsys):
+    import anthropic
+    notes = doc_named(m, "ETA", "call-notes-bellwether-2026-03.txt").removeprefix("doc:")
+    st = m.state
+    layer = st.primary_layer(st.documents[notes])
+    text = m.objects.get_text(layer.text)
+    a = text.index("the shipment was never received")
+    b = a + len("the shipment was never received.")
+    got = {}
+    script = Script([[call("search", 1, query='"never received"')],
+                     lambda msgs: (got.update(search=results(msgs)[0]),
+                                   [call("found", 2, id="d1", stance="maybe", how="x", where="x")])[1],
+                     lambda msgs: (got.update(bad=results(msgs)[0]),
+                                   [call("found", 3, id="d1", stance="agrees", how="Zoë's reply of 9 Mar says it never came",
+                                         where="the shipment was never received")])[1],
+                     [call("done", 4, summary="Her reply says so; nothing here says otherwise.")]])
+    script.beta = NS(messages=script)
+    monkeypatch.setattr(anthropic, "Anthropic", script)
+    w = worker.otherwise(m, notes, [a, b], user="user:u")
+    assert w["state"] == "done"
+    req = script.requests[0]
+    assert req["model"] == worker.SONNET and req["fallbacks"] == "default"
+    assert req["tools"][2]["input_schema"]["required"] == ["id", "stance", "how", "where"]
+    intro = req["messages"][0]["content"]
+    assert "The passage the lawyer selected:\nthe shipment was never received." in intro and "[the passage]" in intro
+    # the passage's own document is left out; a reply that only quotes it is marked
+    hit = got["search"]["results"][0]
+    assert hit["quotes_it"] is True and notes not in json.dumps(got["search"])
+    assert "disagrees, agrees or adds" in got["bad"]["error"]
+    # kept for the viewer and Claude, with the place in each document that shows it
+    rec = json.loads(next((m.workspace / worker.CHECKS).glob("*.json")).read_text(encoding="utf-8"))
+    assert rec["doc"] == notes and rec["select"] == {"char": [a, b]} and rec["passage"] == text[a:b]
+    (f,) = rec["finds"]
+    assert f["stance"] == "agrees" and f["quotes_it"] and f["how"].startswith("Zoë's reply")
+    at = f["loc"]
+    src = m.objects.get_text(st.layer(at["layer"]).text)
+    assert src[at["select"]["char"][0]:at["select"]["char"][1]].startswith("the shipment was never received")
+    assert rec["summary"].startswith("Her reply") and rec["requested_by"] == "user:u" and rec["model"] == worker.SONNET
+    evs = [json.loads(x) for x in capsys.readouterr().out.splitlines()]
+    assert any(e["type"] == "check" and e["check"] == rec["check"] for e in evs)
+
+
+def test_a_check_needs_a_passage_and_a_readable_document(m, monkeypatch):
+    import anthropic
+    notes = doc_named(m, "ETA", "call-notes-bellwether-2026-03.txt").removeprefix("doc:")
+    script = Script([])
+    script.beta = NS(messages=script)
+    monkeypatch.setattr(anthropic, "Anthropic", script)
+    with pytest.raises(ValueError, match="passage"):
+        worker.otherwise(m, notes, [10, 10])
+    annotations.write(m, "user:u", {"op": "define-tag", "tag": privscreen.PRIVILEGED})
+    annotations.write(m, "user:u", {"op": "tag", "tag": privscreen.PRIVILEGED, "target": {"doc": notes}})
+    with pytest.raises(ValueError, match="privilege"):
+        worker.otherwise(Matter(m.root), notes, [0, 20])
+    assert not script.requests

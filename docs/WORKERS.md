@@ -21,6 +21,7 @@ A worker fills a room's Documents "…", with one task for each kind of room:
 | a question or an issue | `bears` | the documents that bear on it, whichever way they point | "bears on it" / "bears on" |
 | a date on a document's or an issue's timeline | `near` | the documents from around the date: what happened then; filed in [clusters](#clusters) | "near it" / "near" (the cluster), "in it" / "in" (its documents) |
 | a name in a document (its entity card) | `lookup` | who or what it is: [a summary and its evidence](#a-name-looked-up-for-its-card), written to the entity list | — |
+| a passage selected in a document | `otherwise` | [what contradicts it, confirms it, or adds to it](#a-passage-checked-does-anything-say-otherwise) | — |
 | a document (its pane) | `outline`, `find` | [its parts, to jump to; the passages that answer a question](#a-document-read-for-the-reader) | — |
 
 Each task has its own prompt and its own context (below); the harness,
@@ -151,6 +152,42 @@ the name to an agent (task `lookup`, `worker.Lookup`), one name at a time:
 - **Not the whole document at once.** A button to look up every name in a
   document was left out: one by one, as the user wonders, is what's
   useful, and costs a few cents a name at most.
+
+## A passage, checked: does anything say otherwise?
+
+The question a lawyer asks most of a passage (#135). With text selected in
+a document, the status line offers **does anything say otherwise?**, and an
+agent searches the rest of the matter for the documents that bear on
+whether the passage is so:
+
+- **Claude Sonnet, not Haiku**: it has to work out what the passage claims,
+  search from several sides, and judge what it reads (`worker.Otherwise`;
+  effort high; 14 turns, 10 searches, 10 reads, 10 documents, 5 minutes).
+  On a refusal the API runs the request again on its fallback model.
+- **Its context**: the passage, the words around it, and the document's
+  title, date and sender. The document itself and its copies are left out
+  of the searches; a result that only quotes the passage (a reply with it
+  below) is marked `quotes_it`, so it isn't taken for confirmation.
+- **What it records**: each document with its stance (*disagrees*,
+  *agrees*, *adds*), what it says in the agent's words, and the first words
+  of the place in it that shows this, which the code finds in the text, so
+  the find opens there. And an answer, in a sentence or two: whether
+  anything says otherwise and what, how far it looked, and what it didn't
+  read.
+- **Where it shows**: the document's side panel, under *Does anything say
+  otherwise?*: the passage (click to go to it), the answer, and the
+  documents in groups, what says otherwise first. Clicking one opens it
+  beside, at the place. While it works, the panel says what it is doing,
+  with **stop**.
+- **Kept** in `workspace/checks/ID.json` (the passage, its locator, the
+  finds with their locators, the answer, who asked, the cost), so it is
+  there when the document opens again, and Claude can read it.
+- **Real runs** on the sample matter, "Replied: the shipment was never
+  received" in Zoë's timeline notes: the receiving discrepancy report (a
+  pallet signed for at Dock 4 on 2/24), Dana's call notes and the demand
+  letter as saying otherwise; her reply and Kettering's deposition as
+  agreeing; Tom's email and counsel's memo as adding. 15–20 seconds,
+  $0.09.
 
 ## A document, read for the reader
 
