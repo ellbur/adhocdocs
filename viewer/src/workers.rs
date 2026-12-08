@@ -8,6 +8,10 @@
 //! One job per room and task at a time (a date's job is one per day: #136),
 //! and at most `MAX` at once: the rest wait their turn, in the order they were
 //! started. The job itself records its state in the map, so Claude sees it too.
+//!
+//! The jobs the user waits on (a name looked up for its card, a document's
+//! outline: keys starting with '@') have `MAX` places of their own, so a
+//! timeline's worth of dates handed to agents doesn't hold them up.
 
 use std::collections::{HashMap, VecDeque};
 use std::io::{BufRead, BufReader};
@@ -21,6 +25,9 @@ use tao::event_loop::EventLoopProxy;
 use crate::UserEvent;
 
 pub const MAX: usize = 4;
+
+/// A job the user waits on, not a map's: its key starts with '@' (no map's name does).
+fn asked(key: &str) -> bool { key.starts_with('@') }
 const TASKS: &[&str] = &["mentions", "related", "bears", "near"];
 
 /// A job waiting for one of the `MAX` to finish.
@@ -36,6 +43,13 @@ struct Waiting {
 struct Pool {
     running: HashMap<String, u32>,   // key ("map/room/task", "map/room/near:2026-02-24") -> process ID
     waiting: VecDeque<Waiting>,
+}
+
+impl Pool {
+    /// Whether a job of this kind (asked for, or a map's) can start now.
+    fn room_for(&self, key: &str) -> bool {
+        self.running.keys().filter(|k| asked(k) == asked(key)).count() < MAX
+    }
 }
 
 #[derive(Clone, Default)]
@@ -105,9 +119,10 @@ impl Workers {
         if pool.running.contains_key(&key) || pool.waiting.iter().any(|w| w.key == key) {
             return json!({"running": key});
         }
-        if pool.running.len() >= MAX {
+        if !pool.room_for(&key) {
             pool.waiting.push_back(job);
-            return json!({"queued": key, "ahead": pool.waiting.len() - 1});
+            let ahead = pool.waiting.iter().filter(|w| asked(&w.key) == asked(&key)).count() - 1;
+            return json!({"queued": key, "ahead": ahead});
         }
         match self.spawn(&mut pool, job) {
             Ok(()) => json!({"started": key}),
@@ -162,12 +177,13 @@ impl Workers {
         Ok(())
     }
 
-    /// A job ended: the next waiting one, if any, takes its place.
+    /// A job ended: the next waiting one of its kind, if any, takes its place.
     fn finished(&self, key: &str) {
         let mut pool = self.0.lock().unwrap();
         pool.running.remove(key);
-        while pool.running.len() < MAX {
-            let Some(job) = pool.waiting.pop_front() else { break };
+        loop {
+            let Some(i) = pool.waiting.iter().position(|w| pool.room_for(&w.key)) else { break };
+            let job = pool.waiting.remove(i).unwrap();
             let (pane, key, proxy) = (job.pane.clone(), job.key.clone(), job.proxy.clone());
             if let Err(e) = self.spawn(&mut pool, job) {
                 let _ = proxy.send_event(UserEvent::Worker(pane, key, json!({"type": "error", "error": e})));
@@ -195,5 +211,24 @@ impl Workers {
     pub fn list(&self) -> Vec<String> {
         let pool = self.0.lock().unwrap();
         pool.running.keys().cloned().chain(pool.waiting.iter().map(|w| w.key.clone())).collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_lookup_is_not_held_up_by_the_maps_jobs() {
+        let mut pool = Pool::default();
+        for d in 1..=MAX {
+            pool.running.insert(format!("m/r/near:2026-02-2{}", d), d as u32);
+        }
+        assert!(!pool.room_for("m/r/mentions"), "the map's jobs wait for one of theirs to finish");
+        assert!(pool.room_for("@entity/e_1/lookup"), "a lookup has places of its own");
+        for i in 0..MAX {
+            pool.running.insert(format!("@entity/e_{}/lookup", i), 100 + i as u32);
+        }
+        assert!(!pool.room_for("@entity/e_9/lookup"));
     }
 }
