@@ -885,3 +885,23 @@ a.gn.busy::after, a.gsc.busy::after { content: ""; position: absolute; top: 3px;
 .pane-side .check-find:hover { background: var(--hover); }
 .pane-side .ann.check.failed { animation: none; background: var(--pane); }
 .pane-side .check-stop { color: var(--accent); cursor: pointer; }
+
+/* what to file under an issue, suggested (#135) */
+.pane-body.suggest { padding: 12px 16px; overflow: auto; }
+.pane-head .grow { flex: 1; }
+.sg-rows { list-style: none; margin: 0; padding: 0; }
+.sg-rows .row.sg { display: flex; gap: 10px; align-items: flex-start; padding: 8px 4px; border-bottom: 1px solid var(--line); }
+.sg-rows .row.sg .main { flex: 1; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.sg-kind { flex: none; width: 48px; font-size: 10.5px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); padding-top: 2px; }
+.sg-label { font-weight: 600; }
+.sg-detail { font-size: 12px; color: var(--muted); }
+.sg-why { font-size: 12.5px; }
+.sg-rows .acts { flex: none; display: flex; gap: 6px; align-items: center; }
+.sg-rows .row.sg.filed .sg-label { color: var(--ent); }
+.sg-done { color: var(--ent); font-size: 12px; }
+.sg-busy { padding: 6px 8px; margin-bottom: 8px; background: var(--accent-soft); border-radius: 4px; }
+.sg-error { padding: 6px 8px; margin-bottom: 8px; color: var(--bad); }
+.sg-note { color: var(--muted); }
+.sg-rows .acts button, .pane-head button { font: inherit; font-size: 12px; padding: 3px 10px; border-radius: 5px; border: 1px solid var(--line); background: var(--pane); color: var(--ink); cursor: pointer; }
+.sg-rows .acts button.primary, .pane-head button.primary { border-color: var(--accent); color: var(--accent); }
+.sg-rows .acts button:hover, .pane-head button:hover { border-color: var(--accent); }

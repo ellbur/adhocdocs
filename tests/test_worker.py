@@ -579,3 +579,54 @@ def test_a_check_needs_a_passage_and_a_readable_document(m, monkeypatch):
     with pytest.raises(ValueError, match="privilege"):
         worker.otherwise(Matter(m.root), notes, [0, 20])
     assert not script.requests
+
+
+# -- what to file under an issue, suggested (#135) ------------------------------------------------
+
+def test_an_issue_gets_suggestions_the_user_takes_or_leaves(m, monkeypatch, capsys):
+    import anthropic
+    from adhocdocs import suggest
+    w = lambda ev: annotations.write(m, "user:u", ev)[0]
+    tom = w({"op": "define-entity", "name": "Tom Kettering", "kind": "person", "summary": "receiving supervisor"})["entity"]
+    dana = w({"op": "define-entity", "name": "Dana Okafor", "kind": "person"})["entity"]
+    gone = w({"op": "define-entity", "name": "Turned Down", "kind": "person"})["entity"]
+    ln = w({"op": "define-link", "from": tom, "rel": "emailed", "to": dana, "summary": "the Dock 4 check"})["link"]
+    w({"op": "define-facet", "facet": "delivery", "description": "Were the goods delivered?"})
+    w({"op": "file", "facet": "delivery", "item": {"entity": dana}})
+    sent = {}
+    def answer(msgs):
+        prompt = msgs[0]["content"]
+        sent["prompt"] = prompt
+        ids = {line.split(" ", 1)[1].split(" ", 1)[1].split(" (")[0].split(" —")[0]: line.split(" ")[0]
+               for line in prompt.splitlines() if line[:1] == "i" and line[1:2].isdigit()}
+        return [call("suggest", 1, note="", suggestions=[
+            {"item": ids["Tom Kettering"], "why": "signed for it, he says not"},
+            {"item": ids["Tom Kettering"], "why": "twice"},                    # once is enough
+            {"item": "i99", "why": "made up"},                                  # not listed: dropped
+            {"item": ids["Tom Kettering emailed Dana Okafor"], "why": "the Dock 4 check"}])]
+    script = Script([answer])
+    script.beta = NS(messages=script)
+    monkeypatch.setattr(anthropic, "Anthropic", script)
+    out = suggest.run(m, "delivery", skip=[f"entity:{gone}"])
+    p = sent["prompt"]
+    assert "The issue: delivery (Were the goods delivered?)" in p
+    assert "Already filed under it:\n[entity] Dana Okafor (person)" in p
+    assert "Turned Down" not in p                                    # turned down: not offered again
+    assert "Dana Okafor (person) —" not in p.split("Not filed under it")[1].split("emailed")[0]
+    assert script.requests[0]["model"] == suggest.MODEL and script.requests[0]["fallbacks"] == "default"
+    assert [s["key"] for s in out["suggestions"]] == [f"entity:{tom}", f"link:{ln}"]
+    assert out["suggestions"][0]["item"] == {"entity": tom} and out["suggestions"][0]["why"] == "signed for it, he says not"
+    kept = json.loads(suggest.path(m, "delivery").read_text(encoding="utf-8"))
+    assert kept["facet"] == "delivery" and len(kept["suggestions"]) == 2 and kept["cost_usd"] > 0
+    # nothing is filed until the user takes a suggestion
+    assert list(annotations.Annotations.load(m).filed["delivery"]) == [f"entity:{dana}"]
+    evs = [json.loads(x) for x in capsys.readouterr().out.splitlines()]
+    assert evs[0]["type"] == "start" and evs[-1]["type"] == "done" and len(evs[-1]["suggestions"]) == 2
+
+
+def test_suggestions_need_an_issue_and_are_kept_by_its_name(m):
+    from adhocdocs import suggest
+    with pytest.raises(ValueError, match="no issue"):
+        suggest.run(m, "nothing")
+    assert suggest.key("delivery") == "b4af39d5b65a1484"              # the viewer's too (protocol.rs)
+    assert suggest.key("Notice / timing") != suggest.key("notice / timing")

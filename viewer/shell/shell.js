@@ -3831,6 +3831,123 @@ class FilesPane {
     this.body.replaceChildren(warn, add, el("div", { class: "cards" }, section("uploads"), section("from-claude")));
   }
 }
+// -- what to file under an issue, suggested by an agent (suggest.py) --------------------------------
+// From the issue menu. Claude Sonnet reads what can be filed (entities, links, notes, tags, bundles) and
+// suggests what bears on the issue, each with why; the user takes or leaves each. Taking one files it as
+// the user's own. What they turn down is remembered here and not suggested again.
+const SKIP_KEY = (f) => "adhoc.suggest-skip." + f;
+const SKIPPED = new Map();       // issue -> what the user turned down (also in localStorage, where it can be kept)
+function skipped(f) {
+  if (!SKIPPED.has(f)) {
+    let kept = [];
+    try { kept = JSON.parse(localStorage.getItem(SKIP_KEY(f)) || "[]"); } catch {}
+    SKIPPED.set(f, new Set(Array.isArray(kept) ? kept : []));
+  }
+  return SKIPPED.get(f);
+}
+class SuggestPane {
+  constructor(id, facet) {
+    this.id = id; this.kind = "suggest"; this.facet = facet; this.link = null; this.selected = []; this.cursor = -1;
+    this.data = null; this.job = null; this.key = null; this.text = ""; this.error = "";
+    this.root = el("section", { class: "pane", "data-pane": id });
+    this.head = el("div", { class: "pane-head" });
+    this.body = el("div", { class: "pane-body suggest" });
+    this.root.append(this.head, this.body);
+    this.load(true);
+  }
+  title() { return "File under " + this.facet; }
+  state() {
+    return { id: this.id, kind: "suggest", facet: this.facet, selection: [], busy: !!this.job,
+             suggestions: this.rows().map((r) => ({ item: r.item, label: r.label, why: r.why, filed: this.filed(r) })) };
+  }
+  spec() { return { kind: "suggest", id: this.id, facet: this.facet }; }
+  items() { return []; }
+  move() {}
+  targets() { return []; }
+  async load(startIfNone = false) {
+    try { this.data = await fetch("/api/suggestions?facet=" + encodeURIComponent(this.facet)).then((r) => r.json()); } catch { this.data = {}; }
+    if (startIfNone && !this.data.suggestions) return this.start();
+    this.render();
+  }
+  start() {
+    if (this.job) return;
+    this.job = "starting"; this.text = "starting"; this.error = "";
+    post({ type: "worker-start", pane: this.id, task: "suggest", facet: this.facet, skip: [...skipped(this.facet)] });
+    this.render();
+  }
+  started(r) {
+    if (r.error) { this.job = null; this.error = r.error; }
+    else { this.key = r.queued || r.started || r.running; this.job = r.queued ? "queued" : "running"; if (r.queued) this.text = "waiting for a free agent"; }
+    this.render();
+  }
+  event(ev) {
+    if (ev.type === "start") this.text = "starting";
+    else if (ev.type === "progress" && ev.step === "reading") this.text = `reading ${plural(ev.items, "thing")} that could be filed`;
+    else if (ev.type === "error") this.error = ev.error;
+    else if (ev.type === "done") { this.job = null; if (ev.state === "done") return this.load(); }
+    else if (ev.type === "exit") { this.job = null; if (ev.code && !this.error) this.error = ev.stderr || "it stopped"; }
+    this.render();
+  }
+  rows() { const skip = skipped(this.facet); return (this.data?.suggestions || []).filter((r) => !skip.has(r.key)); }
+  filed(r) { return (adhoc.annotations.filed || []).some((f) => f.facet === this.facet && itemKey(f.item) === r.key); }
+  exists(r) {
+    const A = adhoc.annotations, [k, v] = Object.entries(r.item)[0];
+    const list = { entity: A.entities, link: A.links, note: A.notes, tag: A.definitions, bundle: A.bundles }[k] || [];
+    return list.some((x) => x[k] === v);
+  }
+  async file(rs) {
+    for (const r of rs) if (!this.filed(r) && this.exists(r)) await annotate({ op: "file", facet: this.facet, item: r.item });
+    this.render();
+  }
+  async unfile(r) { await annotate({ op: "unfile", facet: this.facet, item: r.item }); this.render(); }
+  skip(r) {
+    const s = skipped(this.facet); s.add(r.key);
+    try { localStorage.setItem(SKIP_KEY(this.facet), JSON.stringify([...s])); } catch {}
+    this.render();
+  }
+  render() {
+    const f = (adhoc.annotations.facets || []).find((x) => x.facet === this.facet);
+    const rows = this.rows().filter((r) => this.exists(r)), open = rows.filter((r) => !this.filed(r));
+    const busy = !!this.job;
+    // drawn again only if something shown changed: a redraw under the pointer can swallow a click
+    const sig = JSON.stringify([f?.description, rows.map((r) => [r.key, this.filed(r)]), busy, this.text, this.error, this.data?.at, this.data?.note]);
+    if (sig === this.sig) return;
+    this.sig = sig;
+    this.head.replaceChildren(el("span", { class: "pane-title" }, "What to file under “" + this.facet + "”"),
+      el("span", { class: "status" }, f?.description || ""),
+      el("span", { class: "grow" }),
+      ...(open.length && !busy ? [el("button", { class: "primary", title: "File every suggestion still shown", onclick: () => this.file(open) }, `File all ${open.length}`)] : []),
+      busy ? el("button", { onclick: () => this.key && post({ type: "worker-stop", pane: this.id, key: this.key }) }, "Stop")
+           : el("button", { title: "Ask again: what you turned down isn't suggested", onclick: () => this.start() }, this.data?.suggestions ? "Suggest again" : "Suggest"));
+    const kids = [];
+    if (!f) kids.push(el("p", { class: "empty" }, "There is no issue “" + this.facet + "” any more."));
+    if (busy) kids.push(el("div", { class: "sg-busy" }, "An agent is looking: " + this.text + "…"));
+    if (this.error) kids.push(el("div", { class: "sg-error" }, "The agent couldn't: " + this.error));
+    if (this.data?.note) kids.push(el("p", { class: "sg-note" }, this.data.note));
+    if (this.data?.suggestions && !rows.length && !busy) kids.push(el("p", { class: "empty" }, "Nothing more to suggest."));
+    const KIND = { entity: "name", link: "link", note: "note", tag: "tag", bundle: "bundle" };
+    kids.push(el("ul", { class: "rows sg-rows" }, ...rows.map((r) => {
+      const done = this.filed(r);
+      return el("li", { class: "row sg" + (done ? " filed" : "") },
+        el("span", { class: "sg-kind" }, KIND[r.kind] || r.kind),
+        el("span", { class: "main" }, el("span", { class: "sg-label" }, r.label || r.key),
+          r.detail ? el("span", { class: "sg-detail" }, r.detail) : "",
+          el("span", { class: "sg-why" }, r.why || "")),
+        el("span", { class: "acts" }, ...(done
+          ? [el("span", { class: "sg-done" }, "filed ✓"), el("button", { title: "Take it off the issue", onclick: () => this.unfile(r) }, "Undo")]
+          : [el("button", { class: "primary", onclick: () => this.file([r]) }, "File it"),
+             el("button", { title: "Not under this issue: it won't be suggested again", onclick: () => this.skip(r) }, "Not this")])));
+    })));
+    if (this.data?.at) kids.push(el("p", { class: "hint" }, `Suggested by an agent${this.data.looked_at ? `, from ${plural(this.data.looked_at, "thing")} not filed yet` : ""}, ${shortDate(this.data.at)}. Its reasons are its own words. Filing is yours.`));
+    this.body.replaceChildren(...kids);
+  }
+}
+function openSuggest(facet) {
+  const open = adhoc.panes.find((p) => p.kind === "suggest" && p.facet === facet);
+  if (open) { reveal(open.id); focus(open.id); return open; }
+  return addPane(new SuggestPane(newPaneId(), facet), true);
+}
+
 function openFiles(focusIt = true) {
   const f = adhoc.panes.find((p) => p.kind === "files") || addPane(new FilesPane(newPaneId()), focusIt);
   if (focusIt) focus(f.id);
@@ -4160,6 +4277,8 @@ function redrawWork() {
 }
 adhoc.workerStarted = (paneId, r) => {
   const lk = String(r.queued || r.started || r.running || "");
+  const sp = pane(paneId);
+  if (sp?.kind === "suggest" && (lk.startsWith("@issue/") || r.error)) return sp.started(r);
   if (lk.startsWith("@check/")) {
     const c = CHECKING.get(lk);
     if (c && r.queued && c.state === "starting") c.state = "queued";
@@ -4202,6 +4321,7 @@ adhoc.workerEvent = (paneId, key, ev) => {
   if (key.startsWith("@entity/")) return lookupEvent(key, ev);
   if (key.startsWith("@doc/")) return readingEvent(key, ev);
   if (key.startsWith("@check/")) return checkEvent(key, ev);
+  if (key.startsWith("@issue/")) return adhoc.panes.find((p) => p.kind === "suggest" && p.key === key)?.event(ev);
   if (ev.type === "exit" && ev.dropped) { WORK.delete(key); redrawWork(); return; }     // stopped while waiting
   const [map, room, tk] = key.split("/"), [task, date] = tk.split(":");
   const w = WORK.get(key) || WORK.set(key, { key, map, room, task, ...(date ? nearWork({ dataset: { from: date } }) : {}),
@@ -4494,7 +4614,7 @@ function facetButton() {
 }
 function facetRefresh() {
   facetButton();
-  for (const p of adhoc.panes) if (p.kind === "document") { p.drawBoxes?.(); p.renderAnnotations?.(); }
+  for (const p of adhoc.panes) if (p.kind === "document") { p.drawBoxes?.(); p.renderAnnotations?.(); } else if (p.kind === "suggest") p.render();
   entityCard.refresh();
 }
 function facetMenu(anchor) {
@@ -4506,6 +4626,7 @@ function facetMenu(anchor) {
     ...fs.map((f) => ({ label: f.facet, hint: String(count(f.facet)), title: f.description || "", checked: adhoc.facet === f.facet,
                         onclick: () => setFacet(f.facet) })),
     ...(fs.length ? [] : [{ label: "No issues yet: ask Claude to define some", disabled: true }]),
+    ...(adhoc.facet ? ["-", { label: `Suggest what to file under “${adhoc.facet}”…`, title: "An agent suggests; you take or leave each", onclick: () => openSuggest(adhoc.facet) }] : []),
     "-", { label: "Ask Claude to file things under an issue…", onclick: () => askClaude(adhoc.facet
       ? `File the entities, links and notes that bear on “${adhoc.facet}” under that facet.`
       : "Define facets for the main issues in this matter, and file the key entities, links and notes under them.") }]);
@@ -5078,6 +5199,8 @@ const commands = {
       p = addPane(new HomePane(s.id), true);
     } else if (s.kind === "files") {
       p = addPane(new FilesPane(s.id), true);
+    } else if (s.kind === "suggest" && s.facet) {
+      p = addPane(new SuggestPane(s.id, s.facet), true);
     } else {
       p = addPane(new WebPane(s.id, s.kind, s.content, s.title), true);
       Object.assign(p, { link: s.link, sequence: s.sequence, form: s.form || {} });
