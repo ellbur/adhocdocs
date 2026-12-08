@@ -515,7 +515,8 @@ impl Handler {
                 let obj = m.object(&l.id).unwrap_or(Value::Null);
                 json!({"id": l.id, "view": l.view, "primary": Some(&l.id) == primary.as_ref(),
                        "geometry": obj.get("geometry").is_some() || obj.get("derived_from").is_some(),
-                       "presentation": obj.get("presentation").is_some()})
+                       "presentation": obj.get("presentation").is_some(),
+                       "outline": kept_outline(&m.root, &l.text)})
             }).collect()).unwrap_or_default();
             let children: Vec<Value> = m.state.children.get(&doc).map(|cs| cs.iter().filter(|c| m.live(c)).map(|c| {
                 json!({"doc": c, "name": m.metadata(c)["name"]})
@@ -741,6 +742,22 @@ impl Handler {
 
 /// Where a document was produced: its records from every production in the
 /// workspace (Bates range and the map from Bates pages to physical pages).
+/// A layer's outline, if an agent made one (src/adhocdocs/docread.py: workspace/outlines/TEXT.json, kept by
+/// the text, so copies share it): its entries and who made it when. Null if there is none.
+pub fn kept_outline(root: &std::path::Path, text: &str) -> Value {
+    let hex = text.trim_start_matches("sha256:");
+    if hex.len() != 64 || !hex.chars().all(|c| c.is_ascii_hexdigit()) { return Value::Null; }
+    let Ok(raw) = std::fs::read_to_string(root.join("workspace/outlines").join(format!("{}.json", hex))) else { return Value::Null };
+    let Ok(v) = serde_json::from_str::<Value>(&raw) else { return Value::Null };
+    // only what the pane draws, each checked: the file is in the workspace, where Claude can write too
+    let entries: Vec<Value> = v["entries"].as_array().into_iter().flatten().filter_map(|e| {
+        let (s, t) = (e["start"].as_u64()?, e["end"].as_u64()?);
+        Some(json!({"level": e["level"].as_u64().unwrap_or(1).clamp(1, 3), "title": e["title"].as_str()?.chars().take(200).collect::<String>(),
+                    "own": e["own"] == true, "start": s, "end": t.max(s), "page": e["page"].as_u64()}))
+    }).take(1000).collect();
+    json!({"entries": entries, "model": v["model"].as_str(), "at": v["at"].as_str()})
+}
+
 fn bates_for(root: &std::path::Path, doc: &str) -> Vec<Value> {
     let mut out = vec![];
     let Ok(dirs) = std::fs::read_dir(root.join("workspace/productions")) else { return out };
@@ -867,6 +884,23 @@ fn remote_images(html: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_kept_outline_is_read_and_checked() {
+        let dir = std::env::temp_dir().join(format!("adhoc-outline-{}", std::process::id()));
+        let hex = "ab".repeat(32);
+        std::fs::create_dir_all(dir.join("workspace/outlines")).unwrap();
+        assert!(super::kept_outline(&dir, &format!("sha256:{}", hex)).is_null());
+        std::fs::write(dir.join(format!("workspace/outlines/{}.json", hex)), serde_json::json!({"model": "m", "at": "t", "entries": [
+            {"level": 9, "title": "Rule 1", "own": true, "start": 10, "end": 4, "page": 2},
+            {"level": 2, "title": "no start"},
+            {"level": 2, "title": 5, "start": 1, "end": 2}]}).to_string()).unwrap();
+        let o = super::kept_outline(&dir, &format!("sha256:{}", hex));
+        assert_eq!(o["entries"], serde_json::json!([{"level": 3, "title": "Rule 1", "own": true, "start": 10, "end": 10, "page": 2}]));
+        assert_eq!(o["model"], "m");
+        assert!(super::kept_outline(&dir, "sha256:../../etc").is_null());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
     #[test]
     fn annotations_follow_the_replay_file() {
         let dir = std::env::temp_dir().join(format!("adhoc-replay-{}", std::process::id()));

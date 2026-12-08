@@ -205,12 +205,17 @@ def adhoc(argv=None):
                                       "Claude Haiku looking for documents that mention a person, "
                                       "are about the same events as a document, bear on a question, "
                                       "or are from around a date on a room's timeline; "
-                                      "or (lookup --entity E) who or what an entity is, for its card")
-    s.add_argument("task", choices=["mentions", "related", "bears", "near", "lookup"])
+                                      "or (lookup --entity E) who or what an entity is, for its card; "
+                                      "or (outline, find --doc D) a document's outline, or passages in it "
+                                      "that answer a question in plain English")
+    s.add_argument("task", choices=["mentions", "related", "bears", "near", "lookup", "outline", "find"])
     s.add_argument("map", nargs="?")
     s.add_argument("room", nargs="?")
     s.add_argument("--entity", help="lookup: the entity (e_…)")
-    s.add_argument("--doc", help="lookup: the document the user met it in")
+    s.add_argument("--doc", help="lookup: the document the user met it in; outline, find: the document")
+    s.add_argument("--layer", help="outline, find: the text layer (else the primary)")
+    s.add_argument("--query", help="find: what the user is looking for, in plain English")
+    s.add_argument("--again", action="store_true", help="outline: make it again, not the one kept")
     s.add_argument("--user", default="user", help="lookup: who asked (user:ID)")
     s.add_argument("--date", help="near: the day, YYYY-MM-DD")
     s.add_argument("--until", help="near: the last day of a range")
@@ -445,7 +450,12 @@ def adhoc(argv=None):
     elif a.cmd == "worker":
         # Started by the viewer, on the host: progress as JSON lines on stdout (worker.py).
         from . import worker
-        if a.task == "lookup":
+        if a.task in ("outline", "find"):
+            from . import docread
+            if not a.doc or (a.task == "find" and not a.query):
+                raise SystemExit("adhoc worker outline --doc D | find --doc D --query Q")
+            docread.run(m, a.task, a.doc, a.layer, a.query, a.again)
+        elif a.task == "lookup":
             if not a.entity:
                 raise SystemExit("adhoc worker lookup --entity E [--doc D]")
             worker.lookup(m, a.entity, a.doc, a.user)

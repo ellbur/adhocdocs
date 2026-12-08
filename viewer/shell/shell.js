@@ -859,11 +859,14 @@ class DocumentPane {
       id: this.id, kind: "document", mode: this.mode, doc: this.info?.doc, layer: this.layer, view: this.currentLayer()?.view,
       visible: this.visible, sequence: this.sequence && { position: this.sequence.position + 1, length: this.sequence.items.length, from: this.sequence.from },
       selection: this.selection, marks: this.marks,
-      highlights: this.highlights.map((h) => ({ loc: h.loc, label: h.label, ...(h === this.hlCur ? { current: true } : {}) })),
+      highlights: this.highlights.map((h) => ({ loc: h.loc, label: h.label, ...(h.asked ? { asked: true } : {}), ...(h === this.hlCur ? { current: true } : {}) })),
       ...(this.selectionEntity() ? { entity: this.selectionEntity() } : {}),
       ...(this.selectionDate() ? { date: this.selectionDate() } : {}),
       dated: this.info?.dated?.date ? { date: this.info.dated.date, source: this.info.dated.source } : null,
       entities: this.ents ? { known: this.ents.known.length, suggested: this.ents.suggested.length, display: adhoc.entityMode } : null,
+      // what the user asked an agent about this document (#135), its answers being the highlights marked asked
+      ...(this.asked ? { asked: { query: this.asked.query, state: this.asked.state, passages: this.highlights.filter((h) => h.asked).length } } : {}),
+      ...(this.outline() ? { outline: this.outline().entries.length } : {}),
       open_ms: this.timings || [],
     };
   }
@@ -991,6 +994,8 @@ class DocumentPane {
       el("span", { class: "fetchnote", hidden: true }),
       el("button", { class: "entstat", title: "The entity layer: hover a name to see what it is, or a date to see what came before and after; click to select it and ask Claude. E shows all, known only, or none.",
         onclick: () => cycleEntityMode() }), el("span", { class: "status" }),
+      // a search in plain English (#135): an agent reads the document and highlights what answers
+      this.askBox(),
       // an explore map that starts here (#134): the one made from it before, else a new one
       el("button", { class: "explore-btn", title: "Explore from this document: a map of what's next to it, in a tab of its own",
         onclick: () => openPane("from", "doc:" + info.doc, this) }, "Explore"),
@@ -1034,6 +1039,9 @@ class DocumentPane {
     this.updateStatus();
     if (this.mode !== "page") this.shown();
     this.loadEntities();
+    // long enough to want an outline: offered in the side panel (an outline made before is shown anyway)
+    if (layer && this.textLen?.layer !== layer.id)
+      layerText(layer.id).then((t) => { this.textLen = { layer: layer.id, n: t.cps.length }; if (this.layer === layer.id) this.renderAnnotations(); }).catch(() => {});
   }
   async setMode(m) { this.mode = m; await this.render(); }
   // the document theme changed: pages are drawn again (MuPDF inverts them),
@@ -2040,6 +2048,104 @@ class DocumentPane {
     if (custodian) text = custodian + (text ? " · " + text : "");
     if (this.sequence) text += ` · ${this.sequence.position + 1}/${this.sequence.items.length}`;
     st.textContent = text;
+    this.markOutline();
+  }
+
+  // -- reading it with an agent (#135, docread.py): its outline, and a search in plain English --------
+  // The outline is kept (by the text), so it shows when the document opens again; a question's answers
+  // are highlights, labelled with why each answers, best first.
+  outline() { return OUTLINES.get(this.layer) || this.currentLayer()?.outline || null; }
+  outlining() { const r = READING.get(readKey(this.info?.doc, "outline")); return !!r && working(r) && r.layer === this.layer; }
+  long() { return (this.info?.pages?.length || 0) >= 6 || (this.textLen?.layer === this.layer && this.textLen.n >= 12000); }
+  makeOutline(again = false) {
+    const key = readKey(this.info.doc, "outline");
+    if (READING.get(key) && working(READING.get(key))) return;
+    READING.set(key, { key, pane: this.id, task: "outline", layer: this.layer, state: "starting" });
+    post({ type: "worker-start", pane: this.id, task: "outline", doc: this.info.doc, layer: this.layer, again });
+    this.renderAnnotations();
+  }
+  askBox() {
+    const box = el("input", { class: "docask", type: "search", placeholder: "Ask this document…", value: this.asked?.query || "",
+      title: "Find passages by what they say, in plain English: an agent reads the document and highlights what answers (/)",
+      onkeydown: (ev) => {
+        if (ev.key === "Enter" && box.value.trim()) { ev.preventDefault(); this.ask(box.value.trim()); }
+        else if (ev.key === "Escape") { ev.stopPropagation(); box.blur(); this.body.focus(); }
+      } });
+    return box;
+  }
+  ask(query) {
+    if (!this.info) return;
+    const n = ++adhoc.askCount;
+    const key = readKey(this.info.doc, "find", n);
+    if (this.asked && working(this.asked)) post({ type: "worker-stop", pane: this.id, key: this.asked.key });
+    this.asked = { key, pane: this.id, task: "find", query, layer: this.layer, doc: this.info.doc, state: "starting" };
+    READING.set(key, this.asked);
+    post({ type: "worker-start", pane: this.id, task: "find", doc: this.info.doc, layer: this.layer, query, n });
+    this.renderAnnotations();
+  }
+  clearAsked() {
+    if (this.asked && working(this.asked)) post({ type: "worker-stop", pane: this.id, key: this.asked.key });
+    this.asked = null;
+    this.highlights = this.highlights.filter((h) => !h.asked);
+    if (this.hlCur?.asked) this.hlCur = null;
+    const box = $(".docask", this.head); if (box) box.value = "";
+    this.drawBoxes(); this.renderHighlights();
+  }
+  // a question's answers came: the last question's highlights give way to these, and the best is shown
+  answered(r) {
+    this.highlights = this.highlights.filter((h) => !h.asked);
+    if (this.hlCur?.asked) this.hlCur = null;
+    const loc = (x) => locString({ doc: r.doc, layer: r.layer, select: { char: [x.start, x.end] } });
+    const hs = (r.results || []).map((x, i) => ({ loc: loc(x), label: `${i + 1}. ${x.why}`, range: [x.start, x.end], asked: true, rank: i }));
+    this.highlights.push(...hs);
+    this.drawBoxes();
+    if (hs.length && r.layer === this.layer) this.goHighlight(hs[0]);
+    else this.renderHighlights();
+  }
+  askedSide() {
+    const a = this.asked;
+    if (!a || a.doc !== this.info?.doc) return [];
+    const n = this.highlights.filter((h) => h.asked).length;
+    const line = working(a) ? (a.state === "queued" ? "waiting for a free agent…" : "an agent is reading it…")
+      : a.state === "failed" ? "the agent couldn't: " + (a.error || "it stopped")
+      : n ? `${plural(n, "passage")}, best first: ] and [ step through them` : (a.note || "nothing in it answers that");
+    return [el("div", { class: "side-h" }, "Asked", el("a", { class: "side-act", title: "Clear the question and its highlights", onclick: () => this.clearAsked() }, "clear")),
+      el("div", { class: "ann asked" + (working(a) ? " busy" : "") }, el("div", {}, a.query), el("div", { class: "who" }, line),
+        ...(!working(a) && n && a.note ? [el("div", { class: "who" }, a.note)] : []))];
+  }
+  outlineSide() {
+    const o = this.outline(), busy = this.outlining();
+    if (!o && !busy && !this.long()) return [];
+    const head = el("div", { class: "side-h outline-h" }, "Outline",
+      ...(o && !busy ? [el("a", { class: "side-act", title: "Collapse or expand the outline", onclick: () => { prefSet("adhoc.outline.shut", prefGet("adhoc.outline.shut", "") ? "" : "1"); this.renderAnnotations(); } },
+                              prefGet("adhoc.outline.shut", "") ? "show" : "hide"),
+                       el("a", { class: "side-act", title: `Made by an agent${o.at ? ", " + shortDate(o.at) : ""}. Make it again`, onclick: () => this.makeOutline(true) }, "redo")] : []));
+    if (busy) return [head, el("div", { class: "ann outline-busy busy" }, el("div", {}, "An agent is reading the document for its outline…"))];
+    if (!o) return [head, el("div", { class: "ann outline-offer", title: "An agent reads the document and lists its parts, so you can jump to them. It is kept for next time.",
+      onclick: () => this.makeOutline() }, el("div", {}, "Let an agent outline it"), el("div", { class: "who" }, "its parts, to jump to"))];
+    if (prefGet("adhoc.outline.shut", "")) return [head];
+    if (!o.entries.length) return [head, el("div", { class: "who" }, "The agent found no parts in it.")];
+    this.outlineRows = o.entries.map((e) => el("div", { class: `outline-row lv${e.level}` + (e.own ? "" : " theirs"),
+      title: (e.own ? e.title : `${e.title}\n(the agent's label: the document has no heading here)`) + (e.page ? ` · p. ${e.page}` : ""),
+      onclick: () => { const l = { doc: this.info.doc, layer: this.layer, select: { char: [e.start, e.end] } }; this.flash(l); this.scrollTo(l); } },
+      el("span", { class: "ot" }, e.title), e.page && this.info.pages ? el("span", { class: "op" }, String(e.page)) : ""));
+    const box = el("div", { class: "outline" }, ...this.outlineRows);
+    queueMicrotask(() => this.markOutline());
+    return [head, box];
+  }
+  // the part of the outline being read now, marked as the pane scrolls
+  markOutline() {
+    const o = this.outline(), rows = this.outlineRows;
+    if (!o || !rows || !rows[0]?.isConnected || rows.length !== o.entries.length) return;
+    const v = this.visible || {};
+    let i = -1;
+    if (v.page) i = o.entries.findLastIndex((e) => (e.page || 1) <= v.page[0]);
+    else if (v.char) i = o.entries.findLastIndex((e) => e.start <= v.char[0] + 40);
+    rows.forEach((r, j) => r.classList.toggle("current", j === i));
+    if (i >= 0 && rows[i].classList.contains("current")) {
+      const box = rows[i].parentElement, top = rows[i].offsetTop - box.offsetTop;
+      if (top < box.scrollTop || top > box.scrollTop + box.clientHeight - 20) box.scrollTop = top - box.clientHeight / 3;
+    }
   }
 
   batesFor(page) {
@@ -2112,7 +2218,7 @@ class DocumentPane {
     const carriedBits = (c, what, req) => c ? [el("div", { class: "carried-note", title: carriedNote(c) },
       "↪ carried over" + (c.unplaced ? " (its passage isn't in this version)" : "") + ": may not reflect what changed. ",
       el("a", { onclick: (e) => { e.stopPropagation(); confirmCarried(req, what); } }, "confirm"))] : [];
-    const kids = [];
+    const kids = [...this.askedSide(), ...this.outlineSide()];
     // the highlights, labelled, in document order: click one to go to it
     const hs = this.hlList();
     if (hs.length) kids.push(el("div", { class: "side-h" }, "Highlights"));
@@ -3949,11 +4055,47 @@ function lookupEvent(key, ev) {
   }
   redrawMarks();
 }
+// -- a document read by an agent (docread.py): its outline, or a question's answers ---------------
+const READING = new Map();       // "@doc/DOC/outline", "@doc/DOC/find:N" -> {key, pane, task, layer, state, …}
+const OUTLINES = new Map();      // layer -> the outline an agent just made (a kept one comes with the document)
+adhoc.askCount = 0;
+const readKey = (doc, task, n) => `@doc/${doc}/${task}${task === "find" ? ":" + n : ""}`;
+function readingEvent(key, ev) {
+  const r = READING.get(key);
+  if (!r) return;
+  if (ev.type === "start") r.state = "running";
+  else if (ev.type === "done") Object.assign(r, { state: ev.state === "done" ? "done" : ev.state, error: ev.summary || r.error });
+  else if (ev.type === "error") Object.assign(r, { state: "failed", error: ev.error });
+  else if (ev.type === "exit") {
+    if (ev.dropped) r.state = "stopped";
+    else if (working(r)) Object.assign(r, ev.code === 0 ? { state: "done" } : { state: "failed", error: r.error || ev.stderr || "it stopped" });
+  }
+  const p = pane(r.pane);
+  if (ev.type === "done" && ev.state === "done") {
+    if (r.task === "outline") {
+      OUTLINES.set(ev.layer, { entries: ev.entries || [], model: ev.model, at: ev.at });
+      if (!ev.kept && !(ev.entries || []).length) toast("The agent found no parts to outline");
+    } else if (p?.asked === r) { r.note = ev.note; p.answered(ev); }
+  }
+  if (r.state === "failed" && (r.task === "outline" || p?.asked === r)) toast(`The agent couldn't read the document: ${r.error || "it stopped"}`);
+  if (!working(r) && r.task === "find" && p?.asked !== r) READING.delete(key);
+  for (const q of adhoc.panes) if (q.kind === "document" && q.info?.doc === key.split("/")[1]) q.renderAnnotations();
+}
 function redrawWork() {
   for (const p of adhoc.panes) if (p.rooms && p.room) p.drawRoomChrome(p.roomSection(p.room));
 }
 adhoc.workerStarted = (paneId, r) => {
   const lk = String(r.queued || r.started || r.running || "");
+  if (lk.startsWith("@doc/")) {
+    const j = READING.get(lk);
+    if (j && r.queued && j.state === "starting") j.state = "queued";
+    if (j) for (const q of adhoc.panes) if (q.kind === "document" && q.info?.doc === lk.split("/")[1]) q.renderAnnotations();
+    return;
+  }
+  if (r.error && [...READING.values()].some((j) => j.state === "starting" && j.pane === paneId)) {
+    for (const [k, j] of READING) if (j.state === "starting" && j.pane === paneId) { Object.assign(j, { state: "failed", error: r.error }); readingEvent(k, { type: "noop" }); }
+    return;
+  }
   if (lk.startsWith("@entity/")) {
     const l = LOOKUP.get(lk.split("/")[1]);
     if (l && r.queued && l.state === "starting") Object.assign(l, { state: "queued", text: "waiting for a free agent" });
@@ -3974,6 +4116,7 @@ adhoc.workerStarted = (paneId, r) => {
 };
 adhoc.workerEvent = (paneId, key, ev) => {
   if (key.startsWith("@entity/")) return lookupEvent(key, ev);
+  if (key.startsWith("@doc/")) return readingEvent(key, ev);
   if (ev.type === "exit" && ev.dropped) { WORK.delete(key); redrawWork(); return; }     // stopped while waiting
   const [map, room, tk] = key.split("/"), [task, date] = tk.split(":");
   const w = WORK.get(key) || WORK.set(key, { key, map, room, task, ...(date ? nearWork({ dataset: { from: date } }) : {}),
@@ -4666,7 +4809,8 @@ function onKey(ev) {
   else if (k.startsWith("Arrow") && doc?.mode === "grid") doc.moveCell(k, ev.shiftKey);
   else if (k === "Escape" && entityCard.pinned) entityCard.hide();
   else if (k === "Escape" && doc) { entityCard.hide(); doc.clearSelection(); }
-  else if (k === "?") toast("j/k move · Enter open · ]/[ next/prev in the sequence, or highlight if none · Space page · m mark · t tag · N note · e entity · E show entities · F issue (facet) · v layer · f mode · Tab pane · H overview · W pane to a new window · Alt-drag region · grid: click, drag or shift-arrows to select cells");
+  else if (k === "/" && doc) { const b = $(".docask", doc.head); if (b) { b.focus(); b.select(); } }
+  else if (k === "?") toast("/ ask this document · j/k move · Enter open · ]/[ next/prev in the sequence, or highlight if none · Space page · m mark · t tag · N note · e entity · E show entities · F issue (facet) · v layer · f mode · Tab pane · H overview · W pane to a new window · Alt-drag region · grid: click, drag or shift-arrows to select cells");
   else if (!ev.ctrlKey && !ev.metaKey && !ev.altKey && !BUILTIN_KEYS.has(k)) {
     const def = adhoc.annotations.definitions.find((d) => d.hotkey === k);
     if (def) applyTag(def.tag); else handled = false;

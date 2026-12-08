@@ -67,6 +67,9 @@ impl Workers {
         if req["task"] == "lookup" {
             return self.lookup(cmd, root, req, proxy);
         }
+        if req["task"] == "outline" || req["task"] == "find" {
+            return self.reading(cmd, root, req, proxy);
+        }
         let (Some(pane), Some(task), Some(map), Some(room)) = (arg(req, "pane"), arg(req, "task"), arg(req, "map"), arg(req, "room"))
         else { return json!({"error": "a worker needs a pane, task, map and room"}) };
         if !TASKS.contains(&task.as_str()) {
@@ -110,6 +113,35 @@ impl Workers {
             args.extend(["--user".into(), format!("user:{}", id)]);
         }
         self.enqueue(Waiting { key: format!("@entity/{}/lookup", entity), pane, cmd: cmd.map(String::from), args, proxy })
+    }
+
+    /// A document read for the user (src/adhocdocs/docread.py): its outline, or the passages that answer
+    /// a question. `req` {pane, task: "outline"|"find", doc: "sha256:…", layer, query, n, again}. Keyed
+    /// "@doc/DOC/outline", one at a time for a document, and "@doc/DOC/find:N", N the pane's count of its
+    /// questions, so a second question doesn't wait for the first.
+    fn reading(&self, cmd: Option<&str>, root: &Path, req: &Value, proxy: EventLoopProxy<UserEvent>) -> Value {
+        let hash = |s: &str| s.strip_prefix("sha256:").is_some_and(|h| h.len() == 64 && h.chars().all(|c| c.is_ascii_hexdigit()));
+        let task = req["task"].as_str().unwrap_or_default().to_string();
+        let (Some(pane), Some(doc)) = (arg(req, "pane"), arg(req, "doc").map(|d| d.trim_start_matches("doc:").to_string()).filter(|d| hash(d)))
+        else { return json!({"error": "reading a document needs a pane and a document"}) };
+        let mut args: Vec<String> = vec!["--matter".into(), root.to_string_lossy().into(), "worker".into(), task.clone(),
+                                         "--doc".into(), doc.clone()];
+        if let Some(l) = arg(req, "layer").filter(|l| hash(l)) {
+            args.extend(["--layer".into(), l]);
+        }
+        let key = if task == "find" {
+            // the words go as one argument, after '=': nothing in them is read as an option
+            let q: String = req["query"].as_str().unwrap_or_default().split_whitespace().collect::<Vec<_>>().join(" ");
+            if q.is_empty() || q.chars().count() > 500 {
+                return json!({"error": "ask in at most 500 characters"});
+            }
+            args.push(format!("--query={}", q));
+            format!("@doc/{}/find:{}", doc, req["n"].as_u64().unwrap_or(0))
+        } else {
+            if req["again"] == true { args.push("--again".into()); }
+            format!("@doc/{}/outline", doc)
+        };
+        self.enqueue(Waiting { key, pane, cmd: cmd.map(String::from), args, proxy })
     }
 
     /// Start a job, queue it, or say it's at work already.
