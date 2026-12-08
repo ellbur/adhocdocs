@@ -180,6 +180,22 @@ whether the passage is so:
   documents in groups, what says otherwise first. Clicking one opens it
   beside, at the place. While it works, the panel says what it is doing,
   with **stop**.
+- **How far it looked**, under the answer: a three-step meter, *a quick
+  look*, *a fair look* or *a thorough look*, from the number of searches
+  and documents read (under 10, under 18, or more). The counts are beside
+  it, and hovering lists the searches. The agent stops when it thinks it
+  has enough, and the meter lets the user judge whether it did.
+- **Dig deeper**: a button under the meter starts another round
+  (`--deeper CHECK`). The new agent is told what the earlier rounds
+  searched, read and found, and what their answer said they didn't open.
+  It searches from other sides, and it can't record a document that was
+  already found. Its finds join the same check, marked *new* and listed
+  first in each group. Its answer covers the whole check, and the counts,
+  rounds and cost add up. On the sample passage, a second round took the
+  check from 4 searches and 9 reads to 13 and 18. It added the carrier's
+  delivery receipt, the receiving shift roster (José was acting lead that
+  afternoon, which explains "TK"), the MSA's delivery terms and Tom's
+  2 Mar email to the carrier. About $0.20 a round.
 - **Kept** in `workspace/checks/ID.json` (the passage, its locator, the
   finds with their locators, the answer, who asked, the cost), so it is
   there when the document opens again, and Claude can read it.

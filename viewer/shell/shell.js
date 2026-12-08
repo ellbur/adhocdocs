@@ -2141,9 +2141,11 @@ class DocumentPane {
   checksSide() {
     const doc = this.info?.doc;
     if (!doc) return [];
-    const kept = this.info.checks || [];
-    const all = [...kept, ...(CHECKED.get(doc) || []).filter((c) => !kept.some((k) => k.check === c.check))];
-    const busy = [...CHECKING.values()].filter((c) => c.doc === doc);
+    const kept = this.info.checks || [], fresh = CHECKED.get(doc) || [];
+    // a check dug deeper comes back with the same id: the fresh one replaces the one kept
+    const all = [...kept.filter((k) => !fresh.some((c) => c.check === k.check)), ...fresh];
+    const digging = new Map([...CHECKING.values()].filter((c) => c.doc === doc && c.deeper).map((c) => [c.deeper, c]));
+    const busy = [...CHECKING.values()].filter((c) => c.doc === doc && !c.deeper);
     if (!all.length && !busy.length) return [];
     const go = (c) => this.highlight({ doc, layer: c.layer || this.layer, select: { char: c.select?.char || c.chars } }, "the passage checked");
     const quote = (c) => el("div", { class: "check-passage", title: "Go to the passage", onclick: () => go(c) },
@@ -2156,16 +2158,24 @@ class DocumentPane {
       ...(working(c) ? [el("a", { class: "check-stop", onclick: () => post({ type: "worker-stop", pane: this.id, key: c.key }) }, "stop")] : [])));
     for (const c of all.slice().reverse()) {
       const parts = [quote(c), el("div", { class: "check-sum" }, c.summary || (c.state === "stopped" ? "Stopped before it answered." : "No answer."))];
+      // how far it looked, under its answer: where the user decides whether to dig deeper
+      parts.push(lookedHowFar(c));
+      const dig = digging.get(c.check);
+      if (dig) parts.push(el("div", { class: "who check-digging" }, dig.state === "failed" ? "couldn't dig deeper: " + (dig.error || "it stopped")
+          : dig.state === "queued" ? "waiting for a free agent to dig deeper…" : "digging deeper: " + (dig.text || "starting"),
+        ...(working(dig) ? [" · ", el("a", { class: "check-stop", onclick: () => post({ type: "worker-stop", pane: this.id, key: dig.key }) }, "stop")] : [])));
+      else if (c.select?.char) parts.push(el("button", { class: "check-deeper", title: "Another agent picks up where this one stopped: other searches, the documents it didn't read. It adds what it finds here.",
+        onclick: () => startCheck(this, c.passage, c) }, (c.rounds || 1) > 1 ? "Dig deeper again" : "Dig deeper"));
       for (const st of ["disagrees", "agrees", "adds"]) {
         const fs = (c.finds || []).filter((f) => f.stance === st);
         if (!fs.length) continue;
         parts.push(el("div", { class: "check-h " + st }, `${LABEL[st]} · ${fs.length}`));
-        for (const f of fs) parts.push(el("div", { class: "check-find " + st, title: "Open it beside, at the place that shows this",
-          onclick: () => openFromPane(this, locString(f.loc), true) },
+        for (const f of fs) parts.push(el("div", { class: "check-find " + st + ((c.rounds || 1) > 1 && f.round === c.rounds ? " new" : ""),
+          title: "Open it beside, at the place that shows this", onclick: () => openFromPane(this, locString(f.loc), true) },
           el("div", {}, f.how || ""), el("div", { class: "who" }, [f.title, f.date].filter(Boolean).join(" · ") + (f.quotes_it ? " · quotes the passage" : ""))));
       }
       parts.push(el("div", { class: "who" }, `an agent${c.at ? ", " + shortDate(c.at) : ""} · its words, not the documents'`));
-      kids.push(el("div", { class: "ann check" }, ...parts));
+      kids.push(el("div", { class: "ann check" + (dig && working(dig) ? " busy" : "") }, ...parts));
     }
     return kids;
   }
@@ -4214,17 +4224,32 @@ function lookupEvent(key, ev) {
 // document, under "Does anything say otherwise?".
 const CHECKING = new Map();      // "@check/DOC/A-B" -> {key, pane, doc, layer, chars, passage, state, text, error}
 const CHECKED = new Map();       // doc -> the checks finished in this session (kept ones come with the document)
-function startCheck(p, text) {
-  const sel = p?.selection?.select?.char;
+// `deeper`: a check to look further for (its card's "Dig deeper"); else the passage selected
+function startCheck(p, text, deeper = null) {
+  const sel = deeper ? deeper.select?.char : p?.selection?.select?.char;
   if (p?.kind !== "document" || !sel || !p.info) return;
   const [a, b] = sel;
   if (b - a > 4000) return toast("Select at most about a page to check");
   const key = `@check/${p.info.doc}/${a}-${b}`;
-  if (CHECKING.get(key) && working(CHECKING.get(key))) return;
-  const layer = p.selection.layer || p.layer;
-  CHECKING.set(key, { key, pane: p.id, doc: p.info.doc, layer, chars: [a, b], passage: text || "", state: "starting", text: "starting" });
-  post({ type: "worker-start", pane: p.id, task: "otherwise", doc: p.info.doc, layer, start: a, end: b, user: adhoc.user });
+  if (CHECKING.get(key) && working(CHECKING.get(key))) return toast("An agent is checking that passage already");
+  const layer = deeper ? deeper.layer || p.layer : p.selection.layer || p.layer;
+  CHECKING.set(key, { key, pane: p.id, doc: p.info.doc, layer, chars: [a, b], passage: text || "", state: "starting", text: "starting",
+                      ...(deeper ? { deeper: deeper.check } : {}) });
+  post({ type: "worker-start", pane: p.id, task: "otherwise", doc: p.info.doc, layer, start: a, end: b, user: adhoc.user,
+         ...(deeper ? { deeper: deeper.check } : {}) });
   p.renderAnnotations();
+}
+// how far a check looked: a meter, and its searches and reads (the searches themselves on hover)
+function lookedHowFar(c) {
+  const n = (c.searched || []).length, r = c.read;
+  const score = n + (r ?? n);             // the first checks didn't count their reads: take them as many as the searches
+  const level = score < 10 ? 1 : score < 18 ? 2 : 3;
+  const word = ["", "A quick look", "A fair look", "A thorough look"][level];
+  const facts = [plural(n, "search", "searches"), ...(r != null ? [plural(r, "document") + " read"] : []),
+                 ...((c.rounds || 1) > 1 ? [plural(c.rounds, "round")] : [])].join(" · ");
+  return el("div", { class: "check-far", title: n ? "It searched for:\n" + c.searched.join("\n") : "" },
+    el("span", { class: "meter l" + level, "aria-label": word }, el("i"), el("i"), el("i")),
+    el("span", {}, el("b", {}, word), ": " + facts));
 }
 function checkEvent(key, ev) {
   const c = CHECKING.get(key);
@@ -4234,7 +4259,9 @@ function checkEvent(key, ev) {
     c.text = ev.step === "search" ? `searching ${ev.query}` : ev.step === "read" ? `reading “${ev.title}”` : ev.step === "found" ? `found “${ev.title}”` : c.text;
   else if (ev.type === "check") {
     const list = CHECKED.get(c.doc) || CHECKED.set(c.doc, []).get(c.doc);
-    list.push(ev);
+    const i = list.findIndex((x) => x.check === ev.check);
+    if (i >= 0) list.splice(i, 1);
+    list.push({ ...ev, read: Array.isArray(ev.read) ? ev.read.length : ev.read });
     c.state = "done";
   } else if (ev.type === "error") Object.assign(c, { state: "failed", error: ev.error });
   else if (ev.type === "exit") {

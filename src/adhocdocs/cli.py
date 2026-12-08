@@ -212,6 +212,7 @@ def adhoc(argv=None):
     s.add_argument("--facet", help="suggest: the issue to suggest filings for")
     s.add_argument("--skip", help="suggest: items the user turned down, comma-separated (entity:e_1,…)")
     s.add_argument("--chars", help="otherwise: the passage checked, START,END in the layer's text")
+    s.add_argument("--deeper", help="otherwise: a check (c_…) to look further for, adding to it")
     s.add_argument("map", nargs="?")
     s.add_argument("room", nargs="?")
     s.add_argument("--entity", help="lookup: the entity (e_…)")
@@ -466,7 +467,7 @@ def adhoc(argv=None):
         elif a.task == "otherwise":
             if not (a.doc and a.chars):
                 raise SystemExit("adhoc worker otherwise --doc D --chars START,END [--layer L]")
-            worker.otherwise(m, a.doc, [int(x) for x in a.chars.split(",")], a.layer, a.user)
+            worker.otherwise(m, a.doc, [int(x) for x in a.chars.split(",")], a.layer, a.user, a.deeper)
         elif a.task == "lookup":
             if not a.entity:
                 raise SystemExit("adhoc worker lookup --entity E [--doc D]")
