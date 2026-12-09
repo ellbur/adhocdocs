@@ -221,6 +221,16 @@ chat. Now, with an issue picked, the issue menu (◇, or `F`) offers
   first, each with why in its own words. It refers to items by short ids
   (`i12`) that the code maps back, so it can't suggest anything that isn't
   there.
+- **Two tiers, not a cap.** How many things belong under an issue can't
+  be known ahead of time, and a fixed number would hide real ones. So the
+  agent sorts each suggestion as *central* (the issue turns on it: the
+  clause that governs it, the record that proves or disproves it, the
+  person whose act is in question) or *related* (it bears on the issue but
+  the issue doesn't turn on it: background, context, what matters more to
+  another issue). It is told to choose *related* when in doubt. The pane
+  shows the central ones, with **File all N central**. The related ones
+  are folded below, one click away. Suggestions kept from before tiers
+  count as central.
 - **The user decides.** Each suggestion has **File it**, which files it as
   the user's own, like filing by hand, and **Not this**. There is also
   **File all**. What the user turns down is remembered in the viewer and
@@ -237,8 +247,13 @@ chat. Now, with an issue picked, the issue menu (◇, or `F`) offers
     of the pallet.
   - Under "damages": the cover-cost note, the bridge purchase, the line
     that was down, and the `cover-damages` tag.
-  - It still leans generous: a short list it is told to prefer isn't
-    always short.
+  - Before tiers, it leaned generous: 16 of 38 things for "delivery".
+    With tiers, on the demo matter (5 issues, 17 names, 16 links, 5
+    notes), central came to 12, 10, 11, 10 and 4, about what a lawyer
+    would pick. The padding (the parties, "works for" links, what belongs
+    to another issue) went to related. The agent suggests more in all
+    once it has somewhere to put loose matches, but those stay folded.
+    About $0.015 an issue.
 
 ## A document, read for the reader
 

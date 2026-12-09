@@ -28,6 +28,7 @@ from .worker import Stopped, emit
 MODEL = "claude-sonnet-5-5"
 MOST = 40                         # suggestions at most
 DIR = "suggestions"
+TIERS = ["central", "related"]    # what the issue turns on; what bears on it (shown folded)
 
 SYSTEM = """\
 You help a lawyer organize a legal matter by issue. An issue is a line of \
@@ -46,21 +47,28 @@ Already filed under it:
 Not filed under it (each with its id):
 {items}
 
-Suggest the items above, not filed yet, that bear on this issue: those a \
-lawyer working the issue would want in front of them when they pick it, \
-whichever way they cut. Not those that only share a word with it, and not \
-the matter's background: the parties, and people or things that run through \
-every issue, only if this issue turns on them in particular. A short list \
-the lawyer takes whole is better than a long one they have to weed. The \
-best first, at most {most}. For each: `item`, its id exactly as listed, and \
-`why`, in your own words, at most about 15. If none bear on it, suggest none \
-and say so in `note`; otherwise `note` is ""."""
+Suggest the items above, not filed yet, that bear on this issue, \
+whichever way they cut, and sort each into one of two tiers:
+- `central`: the issue turns on it. A lawyer working the issue needs it in \
+front of them: the clause that governs it, the record that proves or \
+disproves it, the person whose act or knowledge is in question.
+- `related`: it bears on the issue, but the issue doesn't turn on it: \
+background, context, what leads to or follows from it, or what matters more \
+to another issue.
+Be strict about `central`: when in doubt, `related`. Leave out what only \
+shares a word with the issue, and the parties or things that run through \
+every issue unless this one turns on them in particular. Central ones first, \
+the best first within each tier; at most {most} in all. For each: `item`, \
+its id exactly as listed; `tier`; and `why`, in your own words, at most \
+about 15. If none bear on it, suggest none and say so in `note`; otherwise \
+`note` is ""."""
 
 TOOL = {"name": "suggest", "description": "The items to suggest filing under the issue.", "strict": True,
         "input_schema": {"type": "object", "additionalProperties": False, "required": ["suggestions", "note"],
                          "properties": {"note": {"type": "string"}, "suggestions": {"type": "array", "items": {
-                             "type": "object", "additionalProperties": False, "required": ["item", "why"],
-                             "properties": {"item": {"type": "string"}, "why": {"type": "string"}}}}}}}
+                             "type": "object", "additionalProperties": False, "required": ["item", "tier", "why"],
+                             "properties": {"item": {"type": "string"}, "tier": {"type": "string", "enum": TIERS},
+                                            "why": {"type": "string"}}}}}}}
 
 
 def key(facet: str) -> str:
@@ -154,10 +162,12 @@ def run(m: Matter, facet: str, skip=()) -> dict:
                 continue
             seen.add(k)
             c = every[k]
+            tier = s.get("tier") if s.get("tier") in TIERS else "related"
             sugg.append({"key": k, "item": c["item"], "kind": c["kind"], "label": c["label"], "detail": c["detail"],
-                         "why": clip(s.get("why"), 200)})
+                         "tier": tier, "why": clip(s.get("why"), 200)})
             if len(sugg) >= MOST:
                 break
+        sugg.sort(key=lambda x: TIERS.index(x["tier"]))      # stable: the agent's order within a tier
         out = {"facet": facet, "suggestions": sugg, "note": clip(got.get("note"), 300), "model": MODEL,
                "looked_at": len(ids), "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
                "cost_usd": round(price(MODEL, usage) or 0.0, 5)}

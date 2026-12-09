@@ -764,8 +764,10 @@ pub fn kept_suggestions(root: &std::path::Path, facet: &str) -> Value {
     let sugg: Vec<Value> = v["suggestions"].as_array().into_iter().flatten().filter_map(|x| {
         let kind = x["kind"].as_str().filter(|k| kinds.contains(k))?;
         let r = x["item"][kind].as_str().filter(|r| !r.is_empty() && r.len() < 200)?;
+        // kept before suggestions had tiers: shown as central, as they were
+        let tier = if x["tier"] == "related" { "related" } else { "central" };
         Some(json!({"key": format!("{}:{}", kind, r), "kind": kind, "item": {kind: r}, "label": s(&x["label"], 300),
-                    "detail": s(&x["detail"], 300), "why": s(&x["why"], 300)}))
+                    "detail": s(&x["detail"], 300), "why": s(&x["why"], 300), "tier": tier}))
     }).take(60).collect();
     json!({"facet": facet, "suggestions": sugg, "note": s(&v["note"], 300), "at": s(&v["at"], 30), "model": s(&v["model"], 40),
            "looked_at": v["looked_at"].as_u64()})
@@ -977,6 +979,7 @@ mod tests {
         let s = k["suggestions"].as_array().unwrap();
         assert_eq!(s.len(), 1);
         assert_eq!(s[0]["key"], "entity:e_1");
+        assert_eq!(s[0]["tier"], "central");
         w("other", serde_json::json!({"facet": "not other", "suggestions": []}));
         assert_eq!(super::kept_suggestions(&dir, "other"), serde_json::json!({}));
         std::fs::remove_dir_all(&dir).ok();
