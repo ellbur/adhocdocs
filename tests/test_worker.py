@@ -59,6 +59,12 @@ class Script:
                   usage=NS(input_tokens=1000, output_tokens=100, cache_read_input_tokens=0, cache_creation_input_tokens=0))
 
 
+def text_of(req):
+    """The text of a request's first message (the job's intro), however it was sent."""
+    c = req["messages"][0]["content"]
+    return c if isinstance(c, str) else "".join(b.get("text", "") for b in c if isinstance(b, dict))
+
+
 def results(messages):
     """The last tool results the job sent back, parsed."""
     return [json.loads(b["content"]) for b in messages[-1]["content"] if b.get("type") == "tool_result"]
@@ -97,7 +103,7 @@ def test_a_worker_adds_what_it_finds_to_the_map(m, monkeypatch, capsys):
     assert not any(x["to"] == "lobby" for x in c["exits"])
     # the model was told who, and what the map is about, and how the user got here, and the clusters
     first = script.requests[0]
-    intro = first["messages"][0]["content"]
+    intro = text_of(first)
     assert "Dana Okafor" in intro and "The missing pallet" in intro and "pallet hadn't come" in intro
     assert "f1: The missing pallet (the map's subject)" in intro and "other: none of these" in intro
     assert first["tools"][2]["input_schema"]["properties"]["cluster"]["enum"] == ["f1", "other"]
@@ -253,7 +259,7 @@ def test_looking_again_finds_only_whats_new(m, monkeypatch, capsys):
     script = Script([[call("search", 3, query="Okafor")], look_again])
     room, w = run(m, monkeypatch, script)
     assert seen["first"] not in seen["again"] and seen["known"] >= 1
-    assert "looked before" in script.requests[0]["messages"][0]["content"]
+    assert "looked before" in text_of(script.requests[0])
     found_again = 1 if seen["again"] else 0
     assert [t[:15] for t in seen["again"]] == ["LITIGATION HOLD"], seen
     assert w["state"] == "done" and w["found"] == 1 + found_again and w["found_last"] == found_again
@@ -286,7 +292,7 @@ def test_a_documents_related_documents(m, monkeypatch):
     assert w["state"] == "done" and w["found"] == 1
     # it was given the document's own words, to find what identifies its events
     first = script.requests[0]
-    intro = first["messages"][0]["content"]
+    intro = text_of(first)
     assert "<document>" in intro and "PO-BMS-26-0112" in intro and "same events" in intro
     assert "about the same events" in first["system"] and "same events" in first["tools"][2]["description"]
     # the document itself is never a result; hits in the headers count here (a PO number in a subject)
@@ -312,7 +318,7 @@ def test_what_bears_on_a_question(m, monkeypatch):
     monkeypatch.setattr(__import__("anthropic"), "Anthropic", script)
     w = worker.run(m, "bears", "t", room)
     assert w["found"] == 1
-    intro = script.requests[0]["messages"][0]["content"]
+    intro = text_of(script.requests[0])
     assert "The question: Who signed for the pallet?" in intro and "receipt says TK" in intro
     rooms = explore.load(m, "t")[1]
     x = next(x for x in rooms[room]["exits"] if x.get("by") == worker.BY)
@@ -448,7 +454,7 @@ def test_what_happened_around_a_date(m, monkeypatch):
                      [call("done", 3, summary="-")]])
     room, w = run(m, monkeypatch, script, room=room, task="near", date="2026-03-09")
     first = script.requests[0]
-    intro = first["messages"][0]["content"]
+    intro = text_of(first)
     assert "The date: Mar 9, 2026" in intro and "f1: RE: Dock 4 check" in intro and "whose timeline" in intro
     assert "other: none of these: what else happened then" in intro
     # the listing: only documents from around the date, each saying where it mentions it
@@ -495,7 +501,7 @@ def test_a_name_looked_up_gets_a_summary_and_its_evidence(m, monkeypatch, capsys
                      lambda msgs: (got.update(refused=results(msgs)[0]), [call("done", 5, summary="Bellwether's receiving supervisor at Dock 4; appears to have been offsite.")])[1]])
     w = call_lookup(m, monkeypatch, script, eid, doc=notes)
     assert w["state"] == "done" and w["written"]
-    intro = script.requests[0]["messages"][0]["content"]
+    intro = text_of(script.requests[0])
     assert "The name: Tom Kettering (person)" in intro and "Also written: Kettering" in intro
     assert script.requests[0]["tools"][2]["input_schema"]["required"] == ["id", "how"]     # no map, no cluster
     # read gives the document's words, not its text's hash
@@ -512,7 +518,7 @@ def test_a_name_looked_up_gets_a_summary_and_its_evidence(m, monkeypatch, capsys
     call_lookup(m, monkeypatch, script, eid)
     e = annotations.Annotations.load(m).entities[eid]
     assert e["summary"] == "Receiving supervisor." and e["recap"] == "Looked again: the receiving supervisor."
-    assert "looked it up before" in script.requests[0]["messages"][0]["content"]
+    assert "looked it up before" in text_of(script.requests[0])
 
 
 def test_a_lookup_needs_an_entity_and_isnt_a_map_task(m):
@@ -547,7 +553,7 @@ def test_a_passage_is_checked_against_the_rest_of_the_matter(m, monkeypatch, cap
     req = script.requests[0]
     assert req["model"] == worker.SONNET and req["fallbacks"] == "default"
     assert req["tools"][2]["input_schema"]["required"] == ["id", "stance", "how", "where"]
-    intro = req["messages"][0]["content"]
+    intro = text_of(req)
     assert "The passage the lawyer selected:\nthe shipment was never received." in intro and "[the passage]" in intro
     # the passage's own document is left out; a reply that only quotes it is marked
     hit = got["search"]["results"][0]
@@ -664,7 +670,7 @@ def test_a_check_dug_deeper_adds_to_itself(m, monkeypatch):
     deeper.beta = NS(messages=deeper)
     monkeypatch.setattr(anthropic, "Anthropic", deeper)
     assert worker.otherwise(m, notes, chars, user="user:u", deeper=c)["check"] == c
-    intro = deeper.requests[0]["messages"][0]["content"]
+    intro = text_of(deeper.requests[0])
     assert "dig deeper" in intro and 'It searched: "never received".' in intro and "[agrees]" in intro and "her reply says so" in intro
     assert "found that one already" in got["refused"]["error"]
     rec2 = json.loads((m.workspace / worker.CHECKS / f"{c}.json").read_text(encoding="utf-8"))
@@ -694,3 +700,19 @@ def test_agents_search_by_words_and_meaning_where_the_matter_can(m, monkeypatch)
     defs = worker.tools(worker.TASKS["otherwise"])
     assert "by words and meaning" in defs[0]["description"] and "best first" in defs[0]["description"]
     assert "near" in worker.TASKS and "Keyword search" in worker.tools(worker.TASKS["near"], ["f1", "other"])[0]["description"]
+
+
+def test_each_turn_reads_the_turns_before_it_from_the_prompt_cache(m, monkeypatch):
+    marks = lambda req: [(i, j) for i, msg in enumerate(req["messages"]) if isinstance(msg["content"], list)
+                         for j, b in enumerate(msg["content"]) if isinstance(b, dict) and "cache_control" in b]
+    script = Script([[call("search", 1, query="Dana")],
+                     [call("search", 2, query="Okafor")],
+                     [call("done", 3, summary="done")]])
+    run(m, monkeypatch, script)
+    for n, req in enumerate(script.requests):
+        last = len(req["messages"]) - 1
+        assert marks(req) == [(last, len(req["messages"][last]["content"]) - 1)], n     # one mark, at the end
+    assert isinstance(script.requests[0]["messages"][0]["content"], list)          # the first: text, marked
+    # the job's own conversation isn't marked: the mark moves each turn rather than piling up
+    assert all("cache_control" not in b for msg in script.requests[-1]["messages"][:-1]
+               if isinstance(msg["content"], list) for b in msg["content"] if isinstance(b, dict))

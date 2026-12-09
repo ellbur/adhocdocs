@@ -296,6 +296,18 @@ TASKS = {
 }
 
 
+def cached(messages: list[dict]) -> list[dict]:
+    """The conversation, its end marked for the prompt cache. Each turn resends everything before it (the
+    tools, the instructions, every search's results); marked, a turn reads all that from the cache
+    (a tenth of the price) and pays in full only for what is new. Only the request's copy is marked: the
+    marker moves to the new end each turn, so there is never more than one."""
+    last = messages[-1]
+    blocks = last["content"]
+    blocks = [{"type": "text", "text": blocks}] if isinstance(blocks, str) else list(blocks)
+    blocks[-1] = {**blocks[-1], "cache_control": {"type": "ephemeral"}}
+    return [*messages[:-1], {**last, "content": blocks}]
+
+
 def tools(task: Task, clusters: list[str] | None = None) -> list[dict]:
     """The worker's tools; ``clusters``: the keys a clustered task's `found` files under (f1…, other)."""
     where = ({"cluster": {"type": "string", "enum": list(clusters),
@@ -847,7 +859,7 @@ class Job:
                     self.summary = self.summary or "stopped at the time limit"
                     break
                 t0 = time.monotonic()
-                resp = self.create(client, system, tool_defs, messages)
+                resp = self.create(client, system, tool_defs, cached(messages))
                 self.record(resp, time.monotonic() - t0)
                 if resp.stop_reason == "refusal":
                     raise RuntimeError("the model declined this search")

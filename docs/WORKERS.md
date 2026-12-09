@@ -356,6 +356,15 @@ task, and the answer comes back through a tool (`outline` or `find`).
   given (`--annotate`). The key is the host's ([`keys.py`](../src/adhocdocs/keys.py):
   the launcher's saved key, else `ANTHROPIC_API_KEY`), the one OpenCode's
   gateway uses; it never reaches the container.
+- **Prompt caching.** Each turn resends the whole conversation: the
+  tools, the instructions and every earlier search's results. The loop
+  marks the end of each request for the prompt cache (`worker.cached`), so
+  a turn reads everything before it from the cache, at a tenth of the
+  price, and pays in full only for its new results. Only the request's
+  copy is marked: the mark moves to the new end each turn. On a check on
+  the demo matter, round 1 cost $0.085 with the cache against $0.265
+  without: 56k of its 80k input tokens came from the cache, and 12 were
+  billed in full.
 - **Its own tools, nothing else.** A worker has no shell and no files: it
   has four tools that are functions in its own process.
   - `search(query)`: the matter's hybrid search, by words and meaning
