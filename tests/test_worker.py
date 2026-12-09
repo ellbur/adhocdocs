@@ -600,10 +600,10 @@ def test_an_issue_gets_suggestions_the_user_takes_or_leaves(m, monkeypatch, caps
         ids = {line.split(" ", 1)[1].split(" ", 1)[1].split(" (")[0].split(" —")[0]: line.split(" ")[0]
                for line in prompt.splitlines() if line[:1] == "i" and line[1:2].isdigit()}
         return [call("suggest", 1, note="", suggestions=[
-            {"item": ids["Tom Kettering"], "why": "signed for it, he says not"},
-            {"item": ids["Tom Kettering"], "why": "twice"},                    # once is enough
-            {"item": "i99", "why": "made up"},                                  # not listed: dropped
-            {"item": ids["Tom Kettering emailed Dana Okafor"], "why": "the Dock 4 check"}])]
+            {"item": ids["Tom Kettering emailed Dana Okafor"], "tier": "related", "why": "the Dock 4 check"},
+            {"item": ids["Tom Kettering"], "tier": "central", "why": "signed for it, he says not"},
+            {"item": ids["Tom Kettering"], "tier": "central", "why": "twice"},            # once is enough
+            {"item": "i99", "tier": "central", "why": "made up"}])]                       # not listed: dropped
     script = Script([answer])
     script.beta = NS(messages=script)
     monkeypatch.setattr(anthropic, "Anthropic", script)
@@ -614,7 +614,9 @@ def test_an_issue_gets_suggestions_the_user_takes_or_leaves(m, monkeypatch, caps
     assert "Turned Down" not in p                                    # turned down: not offered again
     assert "Dana Okafor (person) —" not in p.split("Not filed under it")[1].split("emailed")[0]
     assert script.requests[0]["model"] == suggest.MODEL and script.requests[0]["fallbacks"] == "default"
-    assert [s["key"] for s in out["suggestions"]] == [f"entity:{tom}", f"link:{ln}"]
+    # central first, whatever order the agent gave them in
+    assert [(s["key"], s["tier"]) for s in out["suggestions"]] == [(f"entity:{tom}", "central"), (f"link:{ln}", "related")]
+    assert script.requests[0]["tools"][0]["input_schema"]["properties"]["suggestions"]["items"]["properties"]["tier"]["enum"] == ["central", "related"]
     assert out["suggestions"][0]["item"] == {"entity": tom} and out["suggestions"][0]["why"] == "signed for it, he says not"
     kept = json.loads(suggest.path(m, "delivery").read_text(encoding="utf-8"))
     assert kept["facet"] == "delivery" and len(kept["suggestions"]) == 2 and kept["cost_usd"] > 0

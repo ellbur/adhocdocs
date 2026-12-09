@@ -3859,6 +3859,7 @@ class SuggestPane {
   constructor(id, facet) {
     this.id = id; this.kind = "suggest"; this.facet = facet; this.link = null; this.selected = []; this.cursor = -1;
     this.data = null; this.job = null; this.key = null; this.text = ""; this.error = "";
+    this.more = false;            // the related suggestions shown, not folded
     this.root = el("section", { class: "pane", "data-pane": id });
     this.head = el("div", { class: "pane-head" });
     this.body = el("div", { class: "pane-body suggest" });
@@ -3868,7 +3869,7 @@ class SuggestPane {
   title() { return "File under " + this.facet; }
   state() {
     return { id: this.id, kind: "suggest", facet: this.facet, selection: [], busy: !!this.job,
-             suggestions: this.rows().map((r) => ({ item: r.item, label: r.label, why: r.why, filed: this.filed(r) })) };
+             suggestions: this.rows().map((r) => ({ item: r.item, label: r.label, why: r.why, tier: r.tier, filed: this.filed(r) })) };
   }
   spec() { return { kind: "suggest", id: this.id, facet: this.facet }; }
   items() { return []; }
@@ -3917,16 +3918,19 @@ class SuggestPane {
   }
   render() {
     const f = (adhoc.annotations.facets || []).find((x) => x.facet === this.facet);
-    const rows = this.rows().filter((r) => this.exists(r)), open = rows.filter((r) => !this.filed(r));
+    const rows = this.rows().filter((r) => this.exists(r));
+    // what the issue turns on, shown; what only bears on it, folded below
+    const central = rows.filter((r) => r.tier !== "related"), related = rows.filter((r) => r.tier === "related");
+    const open = central.filter((r) => !this.filed(r));
     const busy = !!this.job;
     // drawn again only if something shown changed: a redraw under the pointer can swallow a click
-    const sig = JSON.stringify([f?.description, rows.map((r) => [r.key, this.filed(r)]), busy, this.text, this.error, this.data?.at, this.data?.note]);
+    const sig = JSON.stringify([f?.description, rows.map((r) => [r.key, this.filed(r)]), busy, this.text, this.error, this.data?.at, this.data?.note, this.more]);
     if (sig === this.sig) return;
     this.sig = sig;
     this.head.replaceChildren(el("span", { class: "pane-title" }, "What to file under “" + this.facet + "”"),
       el("span", { class: "status" }, f?.description || ""),
       el("span", { class: "grow" }),
-      ...(open.length && !busy ? [el("button", { class: "primary", title: "File every suggestion still shown", onclick: () => this.file(open) }, `File all ${open.length}`)] : []),
+      ...(open.length && !busy ? [el("button", { class: "primary", title: "File every central suggestion not filed yet (not the related ones)", onclick: () => this.file(open) }, `File all ${open.length} central`)] : []),
       busy ? el("button", { onclick: () => this.key && post({ type: "worker-stop", pane: this.id, key: this.key }) }, "Stop")
            : el("button", { title: "Ask again: what you turned down isn't suggested", onclick: () => this.start() }, this.data?.suggestions ? "Suggest again" : "Suggest"));
     const kids = [];
@@ -3936,7 +3940,7 @@ class SuggestPane {
     if (this.data?.note) kids.push(el("p", { class: "sg-note" }, this.data.note));
     if (this.data?.suggestions && !rows.length && !busy) kids.push(el("p", { class: "empty" }, "Nothing more to suggest."));
     const KIND = { entity: "name", link: "link", note: "note", tag: "tag", bundle: "bundle" };
-    kids.push(el("ul", { class: "rows sg-rows" }, ...rows.map((r) => {
+    const row = (r) => {
       const done = this.filed(r);
       return el("li", { class: "row sg" + (done ? " filed" : "") },
         el("span", { class: "sg-kind" }, KIND[r.kind] || r.kind),
@@ -3947,7 +3951,17 @@ class SuggestPane {
           ? [el("span", { class: "sg-done" }, "filed ✓"), el("button", { title: "Take it off the issue", onclick: () => this.unfile(r) }, "Undo")]
           : [el("button", { class: "primary", onclick: () => this.file([r]) }, "File it"),
              el("button", { title: "Not under this issue: it won't be suggested again", onclick: () => this.skip(r) }, "Not this")])));
-    })));
+    };
+    if (central.length) kids.push(el("h3", { class: "sg-h", title: "What the agent says the issue turns on" }, `Central · ${central.length}`),
+      el("ul", { class: "rows sg-rows" }, ...central.map(row)));
+    else if (related.length) kids.push(el("p", { class: "sg-note" }, "Nothing the issue turns on, the agent says: only things that bear on it."));
+    if (related.length) {
+      const filedHere = related.filter((r) => this.filed(r)).length;
+      kids.push(el("button", { class: "sg-more", "aria-expanded": String(this.more), onclick: () => { this.more = !this.more; this.render(); } },
+        (this.more ? "▾ " : "▸ ") + `Related · ${related.length}`, el("span", { class: "hint" },
+          " — bears on the issue, but it doesn't turn on these" + (filedHere ? ` · ${filedHere} filed` : ""))));
+      if (this.more) kids.push(el("ul", { class: "rows sg-rows related" }, ...related.map(row)));
+    }
     if (this.data?.at) kids.push(el("p", { class: "hint" }, `Suggested by an agent${this.data.looked_at ? `, from ${plural(this.data.looked_at, "thing")} not filed yet` : ""}, ${shortDate(this.data.at)}. Its reasons are its own words. Filing is yours.`));
     this.body.replaceChildren(...kids);
   }
