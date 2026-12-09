@@ -387,6 +387,7 @@ STEPS_DOC = """Steps: each a table with one of these keys.
     hover = TARGET                the pointer there, then a pause while a hover card comes up (wait = seconds)
     wheel = 3                     scroll at the pointer, notches (negative: up)
     pause = 0.5                   seconds (sleep = … is the same)
+    until = TARGET                wait until it is on screen (limit = seconds, 180 by default): an agent's answer
     prompt = "text"               (scenarios) typed at Claude's prompt, then Enter; waits for Claude's answer
     shot = "name"                 (scenarios) a still picture now
 
@@ -417,7 +418,7 @@ class Steps:
 
     def run(self, step: dict):
         kinds = [k for k in step if k in ("view", "sh", "key", "type", "click", "hover", "move", "wheel",
-                                          "select", "pause", "sleep", "prompt", "shot")]
+                                          "select", "pause", "sleep", "prompt", "shot", "until")]
         if len(kinds) != 1:
             raise Failed(f"a step has one of the step keys: {step}")
         kind = kinds[0]
@@ -454,6 +455,19 @@ class Steps:
             self.pointer.wheel(int(arg))
         elif kind in ("pause", "sleep"):
             time.sleep(float(arg))
+        elif kind == "until":
+            limit = float((arg.pop("limit", None) if isinstance(arg, dict) else None) or step.get("limit", 180))
+            t = time.time()
+            while True:
+                try:
+                    self.where(arg)
+                    break
+                except Failed:
+                    if time.time() - t > limit:
+                        raise Failed(f"{json.dumps(arg)} didn't appear within {limit:.0f} s")
+                    if not self.v.alive():
+                        raise Failed("the viewer exited while waiting")
+                    time.sleep(0.5)
         elif kind == "prompt":
             if not self.session:
                 raise Failed("prompt steps are for scenarios (scenario.py)")
@@ -462,5 +476,5 @@ class Steps:
             if not self.on_shot:
                 raise Failed("shot steps are for scenarios (scenario.py)")
             self.on_shot(arg, step)
-        if kind not in ("pause", "sleep", "prompt", "shot"):
+        if kind not in ("pause", "sleep", "prompt", "shot", "until"):
             self.v.screen.settle(least=0.2, quiet=0.3, limit=5)

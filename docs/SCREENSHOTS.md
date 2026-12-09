@@ -79,6 +79,7 @@ steps = [
 | `select = TARGET` | a drag across it, selecting its text (a `text` target selects just that text) |
 | `wheel = 3` | scrolling at the pointer, in notches (negative: up) |
 | `pause = 0.5` | a pause |
+| `until = TARGET` | waits until it is on screen (`limit = 60` beside it or in it: seconds, 180 by default), for an agent's answer |
 | `prompt = "…"` | (scenarios) typed at Claude's prompt, then Enter; waits for the answer |
 | `shot = "name"` | (scenarios) a still, now (`caption = "…"` beside it) |
 
@@ -250,6 +251,44 @@ The video of a replay isn't the same byte for byte from run to run
 (encoder timing, Claude Code's own "Worked for 6s"), but what happens in
 it, and when, is.
 
+### The viewer's own agents
+
+Some of what the viewer does is an agent's work, not Claude Code's: an
+outline, a question asked of a document, "does anything say otherwise?"
+and Dig deeper, the suggestions of what to file under an issue
+([WORKERS.md](WORKERS.md)). Those agents call the Claude API themselves,
+from the host. In a scenario they call a server of their own instead
+(`fakeapi.Agents`, through the viewer's `ANTHROPIC_BASE_URL`), which
+answers from the recording's `"agents"`, beside `"turns"`:
+
+```json
+"agents": [{"key": "…", "task": "the system prompt's first words",
+            "intro": "the start of what it was asked",
+            "turns": [{"results": [], "response": {"content": […], "stop_reason": "tool_use"}}, …]}]
+```
+
+Several run at once (a check and an outline, say), so a request is matched
+to its conversation by what starts it (its system prompt's first words and
+its first message, the passage or question with the document), and to a
+turn by how many answers it already holds. Each of an agent's turns takes
+`agent_think` seconds (`[pace]`, 1 by default), so its progress shows. Its
+tools (searching the matter, reading a document) really run, and what they
+return is checked against the recording, as Claude Code's are: a
+difference, or a request the recording doesn't have, makes the scenario
+stale.
+
+An agent's side isn't written by hand: it is recorded from the API, with
+a key at hand (the launcher's saved one, or `ANTHROPIC_API_KEY`):
+
+```sh
+uv run python tools/screenshots/scenario.py replay NAME --record-agents
+```
+
+replays Claude Code's side as usual, sends the agents' requests on to the
+Claude API, and writes their answers into the recording when the run is
+good. A scenario only about agents has no `"turns"` at all
+(`dig-deeper`, `read-a-document`).
+
 ## Writing a recording
 
 CI only replays: nothing there talks to Anthropic or holds a credential.
@@ -281,7 +320,8 @@ this repository, by its Claude, and checked by running them:
 3. **Run it** with what the tools print:
    `scenario.py replay NAME --direct --accept` replays it here, runs every
    tool call for real, and writes what each printed into the recording
-   (`results`): from then on, what it must print.
+   (`results`): from then on, what it must print. If the viewer's agents
+   take part, record their side next (`--record-agents`, above).
 4. **Look** at the video and the stills, and at what the tools printed;
    change the steps or Claude's side, and run it again.
 5. **Commit.** The Screenshots workflow replays it in the session

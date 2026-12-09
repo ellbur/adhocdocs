@@ -1,0 +1,77 @@
+# Filing under an issue, with an agent's suggestions (docs/WORKERS.md, docs/GRAPH.md):
+# Claude has recorded the dispute's issues, people and things (off camera); the
+# user picks an issue and asks what to file under it. An agent suggests, in two
+# tiers: what the issue turns on, shown, and what only bears on it, folded.
+# Filing is the user's: File it, or Not this.
+caption = "What to file under an issue: an agent suggests what the issue turns on, and what only bears on it; you file what you agree with."
+
+[screen]
+size = [1600, 1000]
+chat = 0.30
+
+[pace]
+think = 1.2
+cps = 180
+typing_ms = 45
+agent_think = 2.5      # one request, reading everything that could be filed
+
+[[setup]]
+prompt = "Set up the main issues in this dispute, and record the key people and things and how they connect."
+
+# the viewer picks up what Claude recorded
+[[step]]
+until = { selector = "#facet-btn", limit = 30 }
+
+[[step]]
+pause = 1.5
+
+# the issue to work on: notice under the supply agreement
+[[step]]
+click = { selector = "#facet-btn" }
+
+[[step]]
+pause = 0.8
+
+[[step]]
+click = { text = "notice", selector = "#menu button" }
+
+[[step]]
+pause = 1.0
+
+[[step]]
+click = { selector = "#facet-btn" }
+
+[[step]]
+pause = 0.8
+
+[[step]]
+click = { text = "Suggest what to file", selector = "#menu button" }
+
+[[step]]
+until = { selector = "li.row.sg" }
+
+[[step]]
+pause = 1.5
+
+[[step]]
+shot = "suggested"
+caption = "The suggestions for \"notice\": what the issue turns on first, each with the agent's reason."
+
+[[step]]
+click = { selector = "li.row.sg .acts button.primary" }
+
+[[step]]
+pause = 1.0
+
+[[step]]
+click = { selector = ".sg-more", scroll = true }
+
+[[step]]
+pause = 1.5
+
+[[step]]
+shot = "related"
+caption = "One filed, and the related ones unfolded: they bear on the issue, but it doesn't turn on them."
+
+[[step]]
+pause = 1.5

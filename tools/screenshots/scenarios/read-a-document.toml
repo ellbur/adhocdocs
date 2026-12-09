@@ -1,0 +1,68 @@
+# A long document, read by an agent for the reader (docs/WORKERS.md): its
+# outline, to jump to its parts, and a question asked of it in plain English,
+# answered with highlights. The 142-page Federal Rules of Civil Procedure.
+# Claude Code isn't asked anything: the agents are the viewer's own (their
+# answers are in the recording's "agents").
+caption = "A long document read for you: an agent's outline to jump around it, and a question asked of it in plain English."
+
+[screen]
+size = [1600, 1000]
+chat = 0.26
+
+[pace]
+think = 1.2
+cps = 180
+typing_ms = 45
+agent_think = 2.0      # the whole document is one request: a beat, as the model reads
+
+# Off camera: the user has the rules open.
+[[setup]]
+view = ["open", "{doc:public/uscourts-federal-rules-of-civil-procedure.pdf}", "--new-pane"]
+
+[[step]]
+pause = 1.2
+
+[[step]]
+click = { selector = ".outline-offer" }
+
+[[step]]
+until = { selector = ".outline-row" }
+
+[[step]]
+pause = 1.2
+
+[[step]]
+shot = "outline"
+caption = "The agent's outline of the 142 pages, in the side panel."
+
+[[step]]
+click = { selector = ".outline-row", text = "Rule 5. Serving and Filing Pleadings" }
+
+[[step]]
+pause = 2.0
+
+[[step]]
+shot = "jumped"
+caption = "A click on Rule 5 in the outline goes there; the outline marks where you are as you read."
+
+[[step]]
+click = { selector = ".docask" }
+
+[[step]]
+type = "How long do I have to answer a complaint?"
+
+[[step]]
+key = "Return"
+
+[[step]]
+until = { selector = ".ann.asked:not(.busy)" }
+
+[[step]]
+pause = 2.0
+
+[[step]]
+shot = "answered"
+caption = "A question in plain English: the passages that answer it, highlighted and labelled, the best first."
+
+[[step]]
+pause = 1.5
