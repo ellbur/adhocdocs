@@ -548,7 +548,8 @@ impl Handler {
                               "duplicates": m.duplicates(&doc), "related": related(&m, &doc),
                               "page_labels": labels, "bates": bates_for(&m.root, &doc),
                               "dated": crate::chrono::strip(&m, &doc),
-                              "exhibits": exhibits_for(&m.root, &doc)});
+                              "exhibits": exhibits_for(&m.root, &doc),
+                              "checks": checks_for(&m.root, &doc)});
             (doc, content, info, kind, name)
         };
         let mut info = info;
@@ -742,6 +743,33 @@ impl Handler {
 
 /// Where a document was produced: its records from every production in the
 /// workspace (Bates range and the map from Bates pages to physical pages).
+/// The passages of a document an agent checked (worker.py: Otherwise; workspace/checks/*.json), oldest
+/// first: each with what it found, checked field by field (the workspace is Claude's to write too).
+pub fn checks_for(root: &std::path::Path, doc: &str) -> Vec<Value> {
+    let Ok(dir) = std::fs::read_dir(root.join("workspace/checks")) else { return vec![] };
+    let s = |v: &Value, n: usize| v.as_str().map(|x| x.chars().take(n).collect::<String>());
+    let loc = |v: &Value| -> Option<Value> {
+        let d = v["doc"].as_str().filter(|d| d.starts_with("sha256:") && d.len() == 71)?;
+        let c = v["select"]["char"].as_array().and_then(|c| Some((c.first()?.as_u64()?, c.get(1)?.as_u64()?)));
+        Some(json!({"doc": d, "layer": v["layer"].as_str().filter(|l| l.starts_with("sha256:")),
+                    "select": c.map(|(a, b)| json!({"char": [a, b.max(a)]}))}))
+    };
+    let mut out: Vec<Value> = dir.flatten().filter(|e| e.path().extension().is_some_and(|x| x == "json")).filter_map(|e| {
+        let v: Value = serde_json::from_str(&std::fs::read_to_string(e.path()).ok()?).ok()?;
+        if v["doc"] != doc { return None; }
+        let finds: Vec<Value> = v["finds"].as_array().into_iter().flatten().filter_map(|f| {
+            let stance = f["stance"].as_str().filter(|x| ["disagrees", "agrees", "adds"].contains(x))?;
+            Some(json!({"stance": stance, "how": s(&f["how"], 300), "title": s(&f["title"], 200), "date": s(&f["date"], 10),
+                        "quotes_it": f["quotes_it"] == true, "loc": loc(&f["loc"])?}))
+        }).take(50).collect();
+        Some(json!({"check": s(&v["check"], 60), "select": v["select"], "layer": s(&v["layer"], 71), "state": s(&v["state"], 20),
+                    "passage": s(&v["passage"], 1000), "summary": s(&v["summary"], 1000), "at": s(&v["at"], 30),
+                    "model": s(&v["model"], 40), "finds": finds}))
+    }).collect();
+    out.sort_by(|a, b| a["at"].as_str().cmp(&b["at"].as_str()));
+    out
+}
+
 /// A layer's outline, if an agent made one (src/adhocdocs/docread.py: workspace/outlines/TEXT.json, kept by
 /// the text, so copies share it): its entries and who made it when. Null if there is none.
 pub fn kept_outline(root: &std::path::Path, text: &str) -> Value {
@@ -898,6 +926,28 @@ mod tests {
         assert_eq!(o["entries"], serde_json::json!([{"level": 3, "title": "Rule 1", "own": true, "start": 10, "end": 10, "page": 2}]));
         assert_eq!(o["model"], "m");
         assert!(super::kept_outline(&dir, "sha256:../../etc").is_null());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_documents_checks_are_read_and_checked() {
+        let dir = std::env::temp_dir().join(format!("adhoc-checks-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("workspace/checks")).unwrap();
+        let doc = format!("sha256:{}", "cd".repeat(32));
+        let other = format!("sha256:{}", "ef".repeat(32));
+        let w = |name: &str, v: serde_json::Value| std::fs::write(dir.join("workspace/checks").join(name), v.to_string()).unwrap();
+        w("c_2.json", serde_json::json!({"check": "c_2", "doc": doc, "at": "2026-12-02", "passage": "p", "summary": "s",
+            "select": {"char": [1, 5]}, "finds": [
+                {"stance": "disagrees", "how": "h", "title": "t", "loc": {"doc": other, "select": {"char": [3, 9]}}},
+                {"stance": "agrees", "how": "no place"},
+                {"stance": "<script>", "how": "h", "loc": {"doc": other}}]}));
+        w("c_1.json", serde_json::json!({"check": "c_1", "doc": doc, "at": "2026-12-01", "finds": []}));
+        w("c_3.json", serde_json::json!({"check": "c_3", "doc": other, "at": "2026-12-03", "finds": []}));
+        let cs = super::checks_for(&dir, &doc);
+        assert_eq!(cs.iter().map(|c| c["check"].as_str().unwrap()).collect::<Vec<_>>(), ["c_1", "c_2"]);
+        let fs = cs[1]["finds"].as_array().unwrap();
+        assert_eq!(fs.len(), 1);
+        assert_eq!(fs[0]["loc"], serde_json::json!({"doc": other, "layer": null, "select": {"char": [3, 9]}}));
         std::fs::remove_dir_all(&dir).ok();
     }
 

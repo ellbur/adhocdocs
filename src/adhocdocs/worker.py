@@ -59,11 +59,10 @@ from dataclasses import dataclass, field
 
 from . import explore as ex
 from . import keys, privscreen
-from .usage import PRICES
+from .usage import cost as price
 from .matter import Matter
 
 MODEL = "claude-haiku-5-5"
-PRICE = PRICES[MODEL]           # $ per million tokens (usage.py)
 BY = "worker:haiku"
 
 
@@ -231,6 +230,38 @@ it in your own words, without quoting: the passages you recorded are shown \
 beside it. If the documents say little, say that.
 """
 
+OTHERWISE_SYSTEM = """\
+You check one passage in a legal matter's documents for a lawyer, who has \
+selected it and asked: does anything say otherwise? """ + ALONE + """
+What they want is the other documents that bear on whether what the passage \
+says is so: those that contradict it or tell it differently (another date, \
+amount, person, order of events, or account of who knew what), those that \
+confirm it on their own, and those that add something that changes how it \
+reads. Disagreement matters most: look hardest for it.
+
+How to work:
+1. Work out what the passage claims that could be checked: who, what, when, \
+how much. The words around it and the document it is in are below.
+2. Search from several sides: the people, the things (order numbers, items, \
+places), the dates, and the words someone telling it differently would use. \
+""" + SYNTAX + """ A document that only quotes the passage (a reply with it \
+below) doesn't confirm it: `quotes_it` marks those. Look for independent ones. \
+Use most of your searches (at least five, each from a different side) before \
+you finish, and read the documents most likely to tell it differently: \
+records made at the time (logs, receipts, delivery records, reports) and \
+later accounts (memos, letters, testimony).
+3. `read` a document before you record it: snippets mislead. Record with \
+`found` each one that bears on the passage: `stance` disagrees, agrees or \
+adds; `how`, what it says, in your own words, at most about 20 ("the log has \
+the pallet arriving at 14:52, not the morning"); and `where`, the first words \
+of the part of it that shows this, exactly as written (five to ten).
+4. Call `done` with the answer: one or two sentences, in your own words \
+without quoting, on whether anything says otherwise and what. Say how far \
+you looked and what you didn't find. Name documents by what they are ("the \
+receiving report of 24 Feb"), never by their ids. Where the documents only \
+suggest, say "appears". Don't decide who is right: set out what each side says.
+"""
+
 
 @dataclass(frozen=True)
 class Task:
@@ -255,6 +286,8 @@ TASKS = {
                  "a document from around the date", "what it says happened then", headers=True, clustered=True),
     "lookup": Task(LOOKUP_SYSTEM, "Find who or what it is.", "the name",
                    "a document that shows who or what it is", "what it shows", headers=True, lookup=True),
+    "otherwise": Task(OTHERWISE_SYSTEM, "Find what says otherwise, and what agrees.", "the passage",
+                      "a document that bears on the passage", "what it says", headers=True, lookup=True),
 }
 
 
@@ -379,6 +412,7 @@ class Job:
         self.searches: list[str] = []
         self.reads = 0
         self.usage = {"input": 0, "output": 0, "cache_read": 0, "cache_write": 0}
+        self.spent = 0.0                           # $, each request priced on its own (usage.cost)
         self.summary = None
         self.started = time.monotonic()
         self.stop = False
@@ -756,7 +790,7 @@ class Job:
     # -- the loop --------------------------------------------------------------------------------
 
     def cost(self) -> float:
-        return sum(self.usage[k] * PRICE[k] for k in self.usage) / 1e6
+        return self.spent
 
     def record(self, resp, took):
         u = resp.usage
@@ -765,6 +799,7 @@ class Job:
              "cache_write": getattr(u, "cache_creation_input_tokens", 0) or 0}
         for k, v in n.items():
             self.usage[k] += v
+        self.spent += price(self.model, n) or 0.0
         try:
             from .audit import AuditLog, audit_dir
             AuditLog(audit_dir(self.m)).append(source="worker", kind="model-request", model=self.model,
@@ -783,7 +818,7 @@ class Job:
         emit(type="start", room=self.room, title=self.title, model=self.model)
         client = anthropic.Anthropic(api_key=key, max_retries=2, timeout=60)
         messages = [{"role": "user", "content": intro + "\n\n" + self.spec.ask}]
-        system, tool_defs = self.spec.system, tools(self.spec, [*self.focus, "other"])
+        system, tool_defs = self.spec.system, self.tool_defs()
         state = "done"
         try:
             for turn in range(self.limits.turns):
@@ -793,8 +828,7 @@ class Job:
                     self.summary = self.summary or "stopped at the time limit"
                     break
                 t0 = time.monotonic()
-                resp = client.messages.create(model=self.model, max_tokens=4000, system=system, tools=tool_defs,
-                                              output_config={"effort": "low"}, messages=messages)
+                resp = self.create(client, system, tool_defs, messages)
                 self.record(resp, time.monotonic() - t0)
                 if resp.stop_reason == "refusal":
                     raise RuntimeError("the model declined this search")
@@ -829,6 +863,14 @@ class Job:
         emit(type="done", state=state, found=len(self.finds), before=self.before, searches=len(self.searches), reads=self.reads,
              summary=self.summary, cost_usd=w["cost_usd"], tokens=self.usage)
         return w
+
+    def tool_defs(self) -> list[dict]:
+        return tools(self.spec, [*self.focus, "other"])
+
+    def create(self, client, system, tool_defs, messages):
+        """One request: Haiku, effort low."""
+        return client.messages.create(model=self.model, max_tokens=4000, system=system, tools=tool_defs,
+                                      output_config={"effort": "low"}, messages=messages)
 
     def begin(self, intro: str) -> str:
         """The room records the job as running; ``intro`` gains what an earlier look found."""
@@ -978,6 +1020,169 @@ class Lookup(Job):
             except annotations.Refused as x:
                 state, self.summary = "failed", f"couldn't record it: {x}"
         return {"state": state, "written": written, "summary": self.summary, "cost_usd": round(self.cost(), 5)}
+
+
+SONNET = "claude-sonnet-5-5"
+CHECKS = "checks"                # in the workspace: one file per passage checked
+
+
+@dataclass
+class Otherwise(Lookup):
+    """A passage checked: does anything say otherwise? (#135) The user selects a passage and asks;
+    Claude Sonnet searches the matter for the documents that contradict it, confirm it on their own,
+    or add to it, and records each with its stance and the place in it that shows this. What it
+    found is kept in ``workspace/checks/ID.json``, where the viewer shows it beside the document,
+    and Claude can read it."""
+    layer: str | None = None
+    chars: tuple = (0, 0)
+
+    def __post_init__(self):
+        Job.__post_init__(self)
+        self.limits = Limits(turns=14, searches=10, reads=10, finds=10, seconds=300, read_chars=3000)
+        self.model = SONNET
+        self.stance: dict[str, str] = {}
+        self.where: dict[str, str] = {}
+        self.quotes: dict[str, bool] = {}
+        self.check = "c_" + time.strftime("%Y%m%d%H%M%S") + "_" + __import__("secrets").token_hex(3)
+
+    def context(self) -> str:
+        st = self.m.state
+        self.doc = (self.doc or "").removeprefix("doc:")
+        content = st.documents.get(self.doc)
+        if content is None:
+            raise ValueError(f"no document {self.doc}")
+        layer = st.layer(self.layer) if self.layer else st.primary_layer(content)
+        if layer is None or layer.content != content:
+            raise ValueError("no such layer of this document")
+        why = privscreen.screen(self.m, self.doc)
+        if why:
+            raise ValueError("this document is held back for possible privilege ("
+                             + privscreen.describe(why) + "): it isn't sent to an agent")
+        self.layer, text = layer.id, self.m.objects.get_text(layer.text) or ""
+        a, b = (int(x) for x in self.chars)
+        if not (0 <= a < b <= len(text)) or b - a > 4000:
+            raise ValueError("select a passage of the document (at most about a page)")
+        self.passage = text[a:b]
+        # the document itself and its copies are what's being checked: left out of the searches
+        self.known, self.known_text = {self.doc}, {layer.text}
+        row = self.fields_row(self.doc)
+        self.title = row.get("subject") or row.get("name") or "the document"
+        self.e = {}
+        lo, hi = max(0, a - 700), min(len(text), b + 700)
+        return "\n".join([
+            f"The document: {self.title}" + (f", {str(row.get('date'))[:10]}" if row.get("date") else "")
+            + (f", from {row['from'][0]}" if row.get("from") else ""),
+            "The passage the lawyer selected:", self.passage.strip(),
+            "The words around it:", ("…" if lo else "") + text[lo:a] + "[the passage]" + text[b:hi] + ("…" if hi < len(text) else ""),
+            f"Limits: {self.limits.searches} searches, {self.limits.reads} reads, {self.limits.finds} documents found."])
+
+    def begin(self, intro: str) -> str:
+        return intro
+
+    @staticmethod
+    def _fold(t: str) -> str:
+        """Words only, lower case: a reply's "> " and line breaks, and the passage's own punctuation, aside."""
+        return " ".join(re.sub(r"\W+", " ", t).lower().split())
+
+    def search(self, query: str) -> dict:
+        out = Job.search(self, query)
+        head = self._fold(self.passage)[:80]
+        for r in out.get("results") or []:
+            d = self.docs[r["id"]]
+            if d.id not in self.quotes:
+                st = self.m.state
+                layer = st.primary_layer(st.documents[d.doc]) if d.doc in st.documents else None
+                self.quotes[d.id] = bool(head) and layer is not None and head in self._fold(self.m.objects.get_text(layer.text) or "")
+            if self.quotes[d.id]:
+                r["quotes_it"] = True
+        return out
+
+    def tool_defs(self) -> list[dict]:
+        defs = tools(self.spec)
+        for t in defs:
+            if t["name"] == "found":
+                t["description"] = ("Record a document that bears on the passage: whether it disagrees, agrees or adds, "
+                                    "what it says, and where in it.")
+                t["input_schema"] = {"type": "object", "additionalProperties": False, "required": ["id", "stance", "how", "where"],
+                                     "properties": {"id": {"type": "string", "description": "a document id from a search"},
+                                                    "stance": {"type": "string", "enum": ["disagrees", "agrees", "adds"]},
+                                                    "how": {"type": "string", "description": "what it says, in your own words, at most about 20"},
+                                                    "where": {"type": "string", "description": "the first words of the part that shows it, exactly as written"}}}
+            if t["name"] == "done":
+                t["description"] = ("Finish, with the answer: one or two sentences on whether anything says otherwise, and what, "
+                                    "in your own words; how far you looked.")
+        return defs
+
+    def create(self, client, system, tool_defs, messages):
+        """Sonnet, effort high; on a refusal the API runs the request again on its fallback."""
+        return client.beta.messages.create(model=self.model, max_tokens=16000, system=system, tools=tool_defs,
+                                           output_config={"effort": "high"}, messages=messages,
+                                           betas=["server-side-fallback-2026-07-01"], fallbacks="default")
+
+    def call(self, name: str, args: dict) -> dict:
+        if name == "found":
+            i = str(args.get("id", ""))
+            stance = str(args.get("stance", ""))
+            if stance not in ("disagrees", "agrees", "adds"):
+                return {"error": "stance is disagrees, agrees or adds"}
+            if i in self.docs and self.docs[i].doc in self.known:
+                return {"error": "that is the passage's own document"}
+            how = " ".join(str(args.get("how", "")).split())[:240]
+            out = Job.call(self, "found", {"id": i, "how": how})
+            if "error" not in out:
+                self.finds[i] = how                # longer than a map's note: it says what the document says
+                self.stance[i], self.where[i] = stance, " ".join(str(args.get("where", "")).split())[:200]
+                emit(type="progress", step="stance", id=i, stance=stance)
+            return out
+        if name == "done":
+            summary = " ".join(str(args.get("summary", "")).split())[:800]
+            if not summary:
+                return {"error": "say whether anything says otherwise"}
+            self.summary = summary
+            return {"ok": True}
+        return Job.call(self, name, args)
+
+    def place(self, i: str) -> dict:
+        """Where in a document found it shows what the agent says: its `where` words, to the end of
+        their sentence; else its first hit; else the document."""
+        from .docread import locate
+        d, st = self.docs[i], self.m.state
+        layer = st.primary_layer(st.documents[d.doc]) if d.doc in st.documents else None
+        text = self.m.objects.get_text(layer.text) if layer else ""
+        at = locate(text, 0, len(text), self.where.get(i, "")) if text and self.where.get(i) else None
+        if at:
+            end = re.search(r"[.!?](?:\s|$)|\n\s*\n", text[at[1]:at[1] + 400])
+            return {"doc": d.doc, "layer": layer.id, "select": {"char": [at[0], at[1] + (end.end() if end else 0)]}}
+        if layer and d.hits:
+            a, b = d.hits[0]
+            return {"doc": d.doc, "layer": layer.id, "select": {"char": [a, b]}}
+        return {"doc": d.doc}
+
+    def end(self, state: str) -> dict:
+        finds = []
+        for i, how in self.finds.items():
+            row = self.docs[i].row
+            finds.append({"stance": self.stance.get(i, "adds"), "how": how, "loc": self.place(i),
+                          "title": row.get("subject") or row.get("name"), "date": str(row.get("date") or "")[:10] or None,
+                          **({"quotes_it": True} if self.quotes.get(i) else {})})
+        order = {"disagrees": 0, "agrees": 1, "adds": 2}
+        finds.sort(key=lambda f: order[f["stance"]])
+        rec = {"check": self.check, "doc": self.doc, "layer": self.layer, "select": {"char": list(self.chars)},
+               "passage": self.passage[:1000], "title": self.title, "state": state, "summary": self.summary,
+               "finds": finds, "searched": self.searches, "model": self.model, "requested_by": self.user,
+               "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "cost_usd": round(self.cost(), 5)}
+        p = self.m.workspace / CHECKS / f"{self.check}.json"
+        p.parent.mkdir(parents=True, exist_ok=True)
+        tmp = p.with_suffix(".tmp")
+        tmp.write_text(json.dumps(rec, ensure_ascii=False), encoding="utf-8")
+        tmp.replace(p)
+        emit(type="check", **rec)
+        return {"state": state, "summary": self.summary, "cost_usd": rec["cost_usd"], "check": self.check}
+
+
+def otherwise(m: Matter, doc: str, chars, layer: str | None = None, user: str = "user") -> dict:
+    job = Otherwise(m, "", doc, task="otherwise", doc=doc, layer=layer, chars=tuple(chars), user=user)
+    return _running(job)
 
 
 def lookup(m: Matter, entity: str, doc: str | None = None, user: str = "user") -> dict:

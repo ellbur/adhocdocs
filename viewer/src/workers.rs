@@ -70,6 +70,9 @@ impl Workers {
         if req["task"] == "outline" || req["task"] == "find" {
             return self.reading(cmd, root, req, proxy);
         }
+        if req["task"] == "otherwise" {
+            return self.otherwise(cmd, root, req, proxy);
+        }
         let (Some(pane), Some(task), Some(map), Some(room)) = (arg(req, "pane"), arg(req, "task"), arg(req, "map"), arg(req, "room"))
         else { return json!({"error": "a worker needs a pane, task, map and room"}) };
         if !TASKS.contains(&task.as_str()) {
@@ -142,6 +145,29 @@ impl Workers {
             format!("@doc/{}/outline", doc)
         };
         self.enqueue(Waiting { key, pane, cmd: cmd.map(String::from), args, proxy })
+    }
+
+    /// A passage checked: does anything say otherwise? (worker.py: Otherwise) `req` {pane, doc, layer,
+    /// start, end, user}. Keyed "@check/DOC/START-END": one at a time for a passage.
+    fn otherwise(&self, cmd: Option<&str>, root: &Path, req: &Value, proxy: EventLoopProxy<UserEvent>) -> Value {
+        let hash = |s: &str| s.strip_prefix("sha256:").is_some_and(|h| h.len() == 64 && h.chars().all(|c| c.is_ascii_hexdigit()));
+        let (Some(pane), Some(doc)) = (arg(req, "pane"), arg(req, "doc").map(|d| d.trim_start_matches("doc:").to_string()).filter(|d| hash(d)))
+        else { return json!({"error": "checking a passage needs a pane and a document"}) };
+        let (Some(a), Some(b)) = (req["start"].as_u64(), req["end"].as_u64()) else { return json!({"error": "select a passage to check"}) };
+        if a >= b || b - a > 4000 {
+            return json!({"error": "select a passage of at most about a page to check"});
+        }
+        let mut args: Vec<String> = vec!["--matter".into(), root.to_string_lossy().into(), "worker".into(), "otherwise".into(),
+                                         "--doc".into(), doc.clone(), "--chars".into(), format!("{},{}", a, b)];
+        if let Some(l) = arg(req, "layer").filter(|l| hash(l)) {
+            args.extend(["--layer".into(), l]);
+        }
+        if let Some(u) = arg(req, "user").filter(|u| !u.contains(char::is_whitespace)) {
+            let mut id = u.as_str();
+            while let Some(rest) = id.strip_prefix("user:") { id = rest; }
+            args.extend(["--user".into(), format!("user:{}", id)]);
+        }
+        self.enqueue(Waiting { key: format!("@check/{}/{}-{}", doc, a, b), pane, cmd: cmd.map(String::from), args, proxy })
     }
 
     /// Start a job, queue it, or say it's at work already.

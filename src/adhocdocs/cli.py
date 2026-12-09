@@ -208,7 +208,8 @@ def adhoc(argv=None):
                                       "or (lookup --entity E) who or what an entity is, for its card; "
                                       "or (outline, find --doc D) a document's outline, or passages in it "
                                       "that answer a question in plain English")
-    s.add_argument("task", choices=["mentions", "related", "bears", "near", "lookup", "outline", "find"])
+    s.add_argument("task", choices=["mentions", "related", "bears", "near", "lookup", "outline", "find", "otherwise"])
+    s.add_argument("--chars", help="otherwise: the passage checked, START,END in the layer's text")
     s.add_argument("map", nargs="?")
     s.add_argument("room", nargs="?")
     s.add_argument("--entity", help="lookup: the entity (e_…)")
@@ -455,6 +456,10 @@ def adhoc(argv=None):
             if not a.doc or (a.task == "find" and not a.query):
                 raise SystemExit("adhoc worker outline --doc D | find --doc D --query Q")
             docread.run(m, a.task, a.doc, a.layer, a.query, a.again)
+        elif a.task == "otherwise":
+            if not (a.doc and a.chars):
+                raise SystemExit("adhoc worker otherwise --doc D --chars START,END [--layer L]")
+            worker.otherwise(m, a.doc, [int(x) for x in a.chars.split(",")], a.layer, a.user)
         elif a.task == "lookup":
             if not a.entity:
                 raise SystemExit("adhoc worker lookup --entity E [--doc D]")

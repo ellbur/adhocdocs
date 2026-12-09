@@ -868,3 +868,20 @@ a.gn.busy::after, a.gsc.busy::after { content: ""; position: absolute; top: 3px;
 .pane-side .outline-row.lv2 { padding-left: 16px; }
 .pane-side .outline-row.lv3 { padding-left: 28px; color: var(--muted); }
 .pane-side .outline-row.theirs .ot { font-style: italic; }
+
+/* a passage checked (#135): does anything say otherwise? */
+#status .status-act { color: var(--accent); cursor: pointer; }
+#status .status-act:hover { text-decoration: underline; }
+.pane-side .ann.check { cursor: default; }
+.pane-side .ann.check:hover { border-color: var(--line); }
+.pane-side .check-passage { font-style: italic; cursor: pointer; margin-bottom: 4px; }
+.pane-side .check-passage:hover { color: var(--accent); }
+.pane-side .check-sum { margin: 2px 0 6px; }
+.pane-side .check-h { font-size: 10.5px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; margin: 6px 0 3px; color: var(--muted); }
+.pane-side .check-h.disagrees { color: var(--bad); }
+.pane-side .check-find { border-left: 3px solid var(--line); padding: 2px 0 2px 6px; margin: 0 0 4px; cursor: pointer; }
+.pane-side .check-find.disagrees { border-left-color: var(--bad); }
+.pane-side .check-find.agrees { border-left-color: var(--ent); }
+.pane-side .check-find:hover { background: var(--hover); }
+.pane-side .ann.check.failed { animation: none; background: var(--pane); }
+.pane-side .check-stop { color: var(--accent); cursor: pointer; }
