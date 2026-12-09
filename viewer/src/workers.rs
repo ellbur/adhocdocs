@@ -70,6 +70,9 @@ impl Workers {
         if req["task"] == "outline" || req["task"] == "find" {
             return self.reading(cmd, root, req, proxy);
         }
+        if req["task"] == "suggest" {
+            return self.suggest(cmd, root, req, proxy);
+        }
         if req["task"] == "otherwise" {
             return self.otherwise(cmd, root, req, proxy);
         }
@@ -145,6 +148,23 @@ impl Workers {
             format!("@doc/{}/outline", doc)
         };
         self.enqueue(Waiting { key, pane, cmd: cmd.map(String::from), args, proxy })
+    }
+
+    /// What to file under an issue, suggested (suggest.py). `req` {pane, facet, skip: ["entity:e_1", …]}: what
+    /// the user turned down isn't suggested again. Keyed "@issue/KEY", KEY from the issue's name (suggestions_key).
+    fn suggest(&self, cmd: Option<&str>, root: &Path, req: &Value, proxy: EventLoopProxy<UserEvent>) -> Value {
+        let (Some(pane), Some(facet)) = (arg(req, "pane"), arg(req, "facet").filter(|f| !f.chars().any(char::is_control)))
+        else { return json!({"error": "suggesting needs an issue"}) };
+        let kinds = ["entity:", "link:", "note:", "tag:", "bundle:"];
+        let skip: Vec<&str> = req["skip"].as_array().into_iter().flatten().filter_map(|x| x.as_str())
+            .filter(|x| kinds.iter().any(|k| x.starts_with(k)) && x.len() < 200 && !x.contains(',') && !x.contains(char::is_whitespace))
+            .take(500).collect();
+        let mut args: Vec<String> = vec!["--matter".into(), root.to_string_lossy().into(), "worker".into(), "suggest".into(),
+                                         format!("--facet={}", facet)];
+        if !skip.is_empty() {
+            args.push(format!("--skip={}", skip.join(",")));
+        }
+        self.enqueue(Waiting { key: format!("@issue/{}", crate::protocol::suggestions_key(&facet)), pane, cmd: cmd.map(String::from), args, proxy })
     }
 
     /// A passage checked: does anything say otherwise? (worker.py: Otherwise) `req` {pane, doc, layer,

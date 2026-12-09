@@ -208,7 +208,9 @@ def adhoc(argv=None):
                                       "or (lookup --entity E) who or what an entity is, for its card; "
                                       "or (outline, find --doc D) a document's outline, or passages in it "
                                       "that answer a question in plain English")
-    s.add_argument("task", choices=["mentions", "related", "bears", "near", "lookup", "outline", "find", "otherwise"])
+    s.add_argument("task", choices=["mentions", "related", "bears", "near", "lookup", "outline", "find", "otherwise", "suggest"])
+    s.add_argument("--facet", help="suggest: the issue to suggest filings for")
+    s.add_argument("--skip", help="suggest: items the user turned down, comma-separated (entity:e_1,…)")
     s.add_argument("--chars", help="otherwise: the passage checked, START,END in the layer's text")
     s.add_argument("map", nargs="?")
     s.add_argument("room", nargs="?")
@@ -456,6 +458,11 @@ def adhoc(argv=None):
             if not a.doc or (a.task == "find" and not a.query):
                 raise SystemExit("adhoc worker outline --doc D | find --doc D --query Q")
             docread.run(m, a.task, a.doc, a.layer, a.query, a.again)
+        elif a.task == "suggest":
+            if not a.facet:
+                raise SystemExit("adhoc worker suggest --facet NAME [--skip ITEM,…]")
+            from . import suggest
+            suggest.run(m, a.facet, [x for x in (a.skip or "").split(",") if x])
         elif a.task == "otherwise":
             if not (a.doc and a.chars):
                 raise SystemExit("adhoc worker otherwise --doc D --chars START,END [--layer L]")

@@ -21,6 +21,7 @@ A worker fills a room's Documents "…", with one task for each kind of room:
 | a question or an issue | `bears` | the documents that bear on it, whichever way they point | "bears on it" / "bears on" |
 | a date on a document's or an issue's timeline | `near` | the documents from around the date: what happened then; filed in [clusters](#clusters) | "near it" / "near" (the cluster), "in it" / "in" (its documents) |
 | a name in a document (its entity card) | `lookup` | who or what it is: [a summary and its evidence](#a-name-looked-up-for-its-card), written to the entity list | — |
+| an issue (facet) | `suggest` | [what to file under it](#an-issue-what-to-file-under-it), for the user to take or leave | — |
 | a passage selected in a document | `otherwise` | [what contradicts it, confirms it, or adds to it](#a-passage-checked-does-anything-say-otherwise) | — |
 | a document (its pane) | `outline`, `find` | [its parts, to jump to; the passages that answer a question](#a-document-read-for-the-reader) | — |
 
@@ -188,6 +189,40 @@ whether the passage is so:
   letter as saying otherwise; her reply and Kettering's deposition as
   agreeing; Tom's email and counsel's memo as adding. 15–20 seconds,
   $0.09.
+
+## An issue: what to file under it
+
+Issues (facets, docs/GRAPH.md) dim what isn't filed under them, so they
+are only as good as their filing. Filing used to mean asking Claude in the
+chat. Now, with an issue picked, the issue menu (◇, or `F`) offers
+**Suggest what to file under it…**, which opens a pane:
+
+- **One request, not a search loop** ([`suggest.py`](../src/adhocdocs/suggest.py)).
+  What can be filed is already short: entities with their summaries, links
+  with theirs, notes with the document they're on, tags and bundles. So
+  Claude Sonnet reads it all at once, together with the issue's description
+  and what is filed under it already, and suggests what bears on it, best
+  first, each with why in its own words. It refers to items by short ids
+  (`i12`) that the code maps back, so it can't suggest anything that isn't
+  there.
+- **The user decides.** Each suggestion has **File it**, which files it as
+  the user's own, like filing by hand, and **Not this**. There is also
+  **File all**. What the user turns down is remembered in the viewer and
+  sent with **Suggest again** (`--skip`), so it isn't suggested again. What
+  is already filed isn't offered.
+- **Kept** in `workspace/suggestions/KEY.json`, where KEY is the first 16
+  hex digits of the SHA-256 of the issue's name, the same in Python and
+  Rust. The pane shows it again when it is opened, and the viewer reads it
+  at `/api/suggestions?facet=NAME`.
+- **Real runs** on the sample matter, with 15 entities, 7 links, 4 notes
+  and 3 tags. Each takes 5–10 seconds and costs about $0.01.
+  - Under "notice": the note on Dana's 2 Mar call, Zoë's 9 Mar email
+    disputing the invoice, the carrier's delivery, and the people who knew
+    of the pallet.
+  - Under "damages": the cover-cost note, the bridge purchase, the line
+    that was down, and the `cover-damages` tag.
+  - It still leans generous: a short list it is told to prefer isn't
+    always short.
 
 ## A document, read for the reader
 

@@ -179,6 +179,11 @@ selection` report the facet, so Claude knows which issue the user is
 working on, and `view facet NAME` switches it for them. Every read takes
 `--facet` (`ann notes`, `ann entities`, `ann links`, `graph …`).
 
+With an issue picked, the same menu offers **Suggest what to file under
+it…** ([`suggest.py`](../src/adhocdocs/suggest.py), docs/WORKERS.md): an
+agent reads what isn't filed there yet and suggests what bears on it, each
+with why. The user files a suggestion as their own, or turns it down.
+
 Facets were chosen over more tags because tags are about documents
 (responsive, hot, privileged) and productions act on them, while an issue
 cuts across documents, entities and notes alike, and filing something

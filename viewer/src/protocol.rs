@@ -151,6 +151,10 @@ impl Handler {
                 let root = self.matter.lock().unwrap().root.clone();
                 json_resp(crate::files::list(&root))
             }
+            ["api", "suggestions"] => {
+                let root = self.matter.lock().unwrap().root.clone();
+                json_resp(kept_suggestions(&root, query(q).get("facet").map(String::as_str).unwrap_or("")))
+            }
             ["api", "margins", doc] => self.margins(doc, &query(q)),
             ["page", doc, n] => self.page(doc, n.trim_end_matches(".png"), &query(q)),
             ["presentation", layer] => self.presentation(layer, &query(q)),
@@ -743,6 +747,30 @@ impl Handler {
 
 /// Where a document was produced: its records from every production in the
 /// workspace (Bates range and the map from Bates pages to physical pages).
+/// Where an issue's suggestions are kept: the same as suggest.py's key().
+pub fn suggestions_key(facet: &str) -> String {
+    use sha2::Digest;
+    sha2::Sha256::digest(facet.as_bytes()).iter().take(8).map(|b| format!("{:02x}", b)).collect()
+}
+
+/// What an agent suggested filing under an issue (suggest.py; workspace/suggestions/KEY.json), checked field
+/// by field, or {} if it hasn't.
+pub fn kept_suggestions(root: &std::path::Path, facet: &str) -> Value {
+    let p = root.join("workspace/suggestions").join(format!("{}.json", suggestions_key(facet)));
+    let Some(v) = std::fs::read_to_string(p).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()) else { return json!({}) };
+    if v["facet"] != facet { return json!({}); }
+    let s = |v: &Value, n: usize| v.as_str().map(|x| x.chars().take(n).collect::<String>());
+    let kinds = ["entity", "link", "note", "tag", "bundle"];
+    let sugg: Vec<Value> = v["suggestions"].as_array().into_iter().flatten().filter_map(|x| {
+        let kind = x["kind"].as_str().filter(|k| kinds.contains(k))?;
+        let r = x["item"][kind].as_str().filter(|r| !r.is_empty() && r.len() < 200)?;
+        Some(json!({"key": format!("{}:{}", kind, r), "kind": kind, "item": {kind: r}, "label": s(&x["label"], 300),
+                    "detail": s(&x["detail"], 300), "why": s(&x["why"], 300)}))
+    }).take(60).collect();
+    json!({"facet": facet, "suggestions": sugg, "note": s(&v["note"], 300), "at": s(&v["at"], 30), "model": s(&v["model"], 40),
+           "looked_at": v["looked_at"].as_u64()})
+}
+
 /// The passages of a document an agent checked (worker.py: Otherwise; workspace/checks/*.json), oldest
 /// first: each with what it found, checked field by field (the workspace is Claude's to write too).
 pub fn checks_for(root: &std::path::Path, doc: &str) -> Vec<Value> {
@@ -926,6 +954,27 @@ mod tests {
         assert_eq!(o["entries"], serde_json::json!([{"level": 3, "title": "Rule 1", "own": true, "start": 10, "end": 10, "page": 2}]));
         assert_eq!(o["model"], "m");
         assert!(super::kept_outline(&dir, "sha256:../../etc").is_null());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn an_issues_suggestions_are_read_and_checked() {
+        assert_eq!(super::suggestions_key("delivery"), "b4af39d5b65a1484");      // suggest.py's key()
+        let dir = std::env::temp_dir().join(format!("adhoc-sugg-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("workspace/suggestions")).unwrap();
+        let w = |facet: &str, v: serde_json::Value| std::fs::write(dir.join("workspace/suggestions")
+            .join(format!("{}.json", super::suggestions_key(facet))), v.to_string()).unwrap();
+        assert_eq!(super::kept_suggestions(&dir, "delivery"), serde_json::json!({}));
+        w("delivery", serde_json::json!({"facet": "delivery", "at": "2026-12-08", "suggestions": [
+            {"kind": "entity", "item": {"entity": "e_1"}, "label": "Tom", "why": "w"},
+            {"kind": "document", "item": {"document": "x"}, "why": "not a kind that files"},
+            {"kind": "link", "item": {"entity": "e_2"}, "why": "its item isn't its kind"}]}));
+        let k = super::kept_suggestions(&dir, "delivery");
+        let s = k["suggestions"].as_array().unwrap();
+        assert_eq!(s.len(), 1);
+        assert_eq!(s[0]["key"], "entity:e_1");
+        w("other", serde_json::json!({"facet": "not other", "suggestions": []}));
+        assert_eq!(super::kept_suggestions(&dir, "other"), serde_json::json!({}));
         std::fs::remove_dir_all(&dir).ok();
     }
 
