@@ -21,6 +21,7 @@ A worker fills a room's Documents "…", with one task for each kind of room:
 | a question or an issue | `bears` | the documents that bear on it, whichever way they point | "bears on it" / "bears on" |
 | a date on a document's or an issue's timeline | `near` | the documents from around the date: what happened then; filed in [clusters](#clusters) | "near it" / "near" (the cluster), "in it" / "in" (its documents) |
 | a name in a document (its entity card) | `lookup` | who or what it is: [a summary and its evidence](#a-name-looked-up-for-its-card), written to the entity list | — |
+| a document (its pane) | `outline`, `find` | [its parts, to jump to; the passages that answer a question](#a-document-read-for-the-reader) | — |
 
 Each task has its own prompt and its own context (below); the harness,
 the tools, the limits and the privilege screen are the same. The examples
@@ -150,6 +151,50 @@ the name to an agent (task `lookup`, `worker.Lookup`), one name at a time:
 - **Not the whole document at once.** A button to look up every name in a
   document was left out: one by one, as the user wonders, is what's
   useful, and costs a few cents a name at most.
+
+## A document, read for the reader
+
+A long document has two more things an agent can do for whoever is
+reading it (#135, [`docread.py`](../src/adhocdocs/docread.py)). Neither
+is a search loop: one request sends the document's whole text and the
+task, and the answer comes back through a tool (`outline` or `find`).
+
+- **Its outline.** A document of six pages or more (or 12,000 characters)
+  offers **Let an agent outline it** at the top of its side panel. The
+  outline lists its parts by their own headings ("Rule 37. Failure to
+  Make Disclosures…"), or, where it has none (a transcript, an email
+  chain), by topic in the agent's words, set in italics so they aren't
+  mistaken for the document's. Clicking an entry goes there; the part
+  being read is marked as the pane scrolls. It is kept
+  (`workspace/outlines/TEXT.json`, by the text, so copies share it), and
+  shown whenever the document is opened again; **redo** makes it again.
+- **Ask this document.** The box in the pane's head (or `/`) takes a
+  question in plain English ("what must a party do before moving to
+  compel?"). The answers are highlights, best first, each labelled with
+  why it answers in the agent's own words; ] and [ step through them, and
+  the side panel says what was asked. Nothing found, the panel says what
+  the document says nearby. A new question replaces the last one's
+  highlights. `view state` reports the question, and the highlights it
+  made are marked `asked`.
+- **Placed to the character.** The text goes in numbered blocks of a few
+  lines (`⟨12⟩`, with `<page 3>` where pages start). The model names a
+  block and the first words of a heading or passage exactly as written,
+  and the code finds those words there (or a block or two on, whatever
+  the line breaks and hyphens). Words it can't find fall back to the
+  block; an outline entry is then the agent's label, not a heading.
+- **One prefix, cached.** Every task sends the same tools, system prompt,
+  effort and document, in that order, so after the first, a question
+  about the same document within a few minutes reads it from the cache:
+  the Federal Rules (142 pages, 154k tokens) cost $0.11 to outline and
+  $0.017 for a question after it. A document past Haiku's 100k-token
+  first price card costs five times as much per token; one over 3
+  million characters isn't sent.
+- **The pool's places for jobs the user waits on**, as lookups: keyed
+  `@doc/DOC/outline` (one at a time for a document) and
+  `@doc/DOC/find:N` (a new question doesn't wait for the last; the last
+  is stopped).
+- **Privilege:** a document the screen holds back isn't sent; a note
+  says why.
 
 ## What the user sees
 

@@ -4,7 +4,7 @@
 The API key on this computer pays for two things, each request of which is a
 ``model-request`` line in the matter's audit log:
 
-- **agents on explore maps** (worker.py), with each request's tokens, so
+- **agents started in the viewer** (worker.py, docread.py), with each request's tokens, so
   they are counted and priced;
 - **OpenCode sessions** (llm_gateway.py), which record each request but not
   yet its tokens, so they are only counted.
@@ -21,14 +21,23 @@ from .matter import Matter
 # $ per million tokens, for the models a request is priced for; others are counted, not priced
 PRICES = {
     "claude-haiku-5-5": {"input": 0.10, "output": 0.50, "cache_read": 0.01, "cache_write": 0.125},
+    "claude-sonnet-5-5": {"input": 2.00, "output": 10.00, "cache_read": 0.10, "cache_write": 2.50},
 }
-SOURCES = {"worker": "Agents on explore maps", "gateway": "OpenCode sessions"}
+# a prompt longer than this many tokens is priced at the second card (Haiku 5.5: 5x)
+LONG = {"claude-haiku-5-5": (100_000, {"input": 0.50, "output": 2.50, "cache_read": 0.05, "cache_write": 0.625})}
+SOURCES = {"worker": "Agents started in the viewer", "gateway": "OpenCode sessions"}
 KINDS = ("input", "output", "cache_read", "cache_write")
 
 
 def cost(model: str, tokens: dict) -> float | None:
+    """What one request cost, from its tokens. (Summed over several requests, a long one's tokens
+    count at the first card unless the total is long too: price each request.)"""
     p = PRICES.get(model)
-    return None if p is None else sum((tokens.get(k) or 0) * p[k] for k in KINDS) / 1e6
+    if p is None:
+        return None
+    if model in LONG and sum(tokens.get(k) or 0 for k in ("input", "cache_read", "cache_write")) > LONG[model][0]:
+        p = LONG[model][1]
+    return sum((tokens.get(k) or 0) * p[k] for k in KINDS) / 1e6
 
 
 def summary(m: Matter) -> dict:

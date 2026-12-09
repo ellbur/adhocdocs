@@ -194,7 +194,7 @@ body.drag-h { cursor: row-resize; }
 .pane-nav .nav-group { display: inline-flex; align-items: center; gap: 6px; min-width: 0; flex: none; }
 .pane-nav .nav-group:last-child { flex: 1 1 auto; }
 .pane-nav .nav-kind { color: var(--muted); }
-.pane-nav button { border: 1px solid var(--line); background: var(--pane); color: var(--ink); border-radius: 4px; padding: 1px 8px; font: inherit; cursor: pointer; }
+.pane-nav button { border: 1px solid var(--line); background: var(--pane); color: var(--ink); border-radius: 4px; padding: 1px 8px; font: inherit; cursor: pointer; white-space: nowrap; flex: none; }
 .pane-nav button:hover { border-color: var(--accent); color: var(--accent); }
 /* a fixed width, so the buttons stay put while clicking through */
 .pane-nav .nav-pos { font-variant-numeric: tabular-nums; white-space: nowrap; min-width: 7em; text-align: center; }
@@ -848,3 +848,23 @@ a.gn.busy::after, a.gsc.busy::after { content: ""; position: absolute; top: 3px;
 .gtick.queued, .gspan.queued { outline: 2px dashed var(--accent); outline-offset: 2px; }
 @media (prefers-reduced-motion: reduce) { .gn.gask.working::before, a.gn.busy::after, a.gsc.busy::after,
   .gtick.working::before, .gspan.working::before { animation: none; } }
+
+/* reading a document with an agent (#135): the ask box, the question asked, the outline */
+.pane-head .docask { width: 15em; min-width: 8em; flex: 0 1 15em; border: 1px solid var(--line); border-radius: 9px; padding: 0 8px;
+  font: 11.5px/1.7 system-ui, sans-serif; background: var(--pane); color: var(--ink); }
+.pane-head .docask:focus { outline: none; border-color: var(--accent); }
+.pane-side .side-h .side-act { float: right; margin-left: 8px; font-weight: 400; letter-spacing: 0; text-transform: none; cursor: pointer; color: var(--accent); }
+.pane-side .ann.busy { background: linear-gradient(90deg, var(--pane) 30%, var(--accent-soft) 50%, var(--pane) 70%) 0 0 / 300% 100%; animation: shimmer 1.6s linear infinite; }
+@keyframes shimmer { from { background-position: 100% 0; } to { background-position: 0 0; } }
+.pane-side .ann.asked > div:first-child { font-weight: 600; }
+.pane-side .ann.outline-offer { border-style: dashed; }
+.pane-side .outline { max-height: 45vh; overflow: auto; margin: 0 0 6px; border: 1px solid var(--line); border-radius: 5px; background: var(--pane); padding: 3px 0; }
+.pane-side .outline-row { display: flex; gap: 6px; padding: 2px 12px 2px 6px; cursor: pointer; line-height: 1.35; }
+.pane-side .outline-row:hover { background: var(--hover); }
+.pane-side .outline-row.current { background: var(--accent-soft); box-shadow: inset 3px 0 0 var(--accent); }
+.pane-side .outline-row .ot { flex: 1; min-width: 0; }
+.pane-side .outline-row .op { color: var(--muted); font-variant-numeric: tabular-nums; }
+.pane-side .outline-row.lv1 { font-weight: 600; }
+.pane-side .outline-row.lv2 { padding-left: 16px; }
+.pane-side .outline-row.lv3 { padding-left: 28px; color: var(--muted); }
+.pane-side .outline-row.theirs .ot { font-style: italic; }

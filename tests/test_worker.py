@@ -214,17 +214,20 @@ def test_usage_totals_what_agents_used(m, monkeypatch):
     log = AuditLog(audit_dir(m))
     for i in range(2):
         log.append(source="worker", kind="model-request", model="claude-haiku-5-5",
-                   tokens={"input": 1_000_000, "output": 100_000, "cache_read": 0, "cache_write": 0})
+                   tokens={"input": 50_000, "output": 10_000, "cache_read": 0, "cache_write": 0})
     log.append(source="gateway", kind="model-request", path="/v1/messages", status=200)
     log.append(source="worker", kind="tool-call")                     # not a model request
     s = usage.summary(m)
     agents, oc = s["rows"]
-    assert agents["label"] == "Agents on explore maps" and agents["requests"] == 2
-    assert agents["tokens"]["input"] == 2_000_000 and agents["cost_usd"] == 0.3     # 2 × (0.10 + 0.05)
+    assert agents["label"] == "Agents started in the viewer" and agents["requests"] == 2
+    assert agents["tokens"]["input"] == 100_000 and agents["cost_usd"] == 0.02     # 2 × (0.005 + 0.005)
     assert oc["label"] == "OpenCode sessions" and oc["tokens"] is None and oc["cost_usd"] is None
-    assert s["cost_usd"] == 0.3 and s["unpriced"] == 1
+    assert s["cost_usd"] == 0.02 and s["unpriced"] == 1
     page = usage.pane_html(m)
-    assert "2,000,000" in page and "$0.30" in page and "not recorded" in page and "Claude Code" in page
+    assert "100,000" in page and "$0.02" in page and "not recorded" in page and "Claude Code" in page
+    # a prompt over 100k tokens is priced at Haiku's second card, five times the first
+    assert round(usage.cost("claude-haiku-5-5", {"input": 1_000_000, "output": 100_000}), 6) == 0.75
+    assert round(usage.cost("claude-haiku-5-5", {"input": 60_000, "cache_read": 60_000}), 6) == round(60_000 * 0.5e-6 + 60_000 * 0.05e-6, 6)
 
 
 def test_looking_again_finds_only_whats_new(m, monkeypatch, capsys):
