@@ -675,3 +675,22 @@ def test_a_check_dug_deeper_adds_to_itself(m, monkeypatch):
     # another passage's check can't be dug deeper from here
     with pytest.raises(ValueError, match="another passage"):
         worker.otherwise(m, notes, [chars[0], chars[1] - 1], deeper=c)
+
+
+def test_agents_search_by_words_and_meaning_where_the_matter_can(m, monkeypatch):
+    from adhocdocs import index as ix
+    called = []
+    class S:
+        m = None
+        def hybrid(self, q): called.append("hybrid"); return {}, []
+        def keyword(self, q): called.append("keyword"); return {}, []
+    s = S(); s.m = m
+    worker.Job.ranked(s, "who told Dana it was missing")
+    assert called == ["keyword"]                     # no meaning index: keyword search, no model to load
+    monkeypatch.setattr(ix, "open_index", lambda m, name, create=True: NS(indexed=lambda: {"t1"}))
+    worker.Job.ranked(s, "who told Dana it was missing")
+    assert called == ["keyword", "hybrid"]
+    # the agents are told so: plain words, ranked
+    defs = worker.tools(worker.TASKS["otherwise"])
+    assert "by words and meaning" in defs[0]["description"] and "best first" in defs[0]["description"]
+    assert "near" in worker.TASKS and "Keyword search" in worker.tools(worker.TASKS["near"], ["f1", "other"])[0]["description"]

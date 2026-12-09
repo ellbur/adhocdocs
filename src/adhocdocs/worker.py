@@ -95,13 +95,19 @@ ALONE = """\
 for a lawyer exploring the matter as a map. You run on your own: no one reads \
 your messages, only what you record with `found`.
 """
-SYNTAX = """Keyword syntax: "exact phrase", OR, AND, NOT, w/5 (within 5 words), \
+# how the agents search (Job.search): by words and meaning, ranked; "near" lists a day's documents by keyword
+SYNTAX = """Search in plain words: the documents that match most of them, or say \
+the same thing in other words, come first; a word that isn't in a document \
+ranks it lower but doesn't leave it out. Put an exact phrase in "quotes". \
+AND, OR, NOT, w/5 (within 5 words) and a trailing * work too, and make the \
+search strict."""
+KEYWORD_SYNTAX = """Keyword syntax: "exact phrase", OR, AND, NOT, w/5 (within 5 words), \
 trailing * for prefixes."""
 # for the tasks whose searches can turn up more than they may record (related, bears)
 CHOOSE = """\
 The documents you may record are few: spend them on what the lawyer would \
-most want to see, not on what a search listed first (results are newest \
-first, not best first). Search from more than one side before you record: \
+most want to see, not on what a search listed first (results are ranked by \
+how well they match your words, which isn't always what matters most). Search from more than one side before you record: \
 the documents that matter most often don't share the first words you try. \
 `read` one when its snippets don't make clear what it says.
 """
@@ -123,8 +129,7 @@ a snippet doesn't make clear which person it is, `read` the document.
 How to work:
 1. Search for the ways the documents could name them: full name, surname, \
 first name with a word from their context, a title ("Ms. Okafor"), the \
-part of their address before the @. """ + SYNTAX + """ One or two words \
-alone match too much; combine them.
+part of their address before the @. """ + SYNTAX + """
 2. Record each document that mentions them with `found`, with how, in a \
 few words a lawyer can scan ("asks Zoë to call her about the receipt"), \
 and the cluster it goes in: the focus it bears on (f1, f2…: what the lawyer \
@@ -172,7 +177,7 @@ document that only uses the same words.
 How to work:
 1. Turn the question into searches: the people, things, places, dates and \
 acts it is about, and the words a document that answers it would use. \
-""" + SYNTAX + """ One or two words alone match too much; combine them.
+""" + SYNTAX + """
 2. Record the documents that bear on it with `found`, with how, in a few \
 words a lawyer can scan ("the driver left before anyone signed"), and \
 whether it bears on what the map is about: first the ones that answer it \
@@ -190,7 +195,7 @@ what they are looking into here (the focuses, f1, f2…, listed below).
 
 How to work:
 1. List them (an empty query), then search among them for the people, \
-things and acts of the focuses. """ + SYNTAX + """
+things and acts of the focuses. """ + KEYWORD_SYNTAX + """
 2. Record the documents that say what happened then with `found`, with \
 how, in a few words a lawyer can scan ("Dock 4 logs an unlabeled pallet at \
 14:52"), and the cluster it goes in: the focus it bears on, or `other`. A \
@@ -302,14 +307,14 @@ def tools(task: Task, clusters: list[str] | None = None) -> list[dict]:
      "description": ("Keyword search among the documents from around the date only (an empty query lists them "
                      "all); each says where it mentions a day near the date (`mentions`). Returns the documents"
                      if task is TASKS.get("near") else
-                     "Keyword search over the matter's documents. Returns the documents with a hit")
+                     "Search the matter's documents by words and meaning. Returns the documents that match best")
                     + ("" if task.headers else " outside the email headers")
                     + (", those that touch a focus first (`about`: which), then nearest the date" if task is TASKS.get("near")
-                       else ", those that touch a focus first (`about`: which), then newest first" if task.clustered
-                       else ", newest first") + ", each with an id (d1, d2…) and snippets around the hits."
+                       else ", those that touch a focus first (`about`: which), then best first" if task.clustered
+                       else ", best first") + ", each with an id (d1, d2…) and snippets around the hits."
                     + ("" if task.lookup else f" Documents already on the map next to {task.subject} are left out and counted."),
      "input_schema": {"type": "object", "additionalProperties": False, "required": ["query"],
-                      "properties": {"query": {"type": "string", "description": "the search, in keyword syntax"}}}},
+                      "properties": {"query": {"type": "string", "description": "the search: plain words, \"exact phrases\""}}}},
     {"name": "read", "strict": True,
      "description": "The words around the hits in one document from a search, to see what it says.",
      "input_schema": {"type": "object", "additionalProperties": False, "required": ["id"],
@@ -572,20 +577,21 @@ class Job:
         emit(type="progress", step="search", query=query, searches=len(self.searches))
         near = self.task == "near"
         # near: only among the documents from around the date; an empty query lists them all
-        s = Searcher(self.m, Options(within=[{"doc": d} for d in self.near]) if near else Options())
+        s = Searcher(self.m, Options(within=[{"doc": d} for d in self.near]) if near else Options(limit=60))
         try:
             if near and not query.strip():
                 header, items = s.all()
             elif not query.strip():
                 return {"error": "an empty query"}
-            else:
+            elif near:
                 header, items = s.keyword(query)
+            else:
+                header, items = self.ranked(s, query)
             header, items = s.finish(header, items)
         except Exception as e:                 # a query the syntax doesn't take: say so, to try again
             return {"error": f"bad query: {e}"}
         held = privscreen.screened(self.m, {it["loc"].removeprefix("doc:") for it in items})
         out, header_only, known, screened = [], 0, 0, 0
-        items.sort(key=lambda it: str((it.get("doc") or {}).get("date") or ""), reverse=True)
         if near:                               # the nearest first
             items.sort(key=lambda it: self.distance(it["loc"].removeprefix("doc:"), it.get("doc") or {}))
         if self.touch:                         # what touches a focus first: the rest are many, and mostly beside it
@@ -664,6 +670,19 @@ class Job:
         """The focuses (f1…) a document touches on the map, or a copy of it does."""
         tk = self.text_key(h)
         return [k for k, ds in self.touch.items() if h in ds or (tk and any(self.text_key(d) == tk for d in ds if d != h))]
+
+    @staticmethod
+    def ranked(s, query: str):
+        """By words and meaning, best first (search.hybrid): plain words rank the results rather than all
+        being required, so a question-like search still finds what it means. Keyword search where the
+        matter has no meaning index."""
+        from .index import open_index
+        try:
+            sem = open_index(s.m, "semantic", create=False)
+            embedded = bool(sem and sem.indexed())
+        except Exception:                      # no index, or one made with other settings
+            embedded = False
+        return s.hybrid(query) if embedded else s.keyword(query)
 
     def read(self, i: str) -> dict:
         d = self.docs.get(i)
