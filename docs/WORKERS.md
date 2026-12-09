@@ -144,7 +144,9 @@ the name to an agent (task `lookup`, `worker.Lookup`), one name at a time:
 - **Busy on the document.** While it works, the name shimmers wherever it
   is in an open document, with a small spinner beside it; the card says
   what the agent is doing. When it's done, the marks flash once and the
-  card shows the summary. The pool and the queue are the map's.
+  card shows the summary. Lookups have four places of their own beside
+  the map's four: dates handed to agents by the dozen don't hold up a name
+  the user is waiting on, and several names can be looked up at once.
 - **Not the whole document at once.** A button to look up every name in a
   document was left out: one by one, as the user wonders, is what's
   useful, and costs a few cents a name at most.
@@ -194,7 +196,7 @@ the name to an agent (task `lookup`, `worker.Lookup`), one name at a time:
  ┌────────────────────────────┐  spawn  ┌──────────────────────────────────────┐
  │ shell.js: "…" → button     ├────────►│ adhoc worker mentions MAP ROOM --path│
  │   worker-start / -stop     │         │  worker.py: Haiku, tools in-process  │
- │ workers.rs: ≤3 jobs,       │◄────────┤  stdout: JSON lines (progress)       │
+ │ workers.rs: ≤4 jobs,       │◄────────┤  stdout: JSON lines (progress)       │
  │   one per room and task;   │ events  │  map: explore.lock + fresh load      │
  │   SIGTERM to stop          │         │  pane: view socket (as view explore) │
  └────────────────────────────┘         │  audit/log.jsonl: each request       │
