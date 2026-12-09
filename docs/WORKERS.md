@@ -358,14 +358,21 @@ task, and the answer comes back through a tool (`outline` or `find`).
   gateway uses; it never reaches the container.
 - **Its own tools, nothing else.** A worker has no shell and no files: it
   has four tools that are functions in its own process.
-  - `search(query)`: the matter's keyword search. It leaves out documents
+  - `search(query)`: the matter's hybrid search, by words and meaning
+    (`Searcher.hybrid`), best first. Plain words rank the results rather
+    than all being required, so a search written like a question still
+    finds what it means. Under keyword search, where every word had to
+    match, the agent's searches failed as it added words to be specific.
+    Quoted phrases, AND, OR and NOT keep their keyword meaning. Where the
+    matter has no meaning index yet, it is keyword search. The `near` task
+    keeps keyword search, nearest the date first. The search leaves out documents
     already joined to the room (and, in a document's room, the document
     itself), and copies of a document already shown (same text). Looking
     for mentions, it also leaves out hits only in email headers (the room
     has those); the other tasks keep them, since a PO number in a subject
     line is just what they look for. It holds
     back documents the privilege screen holds, counting them without even
-    a snippet. It shows 15 at most, newest first, as `d1`, `d2`… so the
+    a snippet. It shows 15 at most, as `d1`, `d2`… so the
     model can't make up a document.
   - `read(id)`: the words around the hits in one document (2,400
     characters at most).
