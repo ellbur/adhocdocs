@@ -788,11 +788,15 @@ pub fn checks_for(root: &std::path::Path, doc: &str) -> Vec<Value> {
         let finds: Vec<Value> = v["finds"].as_array().into_iter().flatten().filter_map(|f| {
             let stance = f["stance"].as_str().filter(|x| ["disagrees", "agrees", "adds"].contains(x))?;
             Some(json!({"stance": stance, "how": s(&f["how"], 300), "title": s(&f["title"], 200), "date": s(&f["date"], 10),
+                        "round": f["round"].as_u64().unwrap_or(1),
                         "quotes_it": f["quotes_it"] == true, "loc": loc(&f["loc"])?}))
         }).take(50).collect();
         Some(json!({"check": s(&v["check"], 60), "select": v["select"], "layer": s(&v["layer"], 71), "state": s(&v["state"], 20),
-                    "passage": s(&v["passage"], 1000), "summary": s(&v["summary"], 1000), "at": s(&v["at"], 30),
-                    "model": s(&v["model"], 40), "finds": finds}))
+                    "passage": s(&v["passage"], 1000), "summary": s(&v["summary"], 1600), "at": s(&v["at"], 30),
+                    "model": s(&v["model"], 40), "finds": finds,
+                    // how far it looked: what it searched for and how many documents it read, over its rounds
+                    "searched": v["searched"].as_array().into_iter().flatten().filter_map(|q| s(q, 200)).take(60).collect::<Vec<_>>(),
+                    "read": v["read"].as_array().map(|r| r.len()), "rounds": v["rounds"].as_u64().unwrap_or(1)}))
     }).collect();
     out.sort_by(|a, b| a["at"].as_str().cmp(&b["at"].as_str()));
     out
@@ -986,7 +990,7 @@ mod tests {
         let other = format!("sha256:{}", "ef".repeat(32));
         let w = |name: &str, v: serde_json::Value| std::fs::write(dir.join("workspace/checks").join(name), v.to_string()).unwrap();
         w("c_2.json", serde_json::json!({"check": "c_2", "doc": doc, "at": "2026-12-02", "passage": "p", "summary": "s",
-            "select": {"char": [1, 5]}, "finds": [
+            "select": {"char": [1, 5]}, "searched": ["a", "b", 3], "read": [{"doc": other}, {"doc": doc}], "rounds": 2, "finds": [
                 {"stance": "disagrees", "how": "h", "title": "t", "loc": {"doc": other, "select": {"char": [3, 9]}}},
                 {"stance": "agrees", "how": "no place"},
                 {"stance": "<script>", "how": "h", "loc": {"doc": other}}]}));
@@ -994,6 +998,9 @@ mod tests {
         w("c_3.json", serde_json::json!({"check": "c_3", "doc": other, "at": "2026-12-03", "finds": []}));
         let cs = super::checks_for(&dir, &doc);
         assert_eq!(cs.iter().map(|c| c["check"].as_str().unwrap()).collect::<Vec<_>>(), ["c_1", "c_2"]);
+        assert_eq!((cs[1]["searched"].clone(), cs[1]["read"].clone(), cs[1]["rounds"].clone()),
+                   (serde_json::json!(["a", "b"]), serde_json::json!(2), serde_json::json!(2)));
+        assert_eq!((cs[0]["read"].clone(), cs[0]["rounds"].clone()), (serde_json::Value::Null, serde_json::json!(1)));
         let fs = cs[1]["finds"].as_array().unwrap();
         assert_eq!(fs.len(), 1);
         assert_eq!(fs[0]["loc"], serde_json::json!({"doc": other, "layer": null, "select": {"char": [3, 9]}}));

@@ -187,6 +187,13 @@ impl Workers {
             while let Some(rest) = id.strip_prefix("user:") { id = rest; }
             args.extend(["--user".into(), format!("user:{}", id)]);
         }
+        // dig deeper: look further than that check did, and add to it
+        if let Some(c) = arg(req, "deeper") {
+            if !(c.starts_with("c_") && c.len() < 64 && c[2..].chars().all(|x| x.is_ascii_alphanumeric() || x == '_')) {
+                return json!({"error": "no such check"});
+            }
+            args.extend(["--deeper".into(), c]);
+        }
         self.enqueue(Waiting { key: format!("@check/{}/{}-{}", doc, a, b), pane, cmd: cmd.map(String::from), args, proxy })
     }
 

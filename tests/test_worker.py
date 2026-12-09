@@ -630,3 +630,46 @@ def test_suggestions_need_an_issue_and_are_kept_by_its_name(m):
         suggest.run(m, "nothing")
     assert suggest.key("delivery") == "b4af39d5b65a1484"              # the viewer's too (protocol.rs)
     assert suggest.key("Notice / timing") != suggest.key("notice / timing")
+
+
+def test_a_check_dug_deeper_adds_to_itself(m, monkeypatch):
+    import anthropic
+    notes = doc_named(m, "ETA", "call-notes-bellwether-2026-03.txt").removeprefix("doc:")
+    st = m.state
+    text = m.objects.get_text(st.primary_layer(st.documents[notes]).text)
+    a = text.index("the shipment was never received")
+    chars = [a, a + len("the shipment was never received.")]
+    first = Script([[call("search", 1, query='"never received"')],
+                    lambda msgs: [call("read", 2, id="d1")],
+                    [call("found", 3, id="d1", stance="agrees", how="her reply says so", where="the shipment was never received")],
+                    [call("done", 4, summary="Her reply says so. I searched once.")]])
+    first.beta = NS(messages=first)
+    monkeypatch.setattr(anthropic, "Anthropic", first)
+    c = worker.otherwise(m, notes, chars, user="user:u")["check"]
+    rec = json.loads((m.workspace / worker.CHECKS / f"{c}.json").read_text(encoding="utf-8"))
+    assert rec["rounds"] == 1 and len(rec["read"]) == 1 and rec["searched"] == ['"never received"']
+    got = {}
+    def other(msgs):
+        rs = results(msgs)[0]["results"]
+        got["again"] = next(r["id"] for r in rs if r["title"] == rec["finds"][0]["title"])
+        got["new"] = next(r["id"] for r in rs if r["title"] != rec["finds"][0]["title"])
+        return [call("found", 6, id=got["again"], stance="agrees", how="again", where="x")]
+    deeper = Script([[call("search", 5, query="pallet OR Dock")],
+                     other,
+                     lambda msgs: (got.update(refused=results(msgs)[0]),
+                                   [call("found", 7, id=got["new"], stance="adds", how="something new", where="x")])[1],
+                     [call("done", 8, summary="Both rounds together: her reply, and one more.")]])
+    deeper.beta = NS(messages=deeper)
+    monkeypatch.setattr(anthropic, "Anthropic", deeper)
+    assert worker.otherwise(m, notes, chars, user="user:u", deeper=c)["check"] == c
+    intro = deeper.requests[0]["messages"][0]["content"]
+    assert "dig deeper" in intro and 'It searched: "never received".' in intro and "[agrees]" in intro and "her reply says so" in intro
+    assert "found that one already" in got["refused"]["error"]
+    rec2 = json.loads((m.workspace / worker.CHECKS / f"{c}.json").read_text(encoding="utf-8"))
+    assert rec2["rounds"] == 2 and rec2["searched"] == ['"never received"', "pallet OR Dock"]
+    assert [(f["stance"], f["round"] if "round" in f else 1) for f in rec2["finds"]] == [("agrees", 1), ("adds", 2)]
+    assert rec2["summary"].startswith("Both rounds") and rec2["cost_usd"] > rec["cost_usd"] and rec2["first_at"] == rec["at"]
+    assert len(list((m.workspace / worker.CHECKS).glob("*.json"))) == 1
+    # another passage's check can't be dug deeper from here
+    with pytest.raises(ValueError, match="another passage"):
+        worker.otherwise(m, notes, [chars[0], chars[1] - 1], deeper=c)

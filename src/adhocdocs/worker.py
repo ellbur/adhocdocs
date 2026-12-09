@@ -1035,6 +1035,7 @@ class Otherwise(Lookup):
     and Claude can read it."""
     layer: str | None = None
     chars: tuple = (0, 0)
+    deeper: str | None = None          # a check to look further for: its id (the user asked to dig deeper)
 
     def __post_init__(self):
         Job.__post_init__(self)
@@ -1043,7 +1044,38 @@ class Otherwise(Lookup):
         self.stance: dict[str, str] = {}
         self.where: dict[str, str] = {}
         self.quotes: dict[str, bool] = {}
+        self.read_docs: list[dict] = []        # what it read: {doc, title}, so the user sees how far it looked
+        self.prior: dict | None = None
         self.check = "c_" + time.strftime("%Y%m%d%H%M%S") + "_" + __import__("secrets").token_hex(3)
+
+    def earlier(self) -> list[str]:
+        """The earlier rounds of this check, for the agent digging deeper: what they did and found."""
+        if not self.deeper:
+            return []
+        if not re.fullmatch(r"c_[0-9a-z_]+", self.deeper):
+            raise ValueError("no such check")
+        p = self.m.workspace / CHECKS / f"{self.deeper}.json"
+        try:
+            rec = json.loads(p.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            raise ValueError("no such check: it may have been removed") from None
+        if rec.get("doc") != self.doc or (rec.get("select") or {}).get("char") != list(self.chars):
+            raise ValueError("that check is of another passage")
+        self.prior, self.check = rec, rec["check"]
+        # the documents it found are found: not recorded again
+        self.known_found = {(f.get("loc") or {}).get("doc") for f in rec.get("finds") or []}
+        n = rec.get("rounds") or 1
+        lines = [f"An agent checked this passage before ({'once' if n == 1 else f'{n} times'}). The lawyer asked to dig deeper.",
+                 "It searched: " + "; ".join(rec.get("searched") or []) + ".",
+                 "It read: " + ("; ".join(r.get("title") or "?" for r in rec.get("read") or []) or "(not recorded)") + ".",
+                 "It found:"]
+        lines += [f"- [{f['stance']}] {f.get('title') or '?'}: {f.get('how') or ''}" for f in rec.get("finds") or []] or ["(nothing)"]
+        lines += [f"Its answer: {rec.get('summary') or '(none)'}",
+                  "Look further than it did: search from sides it didn't (other people, other words for the same "
+                  "thing, other dates, the other party's records), and read the documents it didn't, above all those "
+                  "its answer says it didn't open. Record only documents it didn't find. Your answer (`done`) is the "
+                  "answer for the whole check: what it found and what you found, and how far you both looked."]
+        return lines
 
     def context(self) -> str:
         st = self.m.state
@@ -1074,7 +1106,15 @@ class Otherwise(Lookup):
             + (f", from {row['from'][0]}" if row.get("from") else ""),
             "The passage the lawyer selected:", self.passage.strip(),
             "The words around it:", ("…" if lo else "") + text[lo:a] + "[the passage]" + text[b:hi] + ("…" if hi < len(text) else ""),
+            *self.earlier(),
             f"Limits: {self.limits.searches} searches, {self.limits.reads} reads, {self.limits.finds} documents found."])
+
+    def read(self, i: str) -> dict:
+        out = Job.read(self, i)
+        if "error" not in out:
+            d = self.docs[i]
+            self.read_docs.append({"doc": d.doc, "title": d.row.get("subject") or d.row.get("name")})
+        return out
 
     def begin(self, intro: str) -> str:
         return intro
@@ -1127,6 +1167,8 @@ class Otherwise(Lookup):
                 return {"error": "stance is disagrees, agrees or adds"}
             if i in self.docs and self.docs[i].doc in self.known:
                 return {"error": "that is the passage's own document"}
+            if i in self.docs and self.docs[i].doc in getattr(self, "known_found", ()):
+                return {"error": "the earlier check found that one already: record only new ones"}
             how = " ".join(str(args.get("how", "")).split())[:240]
             out = Job.call(self, "found", {"id": i, "how": how})
             if "error" not in out:
@@ -1135,7 +1177,7 @@ class Otherwise(Lookup):
                 emit(type="progress", step="stance", id=i, stance=stance)
             return out
         if name == "done":
-            summary = " ".join(str(args.get("summary", "")).split())[:800]
+            summary = " ".join(str(args.get("summary", "")).split())[:1500]
             if not summary:
                 return {"error": "say whether anything says otherwise"}
             self.summary = summary
@@ -1165,23 +1207,37 @@ class Otherwise(Lookup):
             finds.append({"stance": self.stance.get(i, "adds"), "how": how, "loc": self.place(i),
                           "title": row.get("subject") or row.get("name"), "date": str(row.get("date") or "")[:10] or None,
                           **({"quotes_it": True} if self.quotes.get(i) else {})})
+        prior = self.prior or {}
+        rounds = (prior.get("rounds") or 1) + 1 if prior else 1
+        for f in finds:
+            f["round"] = rounds
+        finds = (prior.get("finds") or []) + finds
         order = {"disagrees": 0, "agrees": 1, "adds": 2}
-        finds.sort(key=lambda f: order[f["stance"]])
+        finds.sort(key=lambda f: (order.get(f.get("stance"), 2), -(f.get("round") or 1)))    # the newest round first
+        # a deeper round that stopped before answering keeps the answer it had
+        summary = self.summary or prior.get("summary") or ""
         rec = {"check": self.check, "doc": self.doc, "layer": self.layer, "select": {"char": list(self.chars)},
-               "passage": self.passage[:1000], "title": self.title, "state": state, "summary": self.summary,
-               "finds": finds, "searched": self.searches, "model": self.model, "requested_by": self.user,
-               "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "cost_usd": round(self.cost(), 5)}
+               "passage": self.passage[:1000], "title": self.title, "state": state, "summary": summary,
+               "finds": finds, "searched": (prior.get("searched") or []) + self.searches,
+               "read": (prior.get("read") or []) + self.read_docs, "rounds": rounds,
+               "model": self.model, "requested_by": self.user,
+               "first_at": prior.get("first_at") or prior.get("at"),
+               "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+               "cost_usd": round((prior.get("cost_usd") or 0) + self.cost(), 5)}
+        if not rec["first_at"]:
+            del rec["first_at"]
         p = self.m.workspace / CHECKS / f"{self.check}.json"
         p.parent.mkdir(parents=True, exist_ok=True)
         tmp = p.with_suffix(".tmp")
         tmp.write_text(json.dumps(rec, ensure_ascii=False), encoding="utf-8")
         tmp.replace(p)
         emit(type="check", **rec)
-        return {"state": state, "summary": self.summary, "cost_usd": rec["cost_usd"], "check": self.check}
+        return {"state": state, "summary": summary, "cost_usd": rec["cost_usd"], "check": self.check}
 
 
-def otherwise(m: Matter, doc: str, chars, layer: str | None = None, user: str = "user") -> dict:
-    job = Otherwise(m, "", doc, task="otherwise", doc=doc, layer=layer, chars=tuple(chars), user=user)
+def otherwise(m: Matter, doc: str, chars, layer: str | None = None, user: str = "user", deeper: str | None = None) -> dict:
+    """Check a passage; with ``deeper`` (a check's id), look further than that check did, and add to it."""
+    job = Otherwise(m, "", doc, task="otherwise", doc=doc, layer=layer, chars=tuple(chars), user=user, deeper=deeper)
     return _running(job)
 
 
