@@ -8,12 +8,21 @@ and was handed back to the carrier on 2026-03-04. All people, companies,
 addresses and domains (.example) are fictional.
 
 Run:  uv run --project /home/owen/adhocdocs python tools/corpus/build_synthetic.py
+
+With --web DIR it writes the web corpus under DIR instead: the same story
+with no PDFs, for the browser demo. Generated PDFs become Word documents,
+the scans become what the same paper would be without a scanner (the
+carrier's web proof of delivery, a typed form, a letter from Word), and the
+deposition is the court reporter's text transcript. Email attachments
+follow. Nothing in the web corpus needs OCR.
 """
 
 from __future__ import annotations
 
+import argparse
 import csv
 import datetime as dt
+import html as htmllib
 import io
 from email.utils import format_datetime
 
@@ -23,8 +32,9 @@ import pymupdf
 from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.shared import Pt
 
-from common import (LETTER, FONT_DIR, FONTS, PdfWriter, email_msg, font, out, quote,
-                    save_docx_reproducibly, save_pdf, scan_pdf, write_eml)
+import common
+from common import (LETTER, FONT_DIR, FONTS, DocxWriter, PdfWriter, email_msg, font, out, quote,
+                    save_docx_reproducibly, save_pdf, scan_pdf, web_attachment, web_name, write_eml)
 from deposition import build_deposition
 
 EST = dt.timezone(dt.timedelta(hours=-5))
@@ -83,8 +93,14 @@ def money(x):
 # ===================================================================== PDFs
 
 
+def writer(*a, **k):
+    """A PDF, or in the web corpus a Word document."""
+    return (DocxWriter if common.WEB else PdfWriter)(*a, **k)
+
+
+
 def invoice_pdf() -> bytes:
-    w = PdfWriter("Invoice INV-2026/0347", HFS, "20260220101500")
+    w = writer("Invoice INV-2026/0347", HFS, "20260220101500")
     w.line(HFS, "sans-bold", 16)
     for a in HFS_ADDR + ["Tel. (614) 555-0142  ·  ar@harrowgatefastener.example"]:
         w.line(a, "sans", 9, lead=1.25)
@@ -126,7 +142,7 @@ def invoice_pdf() -> bytes:
 
 
 def po_pdf() -> bytes:
-    w = PdfWriter("Purchase Order PO-BMS-26-0112", BMS, "20260209083000",
+    w = writer("Purchase Order PO-BMS-26-0112", BMS, "20260209083000",
                   footer=lambda n: f"PO-BMS-26-0112  —  page {n}")
     w.line(BMS, "sans-bold", 16)
     for a in BMS_ADDR:
@@ -190,7 +206,7 @@ MEMO_HYPH = {  # allowed break points, as a dictionary hyphenator would give the
 
 def memo_pdf(revised: bool):
     date = "March 18, 2026" if revised else "March 16, 2026"
-    w = PdfWriter("Memo: Bellwether Marine collection", "Raymond Voss",
+    w = writer("Memo: Bellwether Marine collection", "Raymond Voss",
                   "20260318160000" if revised else "20260316113000", margin=112,
                   footer=lambda n: f"Harrowgate Fastener Supply Co. — Internal — Page {n}")
     w.line("MEMORANDUM" + (" (REVISED)" if revised else ""), "serif-bold", 14)
@@ -242,7 +258,7 @@ def memo_pdf(revised: bool):
 
 
 def demand_letter_pdf() -> bytes:
-    w = PdfWriter("Demand for payment - INV-2026/0347", "Evelyn Stroud", "20260325150000", margin=80,
+    w = writer("Demand for payment - INV-2026/0347", "Evelyn Stroud", "20260325150000", margin=80,
                   footer=lambda n: f"Page {n} of 2")
     w.line("PELLHAM & STROUD LLP", "serif-bold", 15, align="center")
     w.line("41 East Gay Street, Suite 900  ·  Columbus, Ohio 43215  ·  (614) 555-0190", "serif", 9, align="center")
@@ -294,7 +310,7 @@ def demand_letter_pdf() -> bytes:
 
 
 def deposition_notice_pdf():
-    w = PdfWriter("Notice of Deposition - Thomas Kettering", "Evelyn Stroud", "20260414110000", margin=80,
+    w = writer("Notice of Deposition - Thomas Kettering", "Evelyn Stroud", "20260414110000", margin=80,
                   footer=lambda n: f"Notice of Deposition — {n}")
     w.line("AMERICAN ARBITRATION ASSOCIATION", "serif-bold", 12, align="center")
     w.line("Commercial Arbitration Tribunal", "serif", 11, align="center")
@@ -473,6 +489,111 @@ def carrier_letter_scan():
     p.draw_bezier((72, 612), (90, 590), (110, 625), (150, 600), width=1.3)
     path = note(out("voss-r", "tcfl-claim-letter-2026-04-10.pdf"))
     scan_pdf(d, path, seed=33, title="", date="20260413090000", skew=-0.8, noise=15, quality=55)
+
+
+# ============================================================ the web corpus's scans
+
+
+def pod_web() -> bytes:
+    """The carrier's proof of delivery as its tracking site shows it, saved
+    from the browser: the handheld's signature capture, not a paper receipt."""
+    rows = [("Shipper", "Harrowgate Fastener Supply Co., Columbus OH"),
+            ("Consignee", "Bellwether Marine Systems, Inc."),
+            ("Deliver to", "2200 Industrial Pkwy, Norfolk VA 23502 - DOCK 4"),
+            ("BOL No.", "TCF-889104"), ("Shipper Ref", "PO-BMS-26-0112 / INV-2026/0347"),
+            ("Pieces", "1 PLT"), ("Weight", "1,410 LB"), ("Terms", "PREPAID"),
+            ("Driver", "D. PRUITT  #4471"), ("Pickup date", "02/19/2026"),
+            ("Delivery date", "02/24/2026"), ("Delivery time", "2:47 PM"),
+            ("Signed by (print name)", "TK"), ("Exceptions", "NONE")]
+    cells = "\n".join(f"<p>{htmllib.escape(k)}: {htmllib.escape(v)}</p>" for k, v in rows)
+    page = f"""<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>Proof of Delivery - PRO 0047-2219-6 - Tri-County Freight Lines</title>
+<style>body{{font-family:Arial,sans-serif;margin:2em}} .status{{font-weight:bold}}
+.sig{{font-family:cursive;font-size:1.6em;border-bottom:1px solid #000;display:inline-block;min-width:12em}}</style>
+</head><body>
+<div class="nav">Track a Shipment | Rate Quote | Customer Login | Contact</div>
+<h1>TRI-COUNTY FREIGHT LINES</h1>
+<p>Richmond Terminal &middot; 4900 Commerce Road, Richmond, VA 23234 &middot; (804) 555-0177</p>
+<h2>Proof of Delivery &mdash; PRO No. 0047-2219-6</h2>
+<p class="status">Status: DELIVERED</p>
+<div class="pod">
+{cells}
+</div>
+<p>Received the above described property in apparent good order, except as noted.</p>
+<p>Consignee signature (captured on handheld HH-4471):</p>
+<p class="sig">TK</p>
+<p class="scan">Delivery scan 02/24/2026 14:47:12 EST &nbsp; HH-4471 &nbsp; GPS 36.8619,-76.2134</p>
+<p class="footer">Printed 03/12/2026 09:30 by okafor.d@harrowgatefastener.example &middot;
+This proof of delivery is provided for the shipper's records. &copy; 2026 Tri-County Freight Lines, Inc.</p>
+</body></html>
+"""
+    path = note(out("okafor-d", "pod-TCF-889104.pdf"))
+    path.write_text(page, encoding="utf-8")
+    return path.read_bytes()
+
+
+def discrepancy_report_docx():
+    """Bellwether's receiving discrepancy form, filled in on the receiving PC."""
+    w = writer("Receiving Discrepancy Report RDR-0224-02", "Receiving PC", "20260310161500")
+    w.line("BELLWETHER MARINE SYSTEMS, INC.", "sans-bold", 15)
+    w.line("Receiving Discrepancy Report  (form RCV-07, rev. 3)", "sans", 11)
+    w.line("No. RDR-0224-02", "sans-bold", 11, align="right")
+    w.space(8)
+    w.table([["Date / time", "2/24/26   2:52 pm"], ["Dock", "4"], ["Carrier", "Tri-County (TCFL) - truck 4471"],
+             ["PO number", "NONE ON PALLET"], ["Vendor", "? - wrap says HFS"],
+             ["Pieces", "1 pallet, approx 1400 lb"], ["Discrepancy", "No packing list. No PO ref."],
+             ["Action", "Quarantine bay Q-3"], ["Received by", "J. Ibáñez"]], [130, 360], size=11, bold_header=False)
+    w.space(10)
+    w.line("Notes:", "sans-bold", 10)
+    for n in ["Driver in a hurry, would not wait for supervisor.",
+              "Driver had me sign his handheld, I wrote TK because",
+              "Tom is the supervisor of record. Tom offsite (training).",
+              "Pallet wrap printed HFS on two sides. Did not open.",
+              "Left copy of this report in Tom's tray."]:
+        w.line(n, "serif", 12)
+    w.space(10)
+    w.line("Supervisor review:  seen TK 3/2 - no PO, call carrier", "serif", 12)
+    w.new_page()
+    w.line("RDR-0224-02  (continued)", "sans-bold", 12)
+    w.space(8)
+    w.line("Follow-up log", "sans-bold", 11)
+    for n in ["3/2  T.K. emailed TCFL dispatch re unclaimed pallet Q-3",
+              "3/4  TCFL picked up pallet, driver R. Ames, 10:20 am",
+              "3/4  Q-3 cleared. Report closed.",
+              "3/10 Re-opened per Z. Muller (procurement) - possible",
+              "     HFS PO-BMS-26-0112 ?? sent to TK"]:
+        w.line(n, "serif", 12)
+    w.save(note(out("kettering-t", "receiving-discrepancy-report-RDR-0224-02.pdf")))
+
+
+def carrier_letter_docx():
+    w = writer("", "glindqvist", "20260410141500", margin=72)
+    w.line("TRI-COUNTY FREIGHT LINES, INC.", "serif-bold", 16)
+    w.line("Claims Department · 4900 Commerce Road · Richmond, Virginia 23234", "serif", 10)
+    w.space(24)
+    paras = [
+        ["April 10, 2026"],
+        ["Mr. Raymond Voss", "Harrowgate Fastener Supply Co.", "1180 Marcourt Road", "Columbus, OH 43219"],
+        ["Re: Claim No. TC-26-01953; PRO 0047-2219-6; BOL TCF-889104"],
+        ["Dear Mr. Voss:"],
+        ["We have completed our review of your claim dated March 20, 2026 for non-delivery of one pallet "
+         "consigned to Bellwether Marine Systems, Inc."],
+        ["Our records show the shipment was delivered to the consignee at Dock 4 on February 24, 2026 at "
+         "14:47. The delivery receipt was signed and no exceptions were noted. Your claim for non-delivery "
+         "is therefore declined."],
+        ["On March 4, 2026 our driver collected one unlabeled pallet from the consignee at the consignee's "
+         "request. That pallet is being held at our Richmond terminal as refused freight under storage number "
+         "RS-2026-0412. Storage accrues at $35.00 per day beginning March 11, 2026. Please advise disposition. "
+         "We will release the pallet to the shipper or to the consignee upon written instruction and payment "
+         "of charges."],
+        ["Sincerely,"],
+        ["Gary Lindqvist", "Claims Manager"],
+    ]
+    for p in paras:
+        for i, ln in enumerate(p):
+            w.para(ln, "serif", 12, after=10 if i == len(p) - 1 else 0)
+    w.save(note(out("voss-r", "tcfl-claim-letter-2026-04-10.pdf")))
 
 
 # ===================================================================== DOCX
@@ -774,12 +895,12 @@ def exhibit_list_csv(dep_index):
         ["Kettering 1", "Dock receiving log, February 2026", "2026-02-28", "dock-receiving-log-2026-02.csv",
          dep_index["exhibit 1"]],
         ["Kettering 2", "Receiving Discrepancy Report RDR-0224-02", "2026-02-24",
-         "receiving-discrepancy-report-RDR-0224-02.pdf", dep_index["exhibit 2"]],
-        ["Kettering 3", "Tri-County delivery receipt, PRO 0047-2219-6", "2026-02-24", "pod-TCF-889104.pdf",
+         web_name("receiving-discrepancy-report-RDR-0224-02.pdf"), dep_index["exhibit 2"]],
+        ["Kettering 3", "Tri-County delivery receipt, PRO 0047-2219-6", "2026-02-24", web_name("pod-TCF-889104.pdf"),
          dep_index["exhibit 3"]],
         ["Kettering 4", "Email T. Kettering to TCFL dispatch re unclaimed pallet", "2026-03-02",
          "2026-03-02_unclaimed-pallet-Q3.eml", dep_index["exhibit 4"]],
-        ["Kettering 5", "Invoice INV-2026/0347", "2026-02-20", "INV-2026-0347.pdf", dep_index["exhibit 5"]],
+        ["Kettering 5", "Invoice INV-2026/0347", "2026-02-20", web_name("INV-2026-0347.pdf"), dep_index["exhibit 5"]],
     ]
     write_csv(out("delacroix-m", "deposition-exhibits-kettering.csv"), header, rows)
 
@@ -938,6 +1059,7 @@ nav a{margin-right:12px}</style></head>
 
 
 def eml(custodian, filename, headers, text=None, html=None, attachments=(), extra_top=None):
+    attachments = [web_attachment(*a) for a in attachments]
     m = email_msg(headers, text, html, attachments, boundary_seed=filename.split("_")[0].replace("-", ""))
     path = note(out(custodian, filename))
     data = m.as_bytes(policy=m.policy)
@@ -1334,11 +1456,15 @@ def outlook_msg(subject, frm, to, sent, text, html=None, cc=(), msgid=None, in_r
 
 def _file_att(name, data, mime):
     import outlook as o
+    name, data, *mt = web_attachment(name, data, *mime.split("/"))
+    mime = "/".join(mt)
     return o.Att({0x3707: (o.STR, name), 0x3704: (o.STR, name), 0x3001: (o.STR, name), 0x370E: (o.STR, mime),
                   0x0E20: (o.LONG, len(data))}, data)
 
 
 def pickup_order_pdf() -> bytes:
+    if common.WEB:
+        return pickup_order_docx()
     d = pymupdf.open()
     p = d.new_page(width=LETTER.width, height=LETTER.height)
     lines = [("TRI-COUNTY FREIGHT LINES, INC. - PICKUP ORDER", 14), ("", 11),
@@ -1358,6 +1484,22 @@ def pickup_order_pdf() -> bytes:
                     "creationDate": "D:20260302151000-05'00'", "modDate": "D:20260302151000-05'00'",
                     "subject": "", "keywords": ""})
     return d.tobytes(garbage=4, deflate=True, no_new_id=True)
+
+
+def pickup_order_docx() -> bytes:
+    w = writer("Pickup order PU-0304-118", "Tri-County Freight Lines", "20260302151000")
+    w.line("TRI-COUNTY FREIGHT LINES, INC. - PICKUP ORDER", "sans-bold", 14)
+    w.space(8)
+    for text in ["Pickup order: PU-0304-118", "Date: 03/04/2026  AM run",
+                 "Pick up at: Bellwether Marine Systems, Inc., 2200 Industrial Pkwy, Dock 4, Norfolk VA",
+                 "Contact: T. Kettering, receiving", "Reference: PRO 0047-2219-6 (BOL TCF-889104)",
+                 "Pieces: 1 pallet, unlabeled, shrink wrap printed HFS   Weight: 1,410 lb",
+                 "Driver: R. Ames   Truck: 4471",
+                 "Disposition: refused freight, hold at Richmond terminal pending shipper instructions"]:
+        w.line(text, "sans", 11)
+    buf = io.BytesIO()
+    w.save(buf)
+    return buf.getvalue()
 
 
 def outlook_files():
@@ -1506,15 +1648,25 @@ Tom
 
 
 def main():
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("--web", metavar="DIR", help="write the web corpus (no PDFs) under DIR")
+    a = ap.parse_args()
+    if a.web:
+        common.web_mode(a.web)
     inv = invoice_pdf()
     po = po_pdf()
     h1 = memo_pdf(False)
     h2 = memo_pdf(True)
     demand = demand_letter_pdf()
     deposition_notice_pdf()
-    pod = pod_scan()
-    discrepancy_report_scan()
-    carrier_letter_scan()
+    if common.WEB:
+        pod = pod_web()
+        discrepancy_report_docx()
+        carrier_letter_docx()
+    else:
+        pod = pod_scan()
+        discrepancy_report_scan()
+        carrier_letter_scan()
     msa_docx()
     resp = response_letter_docx()
     legal_memo_docx()
@@ -1524,7 +1676,7 @@ def main():
     htmls()
     emails(inv, po, pod, demand, resp)
     outlook_files()
-    dep_path = out("delacroix-m", "deposition-kettering-2026-04-28.pdf")
+    dep_path = out("delacroix-m", "deposition-kettering-2026-04-28.pdf")   # .txt in the web corpus
     dep_index = build_deposition(dep_path)
     note(dep_path)
     exhibit_list_csv(dep_index)
