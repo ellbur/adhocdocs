@@ -22,8 +22,9 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-pub const CSP: &str = "default-src 'none'; img-src adhoc: http://adhoc.localhost data:; \
-    style-src 'unsafe-inline' adhoc: http://adhoc.localhost; script-src 'none'; form-action 'none'; frame-src 'none'";
+// 'self': the viewer's own URLs, in a browser (web.rs); adhoc: in a native web view
+pub const CSP: &str = "default-src 'none'; img-src 'self' adhoc: http://adhoc.localhost data:; \
+    style-src 'unsafe-inline' 'self' adhoc: http://adhoc.localhost; script-src 'none'; form-action 'none'; frame-src 'none'";
 
 const SHELL_HTML: &str = include_str!("../shell/index.html");
 const SHELL_JS: &str = include_str!("../shell/shell.js");
@@ -721,11 +722,12 @@ impl Handler {
         Response { status: 200, mime: "text/html; charset=utf-8", body: page.into_bytes(), csp: true }
     }
 
-    /// A download the user asked for (see export.rs).
-    pub fn export(&self, req: &Value) -> Value {
+    /// A download the user asked for (see export.rs): saved to the Downloads
+    /// folder, or (`browser`) sent for the browser to save.
+    pub fn export(&self, req: &Value, browser: bool) -> Value {
         let mut m = self.matter.lock().unwrap();
         m.refresh();
-        crate::export::export(&m, req)
+        if browser { crate::export::download(&m, req) } else { crate::export::export(&m, req) }
     }
 
     fn pane(&self, content: &str, path: &str) -> Response {

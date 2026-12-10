@@ -86,6 +86,11 @@ def _open(a, container) -> int:
     m = Matter.find(a.path or a.matter)
     gui.remember(m.root, opened=True)
     terminal = a.terminal
+    if a.listen:
+        # in a browser: the viewer serves the session, Claude Code in its terminal
+        if a.no_viewer or terminal not in ("auto", "beside"):
+            raise ValueError("--listen shows the session in a browser, in the viewer: leave out --no-viewer and --terminal")
+        terminal = "beside"
     if terminal == "auto":
         terminal = "here" if sys.stdin.isatty() and sys.stdout.isatty() else "beside"
         if a.agent == "opencode":
@@ -104,7 +109,7 @@ def _open(a, container) -> int:
         print(f"\033]0;adhocdocs: {m.root.name}: Claude Code\007", end="", flush=True)      # the terminal window's title
     code = container.open_session(m, a.user, not a.no_viewer, a.command, terminal,
                                   api_socket=Path(a.api_socket).resolve() if a.api_socket else None,
-                                  test_hooks=a.test_hooks, agent=a.agent)
+                                  test_hooks=a.test_hooks, agent=a.agent, listen=a.listen)
     if code and a.hold:
         print(f"\nThe session ended with exit status {code}.", file=sys.stderr)
         _hold()
@@ -180,6 +185,9 @@ def adhoc(argv=None):
                         "program). auto: here when started from a terminal, else beside; OpenCode uses beside or window")
     s.add_argument("--hold", action="store_true", help="if the session fails, wait for Enter before exiting "
                                                        "(for a terminal window that would close)")
+    s.add_argument("--listen", metavar="ADDR",
+                   help="show the session in a browser instead of the viewer's windows: serve it on ADDR "
+                        "(127.0.0.1:8080), and print the link to open, with a token for this session")
     s.add_argument("command", nargs="*", help="run this instead of claude (after --)")
     # scripted screenshots only (tools/screenshots): the Claude API on a socket on the host, and a viewer that locates
     s.add_argument("--api-socket", help=argparse.SUPPRESS)
