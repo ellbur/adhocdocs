@@ -79,3 +79,38 @@ def test_what_changes_on_its_own_is_not_a_difference():
     b = '{"events": [{"id": "ev_01M7KME0X8XMG4P8KKN7WS3YHP", "at": "2026-11-17T02:12:33.320462Z", "sig": "3P05-gedkkihr5ZtkDATfYt74AvnlK6-kijlSRHIB8Y1fW7Uwsbi2vUenJj2QJI_vEpKJ1-RNXJcJtu7Ug1pAg", "origin": "o_HM6SNVPZ9GD187GV90YAEEFH1J", "name": "X"}]}'
     assert fakeapi.normalize(a) == fakeapi.normalize(b)
     assert fakeapi.normalize(a) != fakeapi.normalize(a.replace('"name": "X"', '"name": "Y"'))
+
+
+def agent_body(intro, answers=(), results=()):
+    """A viewer agent's request: its task in the system prompt, what it was asked first,
+    then its answers so far and the tool results to the last."""
+    msgs = [{"role": "user", "content": intro}]
+    for a in answers:
+        msgs += [{"role": "assistant", "content": a["content"]},
+                 {"role": "user", "content": [{"type": "tool_result", "tool_use_id": i, "content": t} for i, t in results]}]
+    return {"system": [{"type": "text", "text": "You check a passage against the rest of a matter."}], "messages": msgs}
+
+
+def test_the_viewers_agents_are_answered_each_from_its_own_recording():
+    search = {"content": [{"type": "tool_use", "id": "toolu_a", "name": "search", "input": {"query": "phone call"}}],
+              "stop_reason": "tool_use", "usage": {"input_tokens": 5, "output_tokens": 5}}
+    done = {"content": [{"type": "text", "text": "Nothing says otherwise."}], "stop_reason": "end_turn",
+            "usage": {"input_tokens": 5, "output_tokens": 5}}
+    calls = []
+    rec = fakeapi.Agents(None, upstream=lambda b, h: (calls.append(b), [search, done][len(calls) - 1])[1])
+    rec.answer(agent_body("Passage A"), {})
+    rec.answer(agent_body("Passage A", [search], [("toolu_a", "3 documents")]), {})
+    recorded = rec.recorded()
+    assert len(recorded) == 1 and [t["response"] for t in recorded[0]["turns"]] == [search, done]
+
+    # replayed: each conversation by what it was asked, each turn by the answers it holds
+    r = fakeapi.Agents(recorded, think=0)
+    assert r.answer(agent_body("Passage A"), {}) == search
+    assert r.answer(agent_body("Passage A", [search], [("toolu_a", "3 documents")]), {}) == done
+    assert r.report()["problems"] == []
+
+    # a search that finds something else is a stale recording, and so is a passage not recorded
+    r = fakeapi.Agents(recorded, think=0)
+    r.answer(agent_body("Passage A", [search], [("toolu_a", "5 documents")]), {})
+    r.answer(agent_body("Passage B"), {})
+    assert [p["kind"] for p in r.report()["problems"]] == ["agent tool result", "agent request not recorded"]

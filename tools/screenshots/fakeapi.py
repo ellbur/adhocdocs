@@ -252,7 +252,8 @@ class Replay:
         want = t.get("results") or []
         got = got_results
         if len(want) != len(got):
-            self.problem(turn=i, kind="tool results", detail=f"recorded {len(want)}, replayed {len(got)}")
+            self.problem(turn=i, kind="tool results", detail=f"recorded {len(want)}, replayed {len(got)}",
+                         replayed=[g["content"][:2000] for g in got])
             return
         for w, g in zip(want, got):
             if normalize(w["content"]) != normalize(g["content"]) or bool(w.get("is_error")) != bool(g.get("is_error")):
@@ -352,6 +353,173 @@ def handler_for(replay: Replay):
                 pass
             replay.served(label, response)
     return H
+
+
+# -- the viewer's own agents ----------------------------------------------------------------------
+#
+# Agents the viewer starts (worker.py, docread.py, suggest.py) call the Claude API themselves,
+# from the host, not through Claude Code. A scenario points them at a server of their own
+# (Agents, below) through the viewer's environment (ANTHROPIC_BASE_URL). Several can run at
+# once, so a request is matched to its conversation by what starts it (its system prompt's
+# first words and its first message), and to a turn by how many answers it already holds. The
+# tool results it carries are checked against the recording, as Claude Code's are.
+#
+# In the cassette, beside "turns":
+#
+#     "agents": [{"key": "…", "task": "the system prompt's first words", "intro": "the first message's start",
+#                 "turns": [{"results": [{"tool_use_id": "…", "content": "…"}], "response": {…}}, …]}, …]
+
+def intro_of(body: dict) -> str:
+    """The text of a request's first message: what the agent was asked, with its document."""
+    msgs = body.get("messages") or []
+    return text_of(msgs[0].get("content")) if msgs else ""
+
+
+def agent_key(body: dict) -> str:
+    return hashlib.sha256((side_kind(body) + "\n" + normalize(intro_of(body))).encode()).hexdigest()[:16]
+
+
+def answers_held(body: dict) -> int:
+    return sum(1 for m in body.get("messages") or [] if m.get("role") == "assistant")
+
+
+class Agents:
+    """Answers the viewer's agents: from the cassette's "agents" (replay), or (``upstream``, a
+    function sending a request to the Claude API) from the API, kept for the cassette (record)."""
+
+    def __init__(self, recorded: list | None, think=1.0, upstream=None, log_path: Path | None = None):
+        self.convs = {c["key"]: c for c in recorded or []}
+        self.order = list(self.convs)
+        self.think, self.upstream = think, upstream
+        self.lock = threading.Lock()
+        self.problems: list[dict] = []
+        self.served: dict[str, int] = {}          # key -> turns answered
+        self.log = open(log_path, "a", encoding="utf-8") if log_path else None
+
+    def note(self, **kw):
+        if self.log:
+            self.log.write(json.dumps({"at": round(time.time(), 3), **kw}) + "\n")
+            self.log.flush()
+
+    def problem(self, **kw):
+        self.problems.append(kw)
+        log("stale (an agent):", json.dumps(kw)[:300])
+
+    def answer(self, body: dict, headers: dict) -> dict:
+        key, n = agent_key(body), answers_held(body)
+        got = tool_results(last_user(body))
+        if self.upstream:
+            response = self.upstream(body, headers)
+            with self.lock:
+                c = self.convs.get(key)
+                if c is None:
+                    c = self.convs[key] = {"key": key, "task": side_kind(body)[13:], "intro": intro_of(body)[:400], "turns": []}
+                    self.order.append(key)
+                c["turns"][n:] = [{"results": got, "response": response}]
+            self.note(key=key, turn=n, recorded=True)
+            return response
+        with self.lock:
+            c = self.convs.get(key)
+            if c is None:
+                self.problem(kind="agent request not recorded", task=side_kind(body)[13:], intro=intro_of(body)[:300])
+                return {"content": [{"type": "text", "text": "(not recorded)"}], "stop_reason": "end_turn",
+                        "usage": {"input_tokens": 1, "output_tokens": 1}}
+            if n >= len(c["turns"]):
+                self.problem(kind="agent asked past the recording", task=c["task"], turn=n)
+                return {"content": [{"type": "text", "text": "(the recording ends here)"}], "stop_reason": "end_turn",
+                        "usage": {"input_tokens": 1, "output_tokens": 1}}
+            t = c["turns"][n]
+            want = t.get("results") or []
+            if len(want) != len(got):
+                self.problem(kind="agent tool results", task=c["task"], turn=n, detail=f"recorded {len(want)}, replayed {len(got)}")
+            else:
+                for w, g in zip(want, got):
+                    if normalize(w["content"]) != normalize(g["content"]) or bool(w.get("is_error")) != bool(g.get("is_error")):
+                        self.problem(kind="agent tool result", task=c["task"], turn=n, tool_use_id=w["tool_use_id"],
+                                     recorded=w["content"][:2000], replayed=g["content"][:2000])
+            self.served[key] = max(self.served.get(key, 0), n + 1)
+        self.note(key=key, turn=n)
+        time.sleep(self.think)                 # the model at work, so the viewer's progress shows
+        return t["response"]
+
+    def report(self) -> dict:
+        return {"conversations": len(self.convs), "replayed": len(self.served), "problems": self.problems}
+
+    def recorded(self) -> list:
+        return [self.convs[k] for k in self.order]
+
+
+def upstream_api(key: str, base="https://api.anthropic.com"):
+    """For recording: a request sent on to the Claude API, whole (not streamed), with the
+    agent's own version and beta headers; the answer as the cassette keeps it."""
+    import urllib.request
+    def send(body: dict, headers: dict) -> dict:
+        body = {k: v for k, v in body.items() if k != "stream"}
+        h = {"content-type": "application/json", "x-api-key": key,
+             "anthropic-version": headers.get("anthropic-version") or "2023-06-01"}
+        if headers.get("anthropic-beta"):
+            h["anthropic-beta"] = headers["anthropic-beta"]
+        path = headers.get(":path") or "/v1/messages"
+        req = urllib.request.Request(base + path, data=json.dumps(body).encode(), headers=h, method="POST")
+        with urllib.request.urlopen(req, timeout=600) as r:
+            msg = json.loads(r.read())
+        return {"content": msg.get("content") or [], "stop_reason": msg.get("stop_reason"), "usage": msg.get("usage") or {}}
+    return send
+
+
+def agents_handler(agents: Agents):
+    class H(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def log_message(self, *a):
+            pass
+
+        def reply_json(self, code: int, data: dict):
+            raw = json.dumps(data).encode()
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+
+        def do_POST(self):
+            path = self.path.split("?")[0]
+            n = int(self.headers.get("Content-Length") or 0)
+            try:
+                body = json.loads(self.rfile.read(n) or b"{}")
+            except ValueError:
+                body = {}
+            if not path.endswith("/v1/messages"):
+                return self.reply_json(404, {"type": "error", "error": {"type": "not_found_error", "message": "replay: not recorded"}})
+            headers = {k.lower(): v for k, v in self.headers.items()} | {":path": self.path}
+            try:
+                response = agents.answer(body, headers)
+            except Exception as e:             # recording: the API's own error, passed on
+                log("agent request failed:", e)
+                return self.reply_json(500, {"type": "error", "error": {"type": "api_error", "message": str(e)[:300]}})
+            model = body.get("model") or "claude-haiku-5-5"
+            msg_id = f"msg_agent{int(time.time() * 1000) % 10**8:08d}"
+            if not body.get("stream"):
+                return self.reply_json(200, {"id": msg_id, "type": "message", "role": "assistant", "model": model,
+                                             "stop_sequence": None, **response})
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Cache-Control", "no-cache")
+            self.send_header("Connection", "close")
+            self.end_headers()
+            self.close_connection = True
+            try:
+                stream(lambda b: (self.wfile.write(b), self.wfile.flush()), response, model, Pace(0, 0, 0), msg_id)
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+    return H
+
+
+def serve_agents(agents: Agents) -> ThreadingHTTPServer:
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), agents_handler(agents))
+    srv.daemon_threads = True
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    return srv
 
 
 class UnixHTTPServer(ThreadingHTTPServer):

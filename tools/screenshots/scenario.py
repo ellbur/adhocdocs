@@ -133,10 +133,12 @@ class Session:
 # -- one scenario --------------------------------------------------------------------------------
 
 def run(name: str, base, out: Path, tmp: Path, direct: bool, display: str, human=True, accept=False,
-        turn_limit=600.0, record=False) -> dict:
+        turn_limit=600.0, record=False, record_agents=False) -> dict:
     """Replay a scenario's recording, or (``record``) record it: the same
     session, with the Claude API (through recorder.py) answering instead of
-    fakeapi.py."""
+    fakeapi.py. ``record_agents``: Claude Code's side replayed, and the
+    viewer's own agents answered by the Claude API, their answers written
+    into the recording."""
     spec = tomllib.loads((SCENARIOS / f"{name}.toml").read_text(encoding="utf-8"))
     cassette_path = SCENARIOS / f"{name}.cassette.json"
     pace = spec.get("pace", {})
@@ -160,6 +162,20 @@ def run(name: str, base, out: Path, tmp: Path, direct: bool, display: str, human
                                                        pace.get("tool", 0.4)),
                                 here / "api.log")
     serve = recorder.serve if record else fakeapi.serve
+    # the viewer's own agents (outlines, checks, suggestions): a server of their own, through the
+    # viewer's environment; recorded from the API with record_agents
+    if record_agents:
+        from adhocdocs import keys
+        if not keys.get("anthropic"):
+            raise Failed("recording the agents needs an Anthropic API key (the launcher's, or ANTHROPIC_API_KEY)")
+        agents = fakeapi.Agents(None, upstream=fakeapi.upstream_api(keys.get("anthropic")), log_path=here / "agents.log")
+    else:
+        recorded = json.loads(cassette_path.read_text(encoding="utf-8")).get("agents") if cassette_path.exists() else None
+        agents = fakeapi.Agents(recorded, think=float(pace.get("agent_think", 1.0)) if human else 0.05,
+                                log_path=here / "agents.log")
+    agents_srv = fakeapi.serve_agents(agents)
+    agents_env = {"ANTHROPIC_BASE_URL": f"http://127.0.0.1:{agents_srv.server_address[1]}",
+                  "ANTHROPIC_API_KEY": "sk-ant-agents-replay-000000000000"}
     if direct:
         # Tool output says where the matter is; in a session that's /matter.
         replay.aliases = {str(m.root): "/matter"}
@@ -205,7 +221,7 @@ def run(name: str, base, out: Path, tmp: Path, direct: bool, display: str, human
             if Path(HOST_SIGNIN).is_dir() and os.geteuid() == 0 and shutil.which("unshare"):
                 run_cmd = ["unshare", "-m", "--propagation", "private", "sh", "-c",
                            'mount -t tmpfs none "$0" && exec "$@"', HOST_SIGNIN, *run_cmd]
-            v = Viewer(m, screen, home, run=run_cmd, cwd=m.root / "workspace", sock=sock)
+            v = Viewer(m, screen, home, run=run_cmd, cwd=m.root / "workspace", sock=sock, extra_env=agents_env)
         else:
             api_sock = here / "api.sock"
             srv = serve(replay, unix=str(api_sock))
@@ -220,7 +236,7 @@ def run(name: str, base, out: Path, tmp: Path, direct: bool, display: str, human
             sock = container.run_dir(m) / "1" / "viewer.sock"
             launcher = [str(BIN / "adhoc"), "open", str(m.root), "--terminal", "beside", "--user", "user:screenshots",
                         "--api-socket", str(api_sock), "--test-hooks", "--", "claude", *CLAUDE_ARGS]
-            v = Viewer(m, screen, home, sock=sock, launcher=launcher, extra_env=podman_env(here))
+            v = Viewer(m, screen, home, sock=sock, launcher=launcher, extra_env={**podman_env(here), **agents_env})
         workdir = here / "work"
         video = spec.get("video", True) and not record
         # Claude Code has started when its prompt shows
@@ -289,7 +305,8 @@ def run(name: str, base, out: Path, tmp: Path, direct: bool, display: str, human
             subprocess.run(["podman", "rm", "-f", "-t", "1", f"{container.slug(m)}-1"],
                            capture_output=True)
         screen.close()
-        for f in ("api.log", "viewer-home/viewer.log"):
+        agents_srv.shutdown()
+        for f in ("api.log", "agents.log", "ann-api.log", "viewer-home/viewer.log"):
             if (here / f).exists():
                 shutil.copyfile(here / f, out / f"{name}.{Path(f).name}")
         run_log = m.root / "run"
@@ -299,6 +316,11 @@ def run(name: str, base, out: Path, tmp: Path, direct: bool, display: str, human
     if accept:
         cassette_path.write_text(json.dumps(replay.accepted(), indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
         log(f"  wrote what the tools printed into {cassette_path.name}")
+    if record_agents and not replay.problems and not agents.problems:
+        c = json.loads(cassette_path.read_text(encoding="utf-8"))
+        c["agents"] = agents.recorded()
+        cassette_path.write_text(json.dumps(c, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
+        log(f"  wrote the agents' answers into {cassette_path.name}: {len(c['agents'])} conversations")
     if record and not replay.problems:
         version = (HERE / "claude-code-version").read_text(encoding="utf-8").strip()
         cassette_path.write_text(json.dumps(replay.cassette(version), indent=1, ensure_ascii=False) + "\n",
@@ -306,7 +328,10 @@ def run(name: str, base, out: Path, tmp: Path, direct: bool, display: str, human
         log(f"  wrote {cassette_path.relative_to(REPO)}: {len(replay.turns)} turns, {len(replay.side)} side requests")
     if video:
         gif(out / f"{name}.mp4", out / f"{name}.gif")
-    report = {"scenario": name, **replay.report(), "shots": shots,
+    rep = replay.report()
+    a = agents.report()
+    rep["problems"] = rep["problems"] + a["problems"]
+    report = {"scenario": name, **rep, "agents": a, "shots": shots,
               "video": f"{name}.mp4" if video else None, "gif": f"{name}.gif" if video else None}
     (out / f"{name}.report.json").write_text(json.dumps(report, indent=1) + "\n", encoding="utf-8")
     return report
@@ -323,6 +348,9 @@ def main():
     r.add_argument("--display", default=":98")
     r.add_argument("--fast", action="store_true", help="no human pacing (a quick check, not for showing)")
     r.add_argument("--turn-limit", type=float, default=600.0, help="seconds Claude's answer to a prompt may take")
+    r.add_argument("--record-agents", action="store_true",
+                   help="Claude Code's side replayed, the viewer's own agents answered by the Claude API (a key "
+                        "needed), and their answers written into the recording")
     r.add_argument("--accept", action="store_true",
                    help="write what the tools printed into the recording, as the expected output: for a "
                         "recording written by hand, never to quiet a stale one (record it again)")
@@ -349,7 +377,8 @@ def main():
         log(f"scenario {name}")
         try:
             report = run(name, base, out, tmp, a.direct, a.display, human=not getattr(a, "fast", False),
-                         accept=getattr(a, "accept", False), turn_limit=a.turn_limit, record=record)
+                         accept=getattr(a, "accept", False), turn_limit=a.turn_limit, record=record,
+                         record_agents=getattr(a, "record_agents", False))
         except Failed as e:
             log(f"  failed: {e}")
             failed.append(name)

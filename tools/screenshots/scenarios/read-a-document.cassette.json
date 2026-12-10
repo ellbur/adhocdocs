@@ -1,0 +1,905 @@
+{
+ "version": 1,
+ "claude_code": "2.1.325",
+ "model": "claude-opus-5-5",
+ "note": "Claude Code isn't asked anything here. The agents' side (\"agents\") is recorded from the Claude API with scenario.py replay --record-agents.",
+ "turns": [],
+ "agents": [
+  {
+   "key": "7b00ef25dcd7597d",
+   "task": "You read one document from a legal matter for a lawyer, who ",
+   "intro": "<page 1>\n⟨1⟩ FEDERAL RULES\nOF\nCIVIL PROCEDURE\nDECEMBER 1, 2025\nU\nN U M\nE P LU RI\nB\nU\nS\nPrinted for the use\nof\nTHE COMMITTEE ON THE JUDICIARY\nHOUSE OF REPRESENTATIVES\n<page 2>\n⟨2⟩ 119TH CONGRESS\n\" COMMITTEE PRINT ! No. 4\n1st Session\nFEDERAL RULES\nOF\nCIVIL PROCEDURE\nDECEMBER 1, 2025\nU\nN U M\nE P LU RI\nB\nU\nS\nPrinted for the use\nof\nTHE COMMITTEE ON THE JUDICIARY\nHOUSE OF REPRESENTATIVES\nU.S. GOVERNMENT",
+   "turns": [
+    {
+     "results": [],
+     "response": {
+      "content": [
+       {
+        "type": "tool_use",
+        "id": "toolu_01UxM2fE1HSYihSShiCYqTBD",
+        "name": "outline",
+        "input": {
+         "entries": [
+          {
+           "level": 1,
+           "title": "Authority for Promulgation of Rules (28 U.S.C. §§ 2072–2074)",
+           "heading": "AUTHORITY FOR PROMULGATION OF RULES",
+           "block": 9
+          },
+          {
+           "level": 1,
+           "title": "Historical Note",
+           "heading": "HISTORICAL NOTE",
+           "block": 18
+          },
+          {
+           "level": 1,
+           "title": "Table of Contents",
+           "heading": "TABLE OF CONTENTS",
+           "block": 68
+          },
+          {
+           "level": 1,
+           "title": "Title I. Scope of Rules; Form of Action",
+           "heading": "TITLE I. SCOPE OF RULES; FORM OF ACTION",
+           "block": 93
+          },
+          {
+           "level": 2,
+           "title": "Rule 1. Scope and Purpose",
+           "heading": "Rule 1. Scope and Purpose",
+           "block": 93
+          },
+          {
+           "level": 2,
+           "title": "Rule 2. One Form of Action",
+           "heading": "Rule 2. One Form of Action",
+           "block": 94
+          },
+          {
+           "level": 1,
+           "title": "Title II. Commencing an Action; Service; Pleadings",
+           "heading": "TITLE II. COMMENCING AN ACTION",
+           "block": 94
+          },
+          {
+           "level": 2,
+           "title": "Rule 3. Commencing an Action",
+           "heading": "Rule 3. Commencing an Action",
+           "block": 94
+          },
+          {
+           "level": 2,
+           "title": "Rule 4. Summons",
+           "heading": "Rule 4. Summons",
+           "block": 95
+          },
+          {
+           "level": 2,
+           "title": "Rule 4.1. Serving Other Process",
+           "heading": "Rule 4.1. Serving Other Process",
+           "block": 133
+          },
+          {
+           "level": 2,
+           "title": "Rule 5. Serving and Filing Pleadings",
+           "heading": "Rule 5. Serving and Filing Pleadings",
+           "block": 135
+          },
+          {
+           "level": 2,
+           "title": "Rule 5.1. Constitutional Challenge to a Statute",
+           "heading": "Rule 5.1. Constitutional Challenge",
+           "block": 149
+          },
+          {
+           "level": 2,
+           "title": "Rule 5.2. Privacy Protection for Filings",
+           "heading": "Rule 5.2. Privacy Protection",
+           "block": 152
+          },
+          {
+           "level": 2,
+           "title": "Rule 6. Computing and Extending Time",
+           "heading": "Rule 6. Computing and Extending Time",
+           "block": 159
+          },
+          {
+           "level": 1,
+           "title": "Title III. Pleadings and Motions",
+           "heading": "TITLE III. PLEADINGS AND MOTIONS",
+           "block": 169
+          },
+          {
+           "level": 2,
+           "title": "Rule 7. Pleadings Allowed; Form of Motions",
+           "heading": "Rule 7. Pleadings Allowed",
+           "block": 169
+          },
+          {
+           "level": 2,
+           "title": "Rule 7.1. Disclosure Statement",
+           "heading": "Rule 7.1. Disclosure Statement",
+           "block": 171
+          },
+          {
+           "level": 2,
+           "title": "Rule 8. General Rules of Pleading",
+           "heading": "Rule 8. General Rules of Pleading",
+           "block": 174
+          },
+          {
+           "level": 2,
+           "title": "Rule 9. Pleading Special Matters",
+           "heading": "Rule 9. Pleading Special Matters",
+           "block": 181
+          },
+          {
+           "level": 2,
+           "title": "Rule 10. Form of Pleadings",
+           "heading": "Rule 10. Form of Pleadings",
+           "block": 187
+          },
+          {
+           "level": 2,
+           "title": "Rule 11. Signing Pleadings; Sanctions",
+           "heading": "Rule 11. Signing Pleadings",
+           "block": 189
+          },
+          {
+           "level": 2,
+           "title": "Rule 12. Defenses and Objections",
+           "heading": "Rule 12. Defenses and Objections",
+           "block": 198
+          },
+          {
+           "level": 2,
+           "title": "Rule 13. Counterclaim and Crossclaim",
+           "heading": "Rule 13. Counterclaim and Crossclaim",
+           "block": 211
+          },
+          {
+           "level": 2,
+           "title": "Rule 14. Third-Party Practice",
+           "heading": "Rule 14. Third-Party Practice",
+           "block": 217
+          },
+          {
+           "level": 2,
+           "title": "Rule 15. Amended and Supplemental Pleadings",
+           "heading": "Rule 15. Amended and Supplemental",
+           "block": 225
+          },
+          {
+           "level": 2,
+           "title": "Rule 16. Pretrial Conferences; Scheduling",
+           "heading": "Rule 16. Pretrial Conferences",
+           "block": 233
+          },
+          {
+           "level": 2,
+           "title": "Rule 16.1. Multidistrict Litigation",
+           "heading": "Rule 16.1. Multidistrict Litigation",
+           "block": 247
+          },
+          {
+           "level": 1,
+           "title": "Title IV. Parties",
+           "heading": "TITLE IV. PARTIES",
+           "block": 253
+          },
+          {
+           "level": 2,
+           "title": "Rule 17. Plaintiff and Defendant; Capacity",
+           "heading": "Rule 17. Plaintiff and Defendant",
+           "block": 253
+          },
+          {
+           "level": 2,
+           "title": "Rule 18. Joinder of Claims",
+           "heading": "Rule 18. Joinder of Claims",
+           "block": 259
+          },
+          {
+           "level": 2,
+           "title": "Rule 19. Required Joinder of Parties",
+           "heading": "Rule 19. Required Joinder",
+           "block": 260
+          },
+          {
+           "level": 2,
+           "title": "Rule 20. Permissive Joinder of Parties",
+           "heading": "Rule 20. Permissive Joinder",
+           "block": 266
+          },
+          {
+           "level": 2,
+           "title": "Rule 21. Misjoinder and Nonjoinder",
+           "heading": "Rule 21. Misjoinder and Nonjoinder",
+           "block": 269
+          },
+          {
+           "level": 2,
+           "title": "Rule 22. Interpleader",
+           "heading": "Rule 22. Interpleader",
+           "block": 269
+          },
+          {
+           "level": 2,
+           "title": "Rule 23. Class Actions",
+           "heading": "Rule 23. Class Actions",
+           "block": 272
+          },
+          {
+           "level": 2,
+           "title": "Rule 23.1. Derivative Actions",
+           "heading": "Rule 23.1. Derivative Actions",
+           "block": 296
+          },
+          {
+           "level": 2,
+           "title": "Rule 23.2. Actions Relating to Unincorporated Associations",
+           "heading": "Rule 23.2. Actions Relating",
+           "block": 300
+          },
+          {
+           "level": 2,
+           "title": "Rule 24. Intervention",
+           "heading": "Rule 24. Intervention",
+           "block": 302
+          },
+          {
+           "level": 2,
+           "title": "Rule 25. Substitution of Parties",
+           "heading": "Rule 25. Substitution of Parties",
+           "block": 306
+          },
+          {
+           "level": 1,
+           "title": "Title V. Disclosures and Discovery",
+           "heading": "TITLE V. DISCLOSURES AND DISCOVERY",
+           "block": 310
+          },
+          {
+           "level": 2,
+           "title": "Rule 26. Duty to Disclose; Discovery",
+           "heading": "Rule 26. Duty to Disclose",
+           "block": 311
+          },
+          {
+           "level": 2,
+           "title": "Rule 27. Depositions to Perpetuate Testimony",
+           "heading": "Rule 27. Depositions to Perpetuate",
+           "block": 360
+          },
+          {
+           "level": 2,
+           "title": "Rule 28. Persons Before Whom Depositions May Be Taken",
+           "heading": "Rule 28. Persons Before Whom",
+           "block": 369
+          },
+          {
+           "level": 2,
+           "title": "Rule 29. Stipulations About Discovery Procedure",
+           "heading": "Rule 29. Stipulations About",
+           "block": 374
+          },
+          {
+           "level": 2,
+           "title": "Rule 30. Depositions by Oral Examination",
+           "heading": "Rule 30. Depositions by Oral",
+           "block": 376
+          },
+          {
+           "level": 2,
+           "title": "Rule 31. Depositions by Written Questions",
+           "heading": "Rule 31. Depositions by Written",
+           "block": 399
+          },
+          {
+           "level": 2,
+           "title": "Rule 32. Using Depositions in Court Proceedings",
+           "heading": "Rule 32. Using Depositions",
+           "block": 406
+          },
+          {
+           "level": 2,
+           "title": "Rule 33. Interrogatories to Parties",
+           "heading": "Rule 33. Interrogatories to Parties",
+           "block": 418
+          },
+          {
+           "level": 2,
+           "title": "Rule 34. Producing Documents",
+           "heading": "Rule 34. Producing Documents",
+           "block": 425
+          },
+          {
+           "level": 2,
+           "title": "Rule 35. Physical and Mental Examinations",
+           "heading": "Rule 35. Physical and Mental",
+           "block": 433
+          },
+          {
+           "level": 2,
+           "title": "Rule 36. Requests for Admission",
+           "heading": "Rule 36. Requests for Admission",
+           "block": 439
+          },
+          {
+           "level": 2,
+           "title": "Rule 37. Failure to Make Disclosures; Sanctions",
+           "heading": "Rule 37. Failure to Make Disclosures",
+           "block": 446
+          },
+          {
+           "level": 1,
+           "title": "Title VI. Trials",
+           "heading": "TITLE VI. TRIALS",
+           "block": 467
+          },
+          {
+           "level": 2,
+           "title": "Rule 38. Right to a Jury Trial; Demand",
+           "heading": "Rule 38. Right to a Jury Trial",
+           "block": 467
+          },
+          {
+           "level": 2,
+           "title": "Rule 39. Trial by Jury or by the Court",
+           "heading": "Rule 39. Trial by Jury",
+           "block": 471
+          },
+          {
+           "level": 2,
+           "title": "Rule 40. Scheduling Cases for Trial",
+           "heading": "Rule 40. Scheduling Cases",
+           "block": 473
+          },
+          {
+           "level": 2,
+           "title": "Rule 41. Dismissal of Actions",
+           "heading": "Rule 41. Dismissal of Actions",
+           "block": 473
+          },
+          {
+           "level": 2,
+           "title": "Rule 42. Consolidation; Separate Trials",
+           "heading": "Rule 42. Consolidation; Separate",
+           "block": 479
+          },
+          {
+           "level": 2,
+           "title": "Rule 43. Taking Testimony",
+           "heading": "Rule 43. Taking Testimony",
+           "block": 481
+          },
+          {
+           "level": 2,
+           "title": "Rule 44. Proving an Official Record",
+           "heading": "Rule 44. Proving an Official Record",
+           "block": 483
+          },
+          {
+           "level": 2,
+           "title": "Rule 44.1. Determining Foreign Law",
+           "heading": "Rule 44.1. Determining Foreign Law",
+           "block": 489
+          },
+          {
+           "level": 2,
+           "title": "Rule 45. Subpoena",
+           "heading": "Rule 45. Subpoena",
+           "block": 491
+          },
+          {
+           "level": 2,
+           "title": "Rule 46. Objecting to a Ruling or Order",
+           "heading": "Rule 46. Objecting to a Ruling",
+           "block": 515
+          },
+          {
+           "level": 2,
+           "title": "Rule 47. Selecting Jurors",
+           "heading": "Rule 47. Selecting Jurors",
+           "block": 516
+          },
+          {
+           "level": 2,
+           "title": "Rule 48. Number of Jurors; Verdict; Polling",
+           "heading": "Rule 48. Number of Jurors",
+           "block": 517
+          },
+          {
+           "level": 2,
+           "title": "Rule 49. Special Verdict; General Verdict",
+           "heading": "Rule 49. Special Verdict",
+           "block": 519
+          },
+          {
+           "level": 2,
+           "title": "Rule 50. Judgment as a Matter of Law",
+           "heading": "Rule 50. Judgment as a Matter",
+           "block": 525
+          },
+          {
+           "level": 2,
+           "title": "Rule 51. Instructions to the Jury",
+           "heading": "Rule 51. Instructions to the Jury",
+           "block": 531
+          },
+          {
+           "level": 2,
+           "title": "Rule 52. Findings and Conclusions by the Court",
+           "heading": "Rule 52. Findings and Conclusions",
+           "block": 538
+          },
+          {
+           "level": 2,
+           "title": "Rule 53. Masters",
+           "heading": "Rule 53. Masters",
+           "block": 543
+          },
+          {
+           "level": 1,
+           "title": "Title VII. Judgment",
+           "heading": "TITLE VII. JUDGMENT",
+           "block": 555
+          },
+          {
+           "level": 2,
+           "title": "Rule 54. Judgment; Costs",
+           "heading": "Rule 54. Judgment; Costs",
+           "block": 555
+          },
+          {
+           "level": 2,
+           "title": "Rule 55. Default; Default Judgment",
+           "heading": "Rule 55. Default; Default Judgment",
+           "block": 563
+          },
+          {
+           "level": 2,
+           "title": "Rule 56. Summary Judgment",
+           "heading": "Rule 56. Summary Judgment",
+           "block": 567
+          },
+          {
+           "level": 2,
+           "title": "Rule 57. Declaratory Judgment",
+           "heading": "Rule 57. Declaratory Judgment",
+           "block": 575
+          },
+          {
+           "level": 2,
+           "title": "Rule 58. Entering Judgment",
+           "heading": "Rule 58. Entering Judgment",
+           "block": 576
+          },
+          {
+           "level": 2,
+           "title": "Rule 59. New Trial; Altering or Amending",
+           "heading": "Rule 59. New Trial",
+           "block": 581
+          },
+          {
+           "level": 2,
+           "title": "Rule 60. Relief from a Judgment or Order",
+           "heading": "Rule 60. Relief from a Judgment",
+           "block": 585
+          },
+          {
+           "level": 2,
+           "title": "Rule 61. Harmless Error",
+           "heading": "Rule 61. Harmless Error",
+           "block": 590
+          },
+          {
+           "level": 2,
+           "title": "Rule 62. Stay of Proceedings",
+           "heading": "Rule 62. Stay of Proceedings",
+           "block": 591
+          },
+          {
+           "level": 2,
+           "title": "Rule 62.1. Indicative Ruling",
+           "heading": "Rule 62.1. Indicative Ruling",
+           "block": 597
+          },
+          {
+           "level": 2,
+           "title": "Rule 63. Judge's Inability to Proceed",
+           "heading": "Rule 63. Judge's Inability",
+           "block": 599
+          },
+          {
+           "level": 1,
+           "title": "Title VIII. Provisional and Final Remedies",
+           "heading": "TITLE VIII. PROVISIONAL AND FINAL REMEDIES",
+           "block": 601
+          },
+          {
+           "level": 2,
+           "title": "Rule 64. Seizing a Person or Property",
+           "heading": "Rule 64. Seizing a Person",
+           "block": 601
+          },
+          {
+           "level": 2,
+           "title": "Rule 65. Injunctions and Restraining Orders",
+           "heading": "Rule 65. Injunctions and Restraining",
+           "block": 602
+          },
+          {
+           "level": 2,
+           "title": "Rule 65.1. Proceedings Against a Security Provider",
+           "heading": "Rule 65.1. Proceedings Against",
+           "block": 610
+          },
+          {
+           "level": 2,
+           "title": "Rule 66. Receivers",
+           "heading": "Rule 66. Receivers",
+           "block": 613
+          },
+          {
+           "level": 2,
+           "title": "Rule 67. Deposit into Court",
+           "heading": "Rule 67. Deposit into Court",
+           "block": 614
+          },
+          {
+           "level": 2,
+           "title": "Rule 68. Offer of Judgment",
+           "heading": "Rule 68. Offer of Judgment",
+           "block": 616
+          },
+          {
+           "level": 2,
+           "title": "Rule 69. Execution",
+           "heading": "Rule 69. Execution",
+           "block": 619
+          },
+          {
+           "level": 2,
+           "title": "Rule 70. Enforcing a Judgment for a Specific Act",
+           "heading": "Rule 70. Enforcing a Judgment",
+           "block": 621
+          },
+          {
+           "level": 2,
+           "title": "Rule 71. Enforcing Relief For or Against a Nonparty",
+           "heading": "Rule 71. Enforcing Relief",
+           "block": 624
+          },
+          {
+           "level": 1,
+           "title": "Title IX. Special Proceedings",
+           "heading": "TITLE IX. SPECIAL PROCEEDINGS",
+           "block": 624
+          },
+          {
+           "level": 2,
+           "title": "Rule 71.1. Condemning Real or Personal Property",
+           "heading": "Rule 71.1. Condemning Real",
+           "block": 625
+          },
+          {
+           "level": 2,
+           "title": "Rule 72. Magistrate Judges: Pretrial Order",
+           "heading": "Rule 72. Magistrate Judges",
+           "block": 650
+          },
+          {
+           "level": 2,
+           "title": "Rule 73. Magistrate Judges: Trial by Consent",
+           "heading": "Rule 73. Magistrate Judges",
+           "block": 655
+          },
+          {
+           "level": 2,
+           "title": "Rules 74–76 [Abrogated]",
+           "heading": "Rule 74. [Abrogated",
+           "block": 658
+          },
+          {
+           "level": 1,
+           "title": "Title X. District Courts and Clerks",
+           "heading": "TITLE X. DISTRICT COURTS AND CLERKS",
+           "block": 659
+          },
+          {
+           "level": 2,
+           "title": "Rule 77. Conducting Business; Clerk's Authority",
+           "heading": "Rule 77. Conducting Business",
+           "block": 659
+          },
+          {
+           "level": 2,
+           "title": "Rule 78. Hearing Motions; Submission on Briefs",
+           "heading": "Rule 78. Hearing Motions",
+           "block": 663
+          },
+          {
+           "level": 2,
+           "title": "Rule 79. Records Kept by the Clerk",
+           "heading": "Rule 79. Records Kept",
+           "block": 665
+          },
+          {
+           "level": 2,
+           "title": "Rule 80. Stenographic Transcript as Evidence",
+           "heading": "Rule 80. Stenographic Transcript",
+           "block": 670
+          },
+          {
+           "level": 1,
+           "title": "Title XI. General Provisions",
+           "heading": "TITLE XI. GENERAL PROVISIONS",
+           "block": 670
+          },
+          {
+           "level": 2,
+           "title": "Rule 81. Applicability of the Rules in General",
+           "heading": "Rule 81. Applicability of the Rules",
+           "block": 670
+          },
+          {
+           "level": 2,
+           "title": "Rule 82. Jurisdiction and Venue Unaffected",
+           "heading": "Rule 82. Jurisdiction and Venue",
+           "block": 680
+          },
+          {
+           "level": 2,
+           "title": "Rule 83. Rules by District Courts",
+           "heading": "Rule 83. Rules by District Courts",
+           "block": 681
+          },
+          {
+           "level": 2,
+           "title": "Rule 84. [Abrogated]",
+           "heading": "Rule 84. [Abrogated]",
+           "block": 685
+          },
+          {
+           "level": 2,
+           "title": "Rule 85. Title",
+           "heading": "Rule 85. Title",
+           "block": 685
+          },
+          {
+           "level": 2,
+           "title": "Rule 86. Effective Dates",
+           "heading": "Rule 86. Effective Dates",
+           "block": 685
+          },
+          {
+           "level": 2,
+           "title": "Rule 87. Civil Rules Emergency",
+           "heading": "Rule 87. Civil Rules Emergency",
+           "block": 687
+          },
+          {
+           "level": 1,
+           "title": "Appendix of Forms [Abrogated]",
+           "heading": "APPENDIX OF FORMS",
+           "block": 692
+          },
+          {
+           "level": 1,
+           "title": "Supplemental Rules for Admiralty or Maritime Claims and Asset Forfeiture Actions",
+           "heading": "SUPPLEMENTAL RULES FOR ADMIRALTY",
+           "block": 693
+          },
+          {
+           "level": 2,
+           "title": "Rule A. Scope of Rules",
+           "heading": "Rule A. Scope of Rules",
+           "block": 693
+          },
+          {
+           "level": 2,
+           "title": "Rule B. In Personam Actions",
+           "heading": "Rule B. In Personam Actions",
+           "block": 695
+          },
+          {
+           "level": 2,
+           "title": "Rule C. In Rem Actions",
+           "heading": "Rule C. In Rem Actions",
+           "block": 703
+          },
+          {
+           "level": 2,
+           "title": "Rule D. Possessory, Petitory, and Partition",
+           "heading": "Rule D. Possessory, Petitory",
+           "block": 714
+          },
+          {
+           "level": 2,
+           "title": "Rule E. Actions in Rem and Quasi in Rem",
+           "heading": "Rule E. Actions in Rem",
+           "block": 716
+          },
+          {
+           "level": 2,
+           "title": "Rule F. Limitation of Liability",
+           "heading": "Rule F. Limitation of Liability",
+           "block": 740
+          },
+          {
+           "level": 2,
+           "title": "Rule G. Forfeiture Actions In Rem",
+           "heading": "Rule G. Forfeiture Actions",
+           "block": 757
+          },
+          {
+           "level": 1,
+           "title": "Supplemental Rules for Social Security Actions under 42 U.S.C. § 405(g)",
+           "heading": "SUPPLEMENTAL RULES FOR SOCIAL SECURITY",
+           "block": 787
+          },
+          {
+           "level": 2,
+           "title": "Rule 1. Review of Social Security Decisions",
+           "heading": "Rule 1. Review of Social Security",
+           "block": 787
+          },
+          {
+           "level": 2,
+           "title": "Rule 2. Complaint",
+           "heading": "Rule 2. Complaint",
+           "block": 789
+          },
+          {
+           "level": 2,
+           "title": "Rule 3. Service",
+           "heading": "Rule 3. Service",
+           "block": 790
+          },
+          {
+           "level": 2,
+           "title": "Rule 4. Answer; Motions; Time",
+           "heading": "Rule 4. Answer; Motions; Time",
+           "block": 791
+          },
+          {
+           "level": 2,
+           "title": "Rule 5. Presenting the Action for Decision",
+           "heading": "Rule 5. Presenting the Action",
+           "block": 792
+          },
+          {
+           "level": 2,
+           "title": "Rule 6. Plaintiff's Brief",
+           "heading": "Rule 6. Plaintiff's Brief",
+           "block": 794
+          },
+          {
+           "level": 2,
+           "title": "Rule 7. Commissioner's Brief",
+           "heading": "Rule 7. Commissioner's Brief",
+           "block": 794
+          },
+          {
+           "level": 2,
+           "title": "Rule 8. Reply Brief",
+           "heading": "Rule 8. Reply Brief",
+           "block": 795
+          }
+         ]
+        },
+        "caller": {
+         "type": "direct"
+        }
+       }
+      ],
+      "stop_reason": "tool_use",
+      "usage": {
+       "input_tokens": 335,
+       "cache_creation_input_tokens": 0,
+       "cache_read_input_tokens": 153927,
+       "cache_creation": {
+        "ephemeral_5m_input_tokens": 0,
+        "ephemeral_1h_input_tokens": 0
+       },
+       "output_tokens": 6544,
+       "output_tokens_details": {
+        "thinking_tokens": 0
+       },
+       "service_tier": "standard",
+       "inference_geo": "global",
+       "speed": "standard"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "key": "944384a6524359b9",
+   "task": "You read one document from a legal matter for a lawyer, who ",
+   "intro": "<page 1>\n⟨1⟩ FEDERAL RULES\nOF\nCIVIL PROCEDURE\nDECEMBER 1, 2025\nU\nN U M\nE P LU RI\nB\nU\nS\nPrinted for the use\nof\nTHE COMMITTEE ON THE JUDICIARY\nHOUSE OF REPRESENTATIVES\n<page 2>\n⟨2⟩ 119TH CONGRESS\n\" COMMITTEE PRINT ! No. 4\n1st Session\nFEDERAL RULES\nOF\nCIVIL PROCEDURE\nDECEMBER 1, 2025\nU\nN U M\nE P LU RI\nB\nU\nS\nPrinted for the use\nof\nTHE COMMITTEE ON THE JUDICIARY\nHOUSE OF REPRESENTATIVES\nU.S. GOVERNMENT",
+   "turns": [
+    {
+     "results": [],
+     "response": {
+      "content": [
+       {
+        "type": "thinking",
+        "thinking": "",
+        "signature": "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"
+       },
+       {
+        "type": "tool_use",
+        "id": "toolu_012hSWxguohSdm5wNHRMi2eY",
+        "name": "find",
+        "input": {
+         "note": "",
+         "results": [
+          {
+           "block": 198,
+           "from": "A defendant must serve an answer:",
+           "to": "served with the summons and complaint; or",
+           "why": "Default rule: answer due 21 days after being served with the summons and complaint."
+          },
+          {
+           "block": 199,
+           "from": "(ii) if it has timely waived service under Rule 4(d),",
+           "to": "outside any judicial district of the United States.",
+           "why": "If service was timely waived, answer due 60 days after the waiver request was sent, or 90 days if sent abroad."
+          },
+          {
+           "block": 103,
+           "from": "A defendant who, before being served with process",
+           "to": "outside any judicial district of the United States.",
+           "why": "A defendant who timely returns a waiver has 60 days from the request (90 if sent outside the U.S.) to answer."
+          },
+          {
+           "block": 200,
+           "from": "The United States, a United States agency",
+           "to": "60 days after service on the United States attorney.",
+           "why": "The United States, its agencies, or officers sued only officially must answer within 60 days after service on the U.S. attorney."
+          },
+          {
+           "block": 202,
+           "from": "if the court denies the motion or postpones",
+           "to": "within 14 days after notice of the court's action.",
+           "why": "If a Rule 12 motion is denied or deferred, the answer is due 14 days after notice of that ruling."
+          },
+          {
+           "block": 676,
+           "from": "objections under these rules within the longest of these periods",
+           "to": "stating the claim for relief;",
+           "why": "After removal from state court, the answer deadline is the longest of several periods, starting with 21 days after receiving the initial pleading."
+          }
+         ]
+        },
+        "caller": {
+         "type": "direct"
+        }
+       }
+      ],
+      "stop_reason": "tool_use",
+      "usage": {
+       "input_tokens": 215,
+       "cache_creation_input_tokens": 0,
+       "cache_read_input_tokens": 153927,
+       "cache_creation": {
+        "ephemeral_5m_input_tokens": 0,
+        "ephemeral_1h_input_tokens": 0
+       },
+       "output_tokens": 2881,
+       "output_tokens_details": {
+        "thinking_tokens": 2338
+       },
+       "service_tier": "standard",
+       "inference_geo": "global",
+       "speed": "standard"
+      }
+     }
+    }
+   ]
+  }
+ ]
+}

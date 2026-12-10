@@ -1,0 +1,190 @@
+{
+ "version": 1,
+ "claude_code": "2.1.325",
+ "model": "claude-opus-5-5",
+ "note": "Claude's side written in a development session (docs/SCREENSHOTS.md, Writing a recording); what the tools print, from scenario.py replay --accept; the agents' side (\"agents\") recorded from the Claude API with --record-agents.",
+ "turns": [
+  {
+   "prompt": "Set up the main issues in this dispute, and record the key people and things and how they connect.",
+   "results": [],
+   "response": {
+    "content": [
+     {
+      "type": "text",
+      "text": "I'll record four issues from the demand and the response (delivery, the TK signature, notice and the amount owed), then the people and things the dispute turns on, and how they connect."
+     },
+     {
+      "type": "tool_use",
+      "id": "toolu_01FileSetup",
+      "name": "Bash",
+      "input": {
+       "command": "set -e\nann define-facet \"delivery\" --description \"Was the order delivered under §5 of the MSA: tendered at Dock 4 on 24 Feb and signed for by receiving personnel?\" --requested-by user >/dev/null\nann define-facet \"the TK signature\" --description \"Who signed the carrier's delivery receipt as TK, and was that person Bellwether receiving personnel?\" --requested-by user >/dev/null\nann define-facet \"notice\" --description \"Did Bellwether give written notice of non-receipt within ten days of the 20 Feb invoice (§7.2)?\" --requested-by user >/dev/null\nann define-facet \"amount owed\" --description \"What Bellwether owes if it lost: the invoice, interest at 1.5% a month (§4.3), and fees (§12).\" --requested-by user >/dev/null\ne() { ann define-entity \"$1\" --kind \"$2\" --summary \"$3\" --requested-by user >/dev/null; }\ne \"Harrowgate Fastener Supply Co.\" organization \"The seller, in Columbus; claims payment of the invoice.\"\ne \"Bellwether Marine Systems, Inc.\" organization \"The buyer, in Norfolk; says it never received the order.\"\ne \"Tri-County Freight Lines\" organization \"The carrier; reports delivery at Dock 4 on 24 Feb and took a pallet back on 4 Mar.\"\ne \"Zoë Müller\" person \"Bellwether procurement; placed the PO and wrote on 9 Mar that the shipment never arrived.\"\ne \"Dana Okafor\" person \"Harrowgate accounts receivable; her call notes record the 2 Mar and 9 Mar contacts with Zoë.\"\ne \"Thomas Kettering\" person \"Bellwether's receiving supervisor; says he was offsite on 24 Feb and didn't sign as TK.\"\ne \"José Ibáñez\" person \"Bellwether Dock 4 receiver; signed the 24 Feb receiving discrepancy report.\"\ne \"Marcus Delacroix-Hale\" person \"Bellwether's general counsel; wrote the 2 Apr response to the demand.\"\ne \"Master Supply Agreement\" contract \"The 3 Nov 2025 supply contract: delivery (§5), labeling (§6), notice of claims (§7.2), fees (§12).\"\ne \"PO-BMS-26-0112\" identifier \"Bellwether's 9 Feb purchase order, \\$48,612.50 with freight.\"\ne \"INV-2026/0347\" identifier \"Harrowgate's 20 Feb invoice for the PO, due 7 Mar; unpaid.\"\ne \"Bay Q-3\" place \"Bellwether's quarantine bay, where an unlabeled pallet sat from 24 Feb to 4 Mar.\"\nl() { ann link \"$1\" \"$2\" \"$3\" --summary \"$4\" --requested-by user >/dev/null; }\nl \"Zoë Müller\" \"works for\" \"Bellwether Marine Systems, Inc.\" \"Procurement\"\nl \"Dana Okafor\" \"works for\" \"Harrowgate Fastener Supply Co.\" \"Accounts receivable\"\nl \"Thomas Kettering\" \"supervises\" \"José Ibáñez\" \"Dock 4 receiving\"\nl \"Zoë Müller\" \"placed\" \"PO-BMS-26-0112\" \"9 Feb, needed by 27 Feb\"\nl \"Harrowgate Fastener Supply Co.\" \"invoiced\" \"INV-2026/0347\" \"20 Feb, Net 15\"\nl \"Tri-County Freight Lines\" \"delivered\" \"PO-BMS-26-0112\" \"Delivery scan 24 Feb 2:47 pm at Dock 4, signed TK\"\nl \"Zoë Müller\" \"disputed\" \"INV-2026/0347\" \"9 Mar email: the shipment never arrived\"\nl \"Bellwether Marine Systems, Inc.\" \"returned a pallet to\" \"Tri-County Freight Lines\" \"4 Mar, from Q-3, as unidentified freight\"\necho \"4 issues, 12 people and things, 8 links recorded\"",
+       "description": "Record the issues, people, things and links"
+      }
+     }
+    ],
+    "stop_reason": "tool_use",
+    "usage": {
+     "input_tokens": 12000,
+     "output_tokens": 900
+    }
+   }
+  },
+  {
+   "results": [
+    {
+     "tool_use_id": "toolu_01FileSetup",
+     "content": "4 issues, 12 people and things, 8 links recorded"
+    }
+   ],
+   "response": {
+    "content": [
+     {
+      "type": "text",
+      "text": "Done: four issues (delivery, the TK signature, notice, amount owed), twelve people and things, and eight links between them. Nothing is filed under the issues yet. Pick one with the ◇ button, and the issue menu can suggest what to file under it."
+     }
+    ],
+    "stop_reason": "end_turn",
+    "usage": {
+     "input_tokens": 13000,
+     "output_tokens": 80
+    }
+   }
+  }
+ ],
+ "agents": [
+  {
+   "key": "2c08bab5a519ba79",
+   "task": "You help a lawyer organize a legal matter by issue. An issue",
+   "intro": "The issue: notice (Did Bellwether give written notice of non-receipt within ten days of the 20 Feb invoice (§7.2)?)\n\nAlready filed under it:\n(nothing yet)\n\nNot filed under it (each with its id):\ni1 [entity] Harrowgate Fastener Supply Co. (organization) — The seller, in Columbus; claims payment of the invoice.\ni2 [entity] Bellwether Marine Systems, Inc. (organization) — The buyer, in Norfolk; says ",
+   "turns": [
+    {
+     "results": [],
+     "response": {
+      "content": [
+       {
+        "type": "tool_use",
+        "id": "toolu_01BvJB5KN4RVebK74XApnAz6",
+        "name": "suggest",
+        "input": {
+         "note": "",
+         "suggestions": [
+          {
+           "item": "i9",
+           "tier": "central",
+           "why": "§7.2 sets the ten-day written notice requirement at issue."
+          },
+          {
+           "item": "i11",
+           "tier": "central",
+           "why": "The 20 Feb invoice date starts the ten-day notice clock."
+          },
+          {
+           "item": "i19",
+           "tier": "central",
+           "why": "Zoë's 9 Mar email is the only written notice of non-receipt; timing is in question."
+          },
+          {
+           "item": "i4",
+           "tier": "central",
+           "why": "She wrote the 9 Mar notice and spoke with Dana on 2 Mar."
+          },
+          {
+           "item": "i5",
+           "tier": "central",
+           "why": "Her call notes record the 2 Mar and 9 Mar contacts, possibly earlier oral notice."
+          },
+          {
+           "item": "i17",
+           "tier": "related",
+           "why": "Shows the invoice issuance on 20 Feb and Net 15 terms."
+          },
+          {
+           "item": "i7",
+           "tier": "related",
+           "why": "His 24 Feb discrepancy report might count as earlier notice or show knowledge."
+          },
+          {
+           "item": "i8",
+           "tier": "related",
+           "why": "His 2 Apr response to the demand may raise or address notice."
+          },
+          {
+           "item": "i1",
+           "tier": "related",
+           "why": "Recipient of the notice and the party relying on §7.2."
+          },
+          {
+           "item": "i2",
+           "tier": "related",
+           "why": "The party that had to give the notice."
+          },
+          {
+           "item": "i3",
+           "tier": "related",
+           "why": "Its 24 Feb delivery report bears on whether Bellwether had cause to give notice."
+          },
+          {
+           "item": "i20",
+           "tier": "related",
+           "why": "Return on 4 Mar shows Bellwether's awareness of the pallet before its notice."
+          },
+          {
+           "item": "i18",
+           "tier": "related",
+           "why": "Delivery scan on 24 Feb frames what Bellwether knew and when."
+          },
+          {
+           "item": "i14",
+           "tier": "related",
+           "why": "Ties Dana to Harrowgate as the receiver of the contacts."
+          },
+          {
+           "item": "i13",
+           "tier": "related",
+           "why": "Ties Zoë to Bellwether as the one giving notice."
+          }
+         ]
+        },
+        "caller": {
+         "type": "direct"
+        }
+       }
+      ],
+      "stop_reason": "tool_use",
+      "usage": {
+       "input_tokens": 2080,
+       "cache_creation_input_tokens": 0,
+       "cache_read_input_tokens": 0,
+       "cache_creation": {
+        "ephemeral_5m_input_tokens": 0,
+        "ephemeral_1h_input_tokens": 0
+       },
+       "iterations": [
+        {
+         "input_tokens": 2080,
+         "output_tokens": 715,
+         "cache_read_input_tokens": 0,
+         "cache_creation_input_tokens": 0,
+         "cache_creation": {
+          "ephemeral_5m_input_tokens": 0,
+          "ephemeral_1h_input_tokens": 0
+         },
+         "type": "message",
+         "model": null
+        }
+       ],
+       "output_tokens": 715,
+       "output_tokens_details": {
+        "thinking_tokens": 0
+       },
+       "service_tier": "standard",
+       "inference_geo": "global",
+       "speed": "standard"
+      }
+     }
+    }
+   ]
+  }
+ ]
+}

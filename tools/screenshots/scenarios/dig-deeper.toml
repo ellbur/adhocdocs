@@ -1,0 +1,78 @@
+# "Does anything say otherwise?" (docs/WORKERS.md): the user selects a passage
+# and an agent checks it against the rest of the matter, sorting what it finds
+# into what says otherwise, what agrees and what adds. The card shows how far
+# it looked; "Dig deeper" sends another agent further, and its finds join the
+# check, marked new. Claude Code isn't asked anything: the agents are the
+# viewer's own (their answers are in the recording's "agents").
+caption = "Does anything say otherwise? An agent checks a passage against the matter; Dig deeper sends another one further."
+
+[screen]
+size = [1600, 1000]
+chat = 0.26
+
+[pace]
+think = 1.2
+cps = 180
+typing_ms = 45
+agent_think = 0.6      # seconds each of an agent's turns takes, so its progress shows
+
+# Off camera: the user has Zoë's own timeline of the dispute open.
+[[setup]]
+view = ["open", "{doc:muller-z/dispute-timeline-notes.txt}", "--new-pane"]
+
+[[step]]
+pause = 1.2
+
+# her account of the 2 Mar call: did she tell Dana the order hadn't arrived?
+[[step]]
+select = { text = "told her it hadn’t shown up", pane = { kind = "document" } }
+
+[[step]]
+pause = 1.0
+
+[[step]]
+click = { text = "does anything say otherwise?" }
+
+[[step]]
+pause = 3.0
+
+[[step]]
+shot = "checking"
+caption = "An agent at work on the passage: what it is reading shows in the side panel."
+
+[[step]]
+until = { selector = ".check-deeper", scroll = true }
+
+[[step]]
+pause = 1.5
+
+[[step]]
+shot = "checked"
+caption = "The answer, with what says otherwise first, and how far the agent looked."
+
+[[step]]
+click = { selector = ".check-deeper", scroll = true }
+
+[[step]]
+until = { text = "Dig deeper again", scroll = true }
+
+[[step]]
+pause = 1.5
+
+[[step]]
+shot = "deeper"
+caption = "After Dig deeper: a second agent's finds join the check, marked new, and the meter says how far they looked together."
+
+# one the second agent found
+[[step]]
+click = { selector = ".check-find.new", scroll = true }
+
+[[step]]
+pause = 2.5
+
+[[step]]
+shot = "find"
+caption = "A find opened beside the passage: Kettering's deposition, one the second agent found."
+
+[[step]]
+pause = 1.5
