@@ -175,6 +175,20 @@ pub fn add(root: &Path, paths: &[PathBuf]) -> Value {
 
 /// The user's actions on a listed file: `save` (a copy into Downloads),
 /// `remove`, or `reveal` (the folder, in the file manager).
+/// A loose file, for a browser to save (web.rs): `{download: {name, data}}`, the bytes in base64.
+pub fn download(root: &Path, kind: &str, name: &str) -> Value {
+    use base64::Engine;
+    let r = (|| {
+        let p = entry(root, kind, name)?;
+        if p.is_dir() {
+            return Err("a folder can't be downloaded from here".to_string());
+        }
+        let bytes = fs::read(&p).map_err(|e| e.to_string())?;
+        Ok(json!({"download": {"name": safe_name(name), "data": base64::engine::general_purpose::STANDARD.encode(bytes)}}))
+    })();
+    r.unwrap_or_else(|e| json!({"error": e}))
+}
+
 pub fn act(root: &Path, op: &str, kind: &str, name: &str) -> Value {
     let r = (|| -> Result<Value, String> {
         match op {
@@ -198,7 +212,11 @@ pub fn act(root: &Path, op: &str, kind: &str, name: &str) -> Value {
             "reveal" => {
                 let dir = kind_dir(root, kind)?;
                 fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+                #[cfg(feature = "desktop")]
                 crate::launcher::reveal(&dir.to_string_lossy());
+                #[cfg(not(feature = "desktop"))]
+                return Err("the folder is on the server, not on this computer".into());
+                #[allow(unreachable_code)]
                 Ok(json!({"shown": dir.to_string_lossy()}))
             }
             _ => Err(format!("no such action {}", op)),
@@ -209,6 +227,7 @@ pub fn act(root: &Path, op: &str, kind: &str, name: &str) -> Value {
 
 /// Of what was dragged onto a window, the files and folders (a link dragged
 /// from a page comes as a URI, not a path).
+#[cfg_attr(not(feature = "desktop"), allow(dead_code))]
 pub fn real_paths(paths: &[PathBuf]) -> Vec<PathBuf> {
     paths.iter().filter(|p| p.is_absolute() && p.symlink_metadata().is_ok()).cloned().collect()
 }
