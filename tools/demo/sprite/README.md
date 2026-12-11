@@ -4,19 +4,27 @@ Each visitor to the web demo gets a [sprite](https://docs.fly.io/sprites/)
 of their own. A sprite is a Linux VM with a public URL, and it can return to
 a saved checkpoint. A sprite can't run the session container, so the sprite
 itself is the sandbox. It holds what a session container would (adhocdocs,
-the embedding model, Claude Code and its managed settings), plus the demo
-matter and the browser-only viewer.
+the embedding model, OpenCode and its managed configuration), plus the demo
+matter and the browser-only viewer. The visitor talks to Claude in the
+viewer's OpenCode chat pane ([OPENCODE.md](../../../docs/OPENCODE.md)).
 
-Neither Claude Code nor the viewer's agents get a real API key. They use
-the visit's token from the [key proxy](../keyproxy/README.md)
-(`ANTHROPIC_BASE_URL` and `ANTHROPIC_API_KEY`), which allows Sonnet only,
-within the visit's budget and the month's cap.
+The demo uses OpenCode, not Claude Code. With an API key, the API refuses
+interactive Claude Code's requests as "credit balance too low", though it
+serves the same key's other requests. The chat pane also gives the page more
+room to show Claude's answers.
+
+Neither OpenCode nor the viewer's agents get a real API key. As in a
+session container, they send the model's requests over HTTP to
+`127.0.0.1:3129` with a placeholder key. The LLM gateway
+(`adhocdocs.llm_gateway --upstream`) replaces it with the visit's token from
+the [key proxy](../keyproxy/README.md) and forwards the requests there. The
+key proxy allows Sonnet only, within the visit's budget and the month's cap.
 
 | File | What it does |
 |---|---|
 | `setup.sh` | Runs on a fresh sprite, once: installs everything and the `demo` service. |
-| `serve.py` | The `demo` service on :8080. Until a visit is given, it answers "getting ready". Then it starts the session: the matter's annotation and audit APIs, and the viewer with Claude Code in its terminal. |
-| `session.sh` | The terminal's command: Claude Code in the matter's workspace, started again if the visitor ends it. |
+| `serve.py` | The `demo` service on :8080. Until a visit is given, it answers "getting ready". Then it starts the session: the matter's annotation and audit APIs, the LLM gateway to the key proxy, and the viewer with OpenCode's chat pane. |
+| `session.sh` | The viewer's `--run` command: `opencode serve` in the matter's workspace, with the socket the viewer reaches it on. |
 | `prepare.sh` | Run from your machine: makes a sprite with `setup.sh`, makes its URL public, and saves the checkpoint `ready`. |
 | `visit.sh` | Run from your machine: starts a visit on a prepared sprite by hand, as the dispatcher will, and prints the link. |
 

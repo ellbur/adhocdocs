@@ -1,13 +1,10 @@
 #!/bin/sh
-# The demo's terminal: what container/adhoc-session does in a session
-# container, on the sprite. Claude Code, started again if the visitor ends it.
-# (serve.py sets the environment: the matter, its sockets, the key proxy.)
+# The demo's agent: what container/adhoc-session does in an OpenCode session,
+# on the sprite. The viewer reaches `opencode serve` through svc-opencode.sock
+# beside its own socket, and shows its chat pane. (serve.py sets the
+# environment, and runs the gateway OpenCode's model requests go to.)
 cd "$ADHOC_MATTER/workspace" || exit 1
+python -m adhocdocs.proxy relay-unix "$(dirname "$ADHOC_VIEW_SOCKET")/svc-opencode.sock" \
+  "127.0.0.1:${ADHOC_OPENCODE_PORT:-4096}" 2>/dev/null &
 idx update --background >/dev/null 2>&1 || true
-agents="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/agents"
-mkdir -p "$agents" 2>/dev/null && cp /etc/adhocdocs/agents/*.md "$agents/" 2>/dev/null || true
-while :; do
-  claude
-  printf '\nClaude Code has ended. Press Enter to start it again.\n'
-  read -r _ || exit 0
-done
+exec opencode serve --hostname 127.0.0.1 --port "${ADHOC_OPENCODE_PORT:-4096}"

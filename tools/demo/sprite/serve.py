@@ -3,10 +3,16 @@
 A sprite is the sandbox (it can't run the session container), so this does
 on the sprite what `adhoc open --listen` does around the container: the
 matter's annotation and audit APIs on sockets, and the viewer on :8080 with
-Claude Code in its terminal (session.sh). Claude Code and the viewer's own
-agents reach the model through the demo's key proxy
-(tools/demo/keyproxy), with the visit's token as their key: there is no
-real key on the sprite.
+OpenCode's chat pane beside the documents (session.sh runs `opencode serve`,
+as container/adhoc-session does; docs/OPENCODE.md). OpenCode and the
+viewer's own agents reach the model as they do in a session: over HTTP to
+127.0.0.1:3129, with a placeholder key, to the LLM gateway, which here
+forwards to the demo's key proxy (tools/demo/keyproxy) with the visit's
+token. There is no real key on the sprite.
+
+(Not Claude Code: on an API key, the API refuses interactive Claude Code's
+requests as "credit balance too low", though it serves the same key's
+others. OpenCode's chat pane also gives the page more to work with.)
 
 Until a visit is given to the sprite, :8080 answers "getting ready" and
 this waits for the visit's file, which the dispatcher writes:
@@ -25,6 +31,7 @@ Run by `sprite-env services` (setup.sh), which restarts it if it stops.
 import http.server
 import json
 import os
+import secrets
 import shutil
 import signal
 import subprocess
@@ -38,7 +45,7 @@ VISIT = Path(os.environ.get("ADHOC_DEMO_VISIT", "/srv/visit.json"))
 RUN = Path(os.environ.get("ADHOC_DEMO_RUN", "/srv/run"))
 HERE = Path(__file__).resolve().parent
 PORT = int(os.environ.get("ADHOC_DEMO_PORT", "8080"))
-SONNET, HAIKU = "claude-sonnet-5-5", "claude-haiku-5-5"
+API_PORT = 3129                  # container.API_PORT: where OpenCode's config sends it
 WAITING = b"""<!doctype html><meta charset=utf-8><title>adhocdocs demo</title>
 <meta http-equiv=refresh content=2><body style="font:16px system-ui;margin:3em">
 Getting a machine ready for you&hellip;</body>"""
@@ -84,57 +91,42 @@ def wait_for_visit() -> dict:
     return visit
 
 
-def claude_home(token: str):
-    """Claude Code as after its first run: the visit's key accepted (Claude
-    Code asks about a key from the environment otherwise), the workspace
-    trusted, its tools allowed (the sprite is the sandbox)."""
-    home = MATTER / "claude-home"
-    home.mkdir(mode=0o700, exist_ok=True)
-    (home / ".claude.json").write_text(json.dumps({
-        "hasCompletedOnboarding": True,
-        "theme": "light",
-        "customApiKeyResponses": {"approved": [token[-20:]], "rejected": []},
-        # /matter is a link: trusted as Claude's instructions name it and as Claude Code finds it
-        "projects": {str(p): {"hasTrustDialogAccepted": True, "hasCompletedProjectOnboarding": True}
-                     for p in {MATTER / "workspace", MATTER.resolve() / "workspace"}},
-    }, indent=1))
-    (home / "settings.json").write_text(json.dumps({
-        "model": SONNET,
-        "permissions": {"allow": ["Bash", "Read", "Write", "Edit", "Glob", "Grep", "TodoWrite"]},
-    }, indent=1))
-
-
 def session_env(visit: dict, sockets: Path) -> dict:
+    """The session's environment, as container.session_args gives an OpenCode
+    session, with the sprite's paths."""
     from adhocdocs import container
     from adhocdocs.matter import Matter
     m = Matter(MATTER)
-    env = {k: v for k, v in os.environ.items() if not k.startswith(("ANTHROPIC_", "CLAUDE_"))}
+    home = MATTER / "opencode-home"
+    password = secrets.token_hex(32)
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("ANTHROPIC_", "CLAUDE_", "OPENCODE_"))}
     env.update(container.SESSION_ENV)
-    env.pop("BROWSER", None)
-    env.pop("ADHOC_SIGNIN_SOCKET", None)
+    for k in ("BROWSER", "ADHOC_SIGNIN_SOCKET", "CLAUDE_CONFIG_DIR"):
+        env.pop(k, None)
     env.update({
         "ADHOC_MATTER": str(MATTER),
         "ADHOC_VIEW_SOCKET": str(sockets / "viewer.sock"),
         "ADHOC_ANN_SOCKET": str(sockets / "annotations.sock"),
         "ADHOC_AUDIT_SOCKET": str(sockets / "audit" / "audit.sock"),
-        "CLAUDE_CONFIG_DIR": str(MATTER / "claude-home"),
-        "ADHOC_AGENT": "claude",
+        "ADHOC_AGENT": "opencode",
         "ADHOC_MATTER_NAME": "demo",
         "ADHOC_MATTER_ID": m.id or "",
         "ADHOC_POOL_FOUNDER": m.config.get("founder", ""),
-        # the model, for Claude Code and the viewer's agents alike: through the proxy, on the visit's token
-        "ANTHROPIC_BASE_URL": visit["proxy"].rstrip("/"),
-        "ANTHROPIC_API_KEY": visit["token"],
-        "ANTHROPIC_MODEL": SONNET,
-        "ANTHROPIC_DEFAULT_SONNET_MODEL": SONNET,
-        "ANTHROPIC_DEFAULT_OPUS_MODEL": SONNET,
-        "ANTHROPIC_DEFAULT_HAIKU_MODEL": HAIKU,
-        "ANTHROPIC_SMALL_FAST_MODEL": HAIKU,
-        "DISABLE_AUTOUPDATER": "1",
-        # no claude.ai billing marker at the head of the system prompt: with an API key it's
-        # refused as "credit balance too low" (as container.API_ENV says)
-        "CLAUDE_CODE_ATTRIBUTION_HEADER": "0",
-        "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
+        # the model, for OpenCode (/etc/opencode/opencode.json) and the viewer's agents alike:
+        # the gateway on loopback, which puts the visit's token in place of this
+        "ANTHROPIC_BASE_URL": f"http://127.0.0.1:{container.API_PORT}",
+        "ANTHROPIC_API_KEY": container.API_KEY_PLACEHOLDER,
+        "OPENCODE_DISABLE_MODELS_FETCH": "1",
+        "OPENCODE_DISABLE_LSP_DOWNLOAD": "1",
+        "OPENCODE_DISABLE_AUTOUPDATE": "1",
+        "XDG_DATA_HOME": str(home / "data"),
+        "XDG_CONFIG_HOME": str(home / "config"),
+        "XDG_STATE_HOME": str(home / "state"),
+        "XDG_CACHE_HOME": str(home / "cache"),
+        "ADHOC_OPENCODE_PORT": str(container.OPENCODE_PORT),
+        # the viewer reaches `opencode serve` with it (agent.rs)
+        "OPENCODE_PASSWORD": password,
+        "OPENCODE_SERVER_PASSWORD": password,
         "ADHOC_WEB_TOKEN": visit["web_token"],
         "ADHOC_NO_SYNC": "1",
     })
@@ -142,7 +134,7 @@ def session_env(visit: dict, sockets: Path) -> dict:
 
 
 def banner(visit: dict) -> str:
-    return (f"This is the adhocdocs demo: a sample dispute, with Claude Code (Sonnet) beside it. "
+    return (f"This is the adhocdocs demo: a sample dispute, with Claude (Sonnet) to ask about it. "
             f"Your visit has {visit.get('minutes', 30):g} minutes and ${visit.get('budget', 2.5):.2f} of Claude. "
             f"Nothing you do here is kept.")
 
@@ -154,7 +146,7 @@ def run_visit(visit: dict) -> int:
     shutil.rmtree(RUN, ignore_errors=True)
     sockets = RUN
     (sockets / "audit").mkdir(parents=True, mode=0o700)
-    claude_home(visit["token"])
+    (MATTER / "opencode-home").mkdir(mode=0o700, exist_ok=True)
     (MATTER / "run").mkdir(exist_ok=True)
     env = session_env(visit, sockets)
     session = "ses_" + new_event_id().removeprefix("ev_")
@@ -162,7 +154,7 @@ def run_visit(visit: dict) -> int:
     logs = MATTER / "run"
     started = []
 
-    def spawn(cmd, name):
+    def spawn(cmd, name, env=env):
         with open(logs / f"{name}.log", "ab") as f:
             p = subprocess.Popen(cmd, env=env, stdin=subprocess.DEVNULL, stdout=f, stderr=subprocess.STDOUT,
                                  start_new_session=True)
@@ -173,7 +165,13 @@ def run_visit(visit: dict) -> int:
         spawn(py + ["ann-api", "--socket", str(sockets / "annotations.sock")], "ann-api")
         spawn(py + ["audit-api", "--socket", str(sockets / "audit" / "audit.sock"), "--session", session],
               "audit-api")
-        for sock in ("annotations.sock", "audit/audit.sock"):
+        # the model: the gateway alone has the visit's token, and forwards to the key proxy
+        spawn([sys.executable, "-m", "adhocdocs.llm_gateway", "--unix", str(sockets / "llm.sock"),
+               "--upstream", visit["proxy"].rstrip("/"), "--audit", str(MATTER / "audit"), "--session", session],
+              "llm-gateway", env={**env, "ANTHROPIC_API_KEY": visit["token"]})
+        spawn([sys.executable, "-m", "adhocdocs.proxy", "relay", f"127.0.0.1:{API_PORT}", str(sockets / "llm.sock")],
+              "llm-relay")
+        for sock in ("annotations.sock", "audit/audit.sock", "llm.sock"):
             for _ in range(100):
                 if (sockets / sock).exists():
                     break
@@ -182,11 +180,11 @@ def run_visit(visit: dict) -> int:
                 raise SystemExit(f"{sock} did not start; see {logs}")
         AuditLog(MATTER / "audit").append(
             session=session, source="launcher", kind="session-start", user="visitor", container=None,
-            agent="claude", demo=True)
+            agent="opencode", demo=True)
         viewer = spawn([viewer_binary(), "--matter", str(MATTER.resolve()), "--user", "visitor",
                         "--socket", str(sockets / "viewer.sock"), "--annotate", annotate_command(),
                         "--listen", f"0.0.0.0:{PORT}", "--dock", "beside", "--banner", banner(visit),
-                        "--run", str(HERE / "session.sh")], "viewer")
+                        "--agent", "opencode", "--run", str(HERE / "session.sh")], "viewer")
         log(serving=PORT, session=session)
         return viewer.wait()
     finally:

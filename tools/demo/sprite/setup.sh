@@ -15,8 +15,8 @@
 #   /opt/adhocdocs/bin     the viewer
 #   /srv/demo              the demo matter (the viewer names it after its directory),
 #   /matter                a link to it (the paths Claude's instructions name)
-#   /etc/claude-code       Claude Code's managed settings and CLAUDE.md
-#   ~/.local/bin/claude    Claude Code ($CLAUDE_CODE_VERSION, else the latest)
+#   /etc/opencode          OpenCode's managed configuration, audit plugin and CLAUDE.md
+#   ~/.opencode/bin        OpenCode ($OPENCODE_VERSION, else the latest)
 #   the "demo" service     serve.py on :8080 (sprite-env services)
 set -euo pipefail
 D=${1:-/tmp/demo-setup}
@@ -58,16 +58,18 @@ say "the viewer"
 install -m 755 "$D/adhoc-viewer" "$OPT/bin/adhoc-viewer"
 "$OPT/bin/adhoc-viewer" --help | head -1 || true
 
-say "Claude Code ${CLAUDE_CODE_VERSION:-(latest)}"
-curl -fsSL https://claude.ai/install.sh | bash -s ${CLAUDE_CODE_VERSION:-}
-claude --version
+say "OpenCode ${OPENCODE_VERSION:-(latest)}"
+curl -fsSL https://opencode.ai/v2/install -o /tmp/install-opencode.sh
+bash /tmp/install-opencode.sh ${OPENCODE_VERSION:+--version "$OPENCODE_VERSION"}
+rm -f /tmp/install-opencode.sh
+"$HOME/.opencode/bin/opencode" --version
 
-say "Claude Code's managed settings, as in a session"
-sudo mkdir -p /etc/claude-code /etc/adhocdocs
-sudo install -m 644 "$OPT/src/container/managed-settings.json" /etc/claude-code/managed-settings.json
-sudo install -m 644 "$OPT/src/container/CLAUDE.md" /etc/claude-code/CLAUDE.md
-sudo rm -rf /etc/adhocdocs/agents && sudo cp -r "$OPT/src/container/agents" /etc/adhocdocs/agents
-sudo install -m 755 "$OPT/src/container/audit-hook" /usr/local/bin/adhoc-audit-hook
+say "OpenCode's managed configuration, as in a session (root's, read-only)"
+sudo rm -rf /etc/opencode
+sudo cp -r "$OPT/src/container/opencode" /etc/opencode
+sudo install -m 644 "$OPT/src/container/CLAUDE.md" /etc/opencode/CLAUDE.md
+sudo chown -R root:root /etc/opencode
+sudo chmod -R go-w,a+rX /etc/opencode
 
 say "the matter"
 tar xzf "$D/demo.tar.gz" -C /srv/demo --strip-components=1
@@ -77,7 +79,7 @@ du -sh /srv/demo
 say "the service"
 cat > "$OPT/bin/demo-serve" <<EOF
 #!/bin/sh
-export PATH="$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin"
+export PATH="$OPT/venv/bin:$HOME/.opencode/bin:$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin"
 export ADHOC_MODELS="$OPT/models" ADHOC_VIEWER_BIN="$OPT/bin/adhoc-viewer"
 exec "$OPT/venv/bin/python" "$OPT/src/tools/demo/sprite/serve.py"
 EOF
