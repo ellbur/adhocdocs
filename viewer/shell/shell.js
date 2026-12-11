@@ -3514,6 +3514,8 @@ async function copyText(t) {
   return ok;
 }
 async function askClaude(t) {
+  // OpenCode's chat pane: into its draft, to send with Enter
+  if (window.adhocChat?.draft?.(t)) return toast("In the chat: press Enter to send it.");
   toast((await copyText(t)) ? `Copied. Paste it into Claude: “${t}”` : `Ask Claude: “${t}”`);
 }
 const plural = (n, one, many = one + "s") => `${n.toLocaleString()} ${n === 1 ? one : many}`;

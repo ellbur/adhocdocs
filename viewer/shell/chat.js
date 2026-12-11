@@ -389,6 +389,17 @@
       }
     },
 
+    // A question the documents' side suggests (the overview's "Ask:"): it goes into the
+    // draft, for the user to send. False when there's no chat box to put it in.
+    draft(text) {
+      const box = document.querySelector("#dock .chat-input textarea");
+      if (!box || box.disabled || !box.offsetParent) return false;
+      box.value = text;
+      box.focus();
+      box.setSelectionRange(text.length, text.length);
+      return true;
+    },
+
     // Loose files dropped on the chat pane: their paths go into the draft.
     paste(paths) {
       const box = document.querySelector("#dock .chat-input textarea");
