@@ -39,7 +39,40 @@ def font(name: str) -> pymupdf.Font:
     return _font_cache[name]
 
 
+# The web corpus (--web): the same story with no PDFs, for the browser demo.
+# Each PDF is written as a Word document instead, except where WEB_NAMES
+# says otherwise (a carrier's web page, a court reporter's text transcript).
+WEB = False
+WEB_NAMES = {"pod-TCF-889104.pdf": "pod-TCF-889104.html",
+             "deposition-kettering-2026-04-28.pdf": "deposition-kettering-2026-04-28.txt"}
+MIME = {".pdf": "application/pdf", ".html": "text/html", ".txt": "text/plain",
+        ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document"}
+
+
+def web_mode(root: Path):
+    """Write the web corpus under root from now on."""
+    global CORPUS, WEB
+    CORPUS, WEB = Path(root).resolve(), True
+
+
+def web_name(filename: str) -> str:
+    """A PDF's name in the web corpus; other names are unchanged."""
+    if not WEB or not filename.lower().endswith(".pdf"):
+        return filename
+    return WEB_NAMES.get(filename, filename[:-4] + ".docx")
+
+
+def web_attachment(name: str, data: bytes, maintype: str, subtype: str):
+    """An email attachment (filename, bytes, maintype, subtype) renamed to
+    match its bytes in the web corpus."""
+    if not WEB:
+        return (name, data, maintype, subtype)
+    name = web_name(name)
+    return (name, data, *MIME.get(Path(name).suffix.lower(), f"{maintype}/{subtype}").split("/"))
+
+
 def out(custodian: str, filename: str) -> Path:
+    filename = web_name(filename)
     d = CORPUS / custodian
     d.mkdir(parents=True, exist_ok=True)
     return d / filename
@@ -134,6 +167,91 @@ class PdfWriter:
         if self.footer:
             self._footer()
         save_pdf(self.doc, path, self.title, self.author, self.date)
+
+
+class DocxWriter:
+    """PdfWriter's interface, writing a Word document: the web corpus's
+    stand-in for a generated PDF. Fonts map to their Word equivalents;
+    page footers and hyphenation are left to Word."""
+
+    FACES = {"serif": "Times New Roman", "sans": "Arial", "mono": "Courier New"}
+
+    def __init__(self, title: str, author: str, date: str, margin=72, footer=None):
+        import datetime as dt
+        import docx
+        from docx.shared import Pt
+        self.Pt = Pt
+        self.doc = docx.Document()
+        self.doc.styles["Normal"].font.name = "Times New Roman"
+        self.doc.styles["Normal"].font.size = Pt(11)
+        self.title, self.author = title, author
+        self.when = dt.datetime.strptime(date, "%Y%m%d%H%M%S")
+        self.hyphenations: list[str] = []
+        self.gap = 0.0
+
+    def _p(self, align="left", indent=0, after=0):
+        from docx.enum.text import WD_ALIGN_PARAGRAPH
+        p = self.doc.add_paragraph()
+        p.alignment = {"left": WD_ALIGN_PARAGRAPH.LEFT, "center": WD_ALIGN_PARAGRAPH.CENTER,
+                       "right": WD_ALIGN_PARAGRAPH.RIGHT}[align]
+        f = p.paragraph_format
+        f.space_before, f.space_after = self.Pt(self.gap), self.Pt(after)
+        if indent:
+            f.left_indent = self.Pt(indent)
+        self.gap = 0.0
+        return p
+
+    def _run(self, p, text, fname, size):
+        r = p.add_run(text)
+        face, _, style = fname.partition("-")
+        r.font.name = self.FACES[face]
+        r.font.size = self.Pt(size)
+        r.bold = style == "bold" or None
+        r.italic = style == "italic" or None
+        return r
+
+    def new_page(self):
+        from docx.enum.text import WD_BREAK
+        self._p().add_run().add_break(WD_BREAK.PAGE)
+
+    def space(self, h):
+        self.gap += h
+
+    def line(self, text, fname="serif", size=11, align="left", lead=1.35):
+        self._run(self._p(align), text, fname, size)
+
+    def para(self, text, fname="serif", size=11, lead=1.35, indent=0, hyph=None, after=6):
+        self._run(self._p(indent=indent, after=after), text, fname, size)
+
+    def rule(self):
+        from docx.oxml import OxmlElement
+        from docx.oxml.ns import qn
+        p = self._p(after=4)
+        border = OxmlElement("w:pBdr")
+        bottom = OxmlElement("w:bottom")
+        for k, v in (("val", "single"), ("sz", "6"), ("space", "1"), ("color", "000000")):
+            bottom.set(qn(f"w:{k}"), v)
+        border.append(bottom)
+        p._p.get_or_add_pPr().append(border)
+
+    def table(self, rows, widths, fname="sans", size=9, bold_header=True):
+        from docx.enum.text import WD_ALIGN_PARAGRAPH
+        t = self.doc.add_table(rows=len(rows), cols=len(widths))
+        t.style = "Table Grid"
+        for i, row in enumerate(rows):
+            for j, (text, w) in enumerate(zip(row, widths)):
+                cell = t.cell(i, j)
+                cell.width = self.Pt(w[0] if isinstance(w, tuple) else w)
+                p = cell.paragraphs[0]
+                if isinstance(w, tuple):
+                    p.alignment = WD_ALIGN_PARAGRAPH.RIGHT
+                self._run(p, text, "sans-bold" if (i == 0 and bold_header) else fname, size)
+        self.gap = 0.0
+
+    def save(self, path: Path):
+        self.doc.core_properties.title = self.title
+        self.doc.core_properties.author = self.author
+        save_docx_reproducibly(self.doc, path, self.when)
 
 
 def wrap(text, f: pymupdf.Font, size, width, hyph=None, log=None):

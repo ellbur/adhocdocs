@@ -801,7 +801,20 @@ function exportRequest(request) {
   const id = ++exportSeq;
   return new Promise((res) => { exportWaiting.set(id, res); post({ type: "export", id, request }); });
 }
-adhoc.exported = (id, result) => { const res = exportWaiting.get(id); exportWaiting.delete(id); res?.(result); };
+adhoc.exported = (id, result) => { const res = exportWaiting.get(id); exportWaiting.delete(id); res?.(downloaded(result)); };
+// In a browser (web.js), a download comes with its bytes, to hand to the browser: {saved: its name, downloaded: true}.
+function downloaded(r) {
+  if (!r?.download) return r;
+  const { name, data } = r.download;
+  const bin = atob(data), bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  const url = URL.createObjectURL(new Blob([bytes]));
+  const a = el("a", { href: url, download: name, hidden: "" });
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+  return { saved: name, downloaded: true };
+}
+const savedTo = (r) => (r.downloaded ? "Downloaded " : "Saved to ") + r.saved;
 
 // -- document panes ---------------------------------------------------------------------------
 
@@ -1148,7 +1161,7 @@ class DocumentPane {
     } catch (e) { return toast("Couldn't make it: " + e.message); }
     const r = await exportRequest(req);
     if (r.error) return toast("Couldn't save: " + r.error);
-    toast("Saved to " + r.saved + (ann?.elsewhere ? ` (${ann.elsewhere} on another layer left out)` : ""));
+    toast(savedTo(r) + (ann?.elsewhere ? ` (${ann.elsewhere} on another layer left out)` : ""));
   }
   // The document as HTML for MuPDF to lay out as pages: its presentation (or
   // its text, line by line), with annotations marked and notes numbered at the end.
@@ -3501,6 +3514,8 @@ async function copyText(t) {
   return ok;
 }
 async function askClaude(t) {
+  // OpenCode's chat pane: into its draft, to send with Enter
+  if (window.adhocChat?.draft?.(t)) return toast("In the chat: press Enter to send it.");
   toast((await copyText(t)) ? `Copied. Paste it into Claude: “${t}”` : `Ask Claude: “${t}”`);
 }
 const plural = (n, one, many = one + "s") => `${n.toLocaleString()} ${n === 1 ? one : many}`;
@@ -3743,7 +3758,7 @@ function filesRequest(msg) {
   const id = ++filesSeq;
   return new Promise((res) => { filesWaiting.set(id, res); post({ ...msg, id }); });
 }
-adhoc.filesDone = (id, result) => { const res = filesWaiting.get(id); filesWaiting.delete(id); res?.(result); };
+adhoc.filesDone = (id, result) => { const res = filesWaiting.get(id); filesWaiting.delete(id); res?.(downloaded(result)); };
 
 const FILE_KINDS = {
   uploads: { title: "For Claude", from: "you",
@@ -3796,7 +3811,7 @@ class FilesPane {
   async act(op, kind, name) {
     const r = await filesRequest({ type: "files-act", op, kind, name });
     if (r.error) return toast(r.error);
-    if (op === "save") toast("Saved to " + r.saved);
+    if (op === "save") toast(savedTo(r));
     this.raw = ""; this.refresh();
   }
   async pick(folders = false) {

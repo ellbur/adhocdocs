@@ -99,7 +99,10 @@ passes, a .docx with tracked changes accepted and with them shown.
 - A PDF whose pages are mostly lines numbered 1–25 is a transcript. Its
   layer gets `line` segments, and ingestion adds a derived `transcript` view
   without line numbers and page labels, made primary, so phrases read
-  across lines.
+  across lines. So is a court reporter's plain-text (ASCII) transcript: a
+  text file whose pages, divided by form feeds, are mostly numbered lines.
+- A .docx table row is one line, its cells divided by tabs (`row` and
+  `cell` segments). The formatted view lays each row out in columns.
 
 - A .docx's text outside the body comes after it, each piece separated by
   a blank line: footnotes, endnotes, comments, then headers and footers,

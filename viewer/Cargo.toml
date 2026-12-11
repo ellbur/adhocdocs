@@ -9,9 +9,18 @@ description = "The adhocdocs document viewer"
 name = "adhoc-viewer"
 path = "src/main.rs"
 
+# desktop: native windows (desktop.rs, the launcher); web: in a browser, --listen (web.rs).
+# A server with no display builds with --no-default-features --features web.
+[features]
+default = ["desktop", "web"]
+desktop = ["dep:wry", "dep:tao", "dep:gtk", "dep:rfd"]
+web = ["dep:httparse", "dep:tungstenite"]
+
 [dependencies]
-wry = "0.53"
-tao = "0.34"
+wry = { version = "0.53", optional = true }
+tao = { version = "0.34", optional = true }
+httparse = { version = "1", optional = true }
+tungstenite = { version = "0.30", default-features = false, features = ["handshake"], optional = true }
 mupdf = "0.8"
 getrandom = "0.2"
 serde = { version = "1", features = ["derive"] }
@@ -25,7 +34,7 @@ portable-pty = "0.9"
 
 # file dialogs: GTK's own on Linux (the launcher's window is GTK), rfd elsewhere
 [target.'cfg(target_os = "linux")'.dependencies]
-gtk = "0.18"
+gtk = { version = "0.18", optional = true }
 
 [target.'cfg(not(target_os = "linux"))'.dependencies]
-rfd = "0.15"
+rfd = { version = "0.15", optional = true }

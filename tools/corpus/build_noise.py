@@ -17,10 +17,15 @@ may contain the story's search terms (see FORBIDDEN), and none of Zoë's own
 messages is dated March 2026.
 
 Run:  uv run python tools/corpus/build_noise.py
+
+With --web DIR it adds the noise to the web corpus under DIR (see
+build_synthetic.py) and leaves noise-files.txt alone: what would have been
+a PDF is a Word document.
 """
 
 from __future__ import annotations
 
+import argparse
 import csv
 import datetime as dt
 import io
@@ -31,6 +36,7 @@ from pathlib import Path
 
 import docx
 
+import common
 from common import CORPUS, PdfWriter, email_msg, quote, save_docx_reproducibly, write_eml
 
 SEED = 20261031
@@ -276,6 +282,8 @@ def write_text(cust, name, text):
 
 
 def write_pdf(cust, name, title, blocks, when, author):
+    if common.WEB:
+        return write_docx(cust, common.web_name(name), title, blocks, when, author)
     check(title + "".join(t for _, t in blocks), f"{cust}/{name}")
     w = PdfWriter(title, author, when.strftime("%Y%m%d%H%M%S"), margin=rng.choice([72, 72, 90]))
     for style, text in blocks:
@@ -1320,7 +1328,15 @@ def clear_previous():
 
 
 def main():
-    clear_previous()
+    global CORPUS
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("--web", metavar="DIR", help="add the noise to the web corpus under DIR")
+    a = ap.parse_args()
+    if a.web:
+        common.web_mode(a.web)
+        CORPUS = common.CORPUS
+    else:
+        clear_previous()
     for cust, c in CUSTODIANS.items():
         drafts(cust, c, PLAN["drafts"])
         marketing(cust, c, PLAN["marketing"])
@@ -1331,7 +1347,8 @@ def main():
         spreadsheets(cust, c, PLAN["csv"])
         html_pages(cust, c, PLAN["html"])
     names = sorted(str(p.relative_to(CORPUS)) for p in written)
-    LISTING.write_text("# Written by build_noise.py: the corpus's irrelevant documents. Do not edit.\n"
+    if not common.WEB:
+        LISTING.write_text("# Written by build_noise.py: the corpus's irrelevant documents. Do not edit.\n"
                        + "\n".join(names) + "\n", encoding="utf-8", newline="\n")
     size = sum(p.stat().st_size for p in written)
     print(f"{len(written)} noise files, {size / 1e6:.1f} MB")

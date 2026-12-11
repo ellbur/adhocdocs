@@ -397,6 +397,7 @@ body.adhoc-pane.inline { margin: 8px 10px; font-size: 13px; }    /* in the chat 
 body.adhoc-presentation { max-width: 52em; padding: 4px 0 24px; }
 .adhoc-flow p { margin: 0 0 .2em; }
 .adhoc-flow p.header { font-weight: 600; }
+.adhoc-flow p.row { display: grid; grid-template-columns: repeat(var(--cells), minmax(0, 1fr)); gap: 0 1em; margin: 0; padding: .15em 0; border-bottom: 1px solid var(--line); }
 .adhoc-flow p:is(.chat-note, .attachment) { color: var(--muted); font-size: 12.5px; padding-left: 2.2em; }
 .adhoc-flow p.quoted { color: var(--muted); border-left: 3px solid var(--line); padding-left: 8px; }
 .adhoc-flow p:is(.footnote, .endnote, .comment, .header-footer) { font-size: 12.5px; color: var(--muted); }
@@ -925,3 +926,13 @@ a.gn.busy::after, a.gsc.busy::after { content: ""; position: absolute; top: 3px;
 .sg-more .hint { text-transform: none; letter-spacing: 0; font-weight: 400; }
 .sg-rows.related .sg-label { font-weight: 500; }
 .sg-rows .sg-label, .sg-rows .sg-detail, .sg-rows .sg-why { white-space: normal; overflow-wrap: anywhere; }
+
+/* In a browser (web.js): its scrollbars take room, unlike a desktop web view's */
+.adhoc-web #tabs { overflow-y: hidden; }
+.adhoc-web * { scrollbar-width: thin; }
+/* the viewer went away: reload to pick up */
+#web-lost { position: fixed; inset: 0; z-index: 1000; display: flex; align-items: center; justify-content: center;
+  background: color-mix(in srgb, var(--bg) 70%, transparent); }
+#web-lost .msg { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; max-width: 28em; padding: 16px 20px;
+  background: var(--bg); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 24px rgb(0 0 0 / 0.18); }
+#web-lost button { padding: 4px 14px; }
