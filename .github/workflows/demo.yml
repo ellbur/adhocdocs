@@ -1,0 +1,76 @@
+# The web demo's pieces that CI can build: the viewer for the browser only
+# (no WebKit or GTK), which each demo sprite runs (tools/demo/sprite), and
+# the key proxy's tests. The demo matter is built and seeded by hand
+# (tools/demo/build_matter.py --seed): seeding spends API credit.
+#
+# The viewer is kept as the artifact "adhoc-viewer-web" (Linux x86-64);
+# tools/demo/sprite/prepare.sh fetches the latest from main with `gh`.
+name: Demo
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "viewer/**"
+      - "tools/demo/**"
+      - ".github/workflows/demo.yml"
+  pull_request:
+    paths:
+      - "viewer/**"
+      - "tools/demo/**"
+      - ".github/workflows/demo.yml"
+  workflow_dispatch:
+
+jobs:
+  viewer-web:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: System packages
+        # clang for MuPDF's bindings; the viewer links fontconfig and freetype (printing)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang libclang-dev pkg-config build-essential \
+            libfontconfig1-dev libfreetype-dev
+
+      - name: Cache the build
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            viewer/target
+          key: viewer-web-${{ runner.os }}-${{ hashFiles('viewer/Cargo.lock', 'viewer/rust-toolchain.toml') }}-${{ hashFiles('viewer/src/**', 'viewer/shell/**') }}
+          restore-keys: |
+            viewer-web-${{ runner.os }}-${{ hashFiles('viewer/Cargo.lock', 'viewer/rust-toolchain.toml') }}-
+
+      - name: Build, for the browser only
+        working-directory: viewer
+        run: cargo build --release --locked --no-default-features --features web
+
+      - name: Test
+        working-directory: viewer
+        run: cargo test --release --locked --no-default-features --features web
+
+      - name: No WebKit or GTK in it
+        run: |
+          ! ldd viewer/target/release/adhoc-viewer | grep -E 'webkit|gtk'
+          ldd viewer/target/release/adhoc-viewer
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: adhoc-viewer-web
+          path: viewer/target/release/adhoc-viewer
+          retention-days: 90
+
+  keyproxy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: The key proxy's tests
+        # the proxy needs only the standard library; pytest from the project's own lock
+        run: uv run --locked --only-dev pytest -q tests/test_keyproxy.py
