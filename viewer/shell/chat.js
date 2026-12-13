@@ -23,9 +23,11 @@
   const textOf = (v) => (typeof v === "string" ? v : v == null ? "" : JSON.stringify(v));
   const layout = () => { try { window.dockLayout?.(); window.positionPanes?.(); } catch {} };
 
+  // how long "starting OpenCode…" shows alone before the connection error is shown too
+  const STARTING_QUIET_MS = 20000;
   const S = {
     active: false, info: {}, session: null, sessions: [], turns: new Map(), toolLines: new Map(),
-    statusLines: new Map(), toolCommands: new Map(), busy: false, connected: false, req: 0, pending: new Map(),
+    statusLines: new Map(), toolCommands: new Map(), busy: false, connected: false, startingSince: 0, req: 0, pending: new Map(),
     loadingSessions: false, sent: new Set(),
   };
 
@@ -299,16 +301,25 @@
       switch (ev.type) {
         case "adhoc.ready":
           S.connected = true;
+          S.startingSince = 0;
+          note("connection", "");
           status("connected");
           refreshSessions();
           break;
         case "adhoc.connection":
           S.connected = d.state === "connected";
+          if (S.connected) note("connection", "");
           status(S.connected ? "connected" : "reconnecting…", !S.connected);
           if (S.connected) refreshSessions();
           break;
         case "adhoc.status":
           status(d.state === "starting" ? "starting OpenCode…" : "reconnecting…");
+          // While `opencode serve` starts, its socket isn't there yet: that's expected, so
+          // the error is shown only if it's still starting after a while.
+          if (d.state === "starting") {
+            S.startingSince ||= Date.now();
+            if (Date.now() - S.startingSince < STARTING_QUIET_MS) break;
+          }
           if (d.error) note("connection", textOf(d.error).slice(0, 240));
           break;
         case "session.created":
