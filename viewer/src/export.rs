@@ -200,6 +200,17 @@ fn annotate(pdf: &mut PdfDocument, annots: &[Value], doc_note: &str) -> Result<u
     Ok(n)
 }
 
+/// What a request asks for, for a browser to save (web.rs): `{download: {name, data}}`,
+/// the bytes in base64, or `{error}`.
+pub fn download(m: &Matter, req: &Value) -> Value {
+    use base64::Engine;
+    match build(m, req) {
+        Ok((name, bytes)) => json!({"download": {"name": safe_name(&name),
+                                                  "data": base64::engine::general_purpose::STANDARD.encode(bytes)}}),
+        Err(e) => json!({"error": e}),
+    }
+}
+
 /// What a request asks for, written to the Downloads folder: `{saved: path}`
 /// or `{error}`. Formats: `original`, `pdf`, `annotated`, `text`.
 pub fn export(m: &Matter, req: &Value) -> Value {

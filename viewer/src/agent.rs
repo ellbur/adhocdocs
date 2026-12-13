@@ -22,7 +22,7 @@ use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
-use tao::event_loop::EventLoopProxy;
+use crate::app::Proxy;
 
 pub struct Agent {
     pub dir: PathBuf,
@@ -36,7 +36,7 @@ impl Agent {
     }
 
     /// Start the event stream once; it reconnects until the viewer exits.
-    pub fn start(&mut self, proxy: EventLoopProxy<UserEvent>, win: String) {
+    pub fn start(&mut self, proxy: Proxy, win: String) {
         if self.started {
             return;
         }
@@ -221,12 +221,12 @@ fn open_events(dir: &Path, password: &str) -> Result<(BufReader<Box<dyn endpoint
     Ok((reader, chunked))
 }
 
-fn send(proxy: &EventLoopProxy<UserEvent>, win: &str, event: Value) {
+fn send(proxy: &Proxy, win: &str, event: Value) {
     let _ = proxy.send_event(UserEvent::AgentEvent(win.to_string(), event));
 }
 
 /// Wait for the server, then follow its event stream, reconnecting as needed.
-fn run(dir: PathBuf, password: String, proxy: EventLoopProxy<UserEvent>, win: String) {
+fn run(dir: PathBuf, password: String, proxy: Proxy, win: String) {
     loop {
         // `opencode serve` starts after its relays; wait until it answers.
         let info = loop {

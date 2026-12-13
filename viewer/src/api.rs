@@ -19,7 +19,7 @@ use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc;
 use std::time::Duration;
-use tao::event_loop::EventLoopProxy;
+use crate::app::Proxy;
 
 const MAX_SOCKET_PATH: usize = 100;
 static CONTENT: AtomicU64 = AtomicU64::new(0);
@@ -116,7 +116,7 @@ fn respond(s: &mut dyn Stream, status: u16, body: &str) {
     let _ = s.flush();
 }
 
-pub fn serve(path: PathBuf, proxy: EventLoopProxy<UserEvent>, panes: Panes) {
+pub fn serve(path: PathBuf, proxy: Proxy, panes: Panes) {
     let listener = match endpoint::listen(&path) {
         Ok(l) => l,
         Err(e) => {

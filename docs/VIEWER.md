@@ -50,6 +50,53 @@ two layers.
 MuPDF is AGPL, which makes the viewer AGPL. That's fine while the project is
 open source.
 
+## In a browser
+
+The same viewer can be shown in a browser instead of its own windows
+(`adhoc open --listen 127.0.0.1:8080`, or `adhoc-viewer … --listen ADDR`),
+for a demo on a server. The viewer itself ([`app.rs`](../viewer/src/app.rs))
+doesn't know which; a front end shows it:
+
+- **The desktop** ([`desktop.rs`](../viewer/src/desktop.rs)): native windows,
+  each a web view.
+- **A browser** ([`web.rs`](../viewer/src/web.rs)): the shell is served over
+  HTTP, and each tab is a window. The shell's URLs are answered by the same
+  worker as `adhoc:` requests. What a web view does natively goes over one
+  WebSocket per tab (`/ws`): the shell's messages (`window.ipc.postMessage`,
+  set up by [`shell/web.js`](../viewer/shell/web.js), loaded first) in, and the
+  viewer's calls into the shell out, as `{"f": "adhoc.command", "a": […]}`.
+  Only the shell's own entry points (`adhoc.*`, `adhocTerm.*`, `adhocChat.*`)
+  are called, so the page never runs code it is sent. The terminal is the
+  same pty and xterm.js, over that socket.
+
+The viewer talks to a shell the same way in both: by calling one of its
+functions with JSON arguments. On the desktop that call is turned into the
+script the web view runs.
+
+**Who can reach it.** It is one person's viewer, reached by a link. With a
+token (`--token`, or `ADHOC_WEB_TOKEN`; `adhoc open --listen` makes one for
+each session and prints the link), the first visit is `/?token=…`. That
+leaves an `HttpOnly`, `SameSite=Strict` cookie, and nothing else is answered
+without it. Only `GET` is answered, and the WebSocket only from the page's
+own origin, so a page elsewhere can't drive the viewer with the cookie.
+Without a token, anyone who can reach the address can use the viewer: keep
+it on `127.0.0.1`.
+
+**What differs in a browser:**
+
+- **One window per tab.** Claude can't open windows (`window new` says so),
+  and the user can't tear off panes. A reloaded tab is `w1` again and picks
+  up the session's terminal, redrawn from what it kept.
+- **Downloads** go to the browser, not to the Downloads folder on the
+  server: the bytes come over the WebSocket, and the page saves them.
+- **No native dialogs or dropped files.** "Add files…" adds nothing, and
+  "show the folder" says the folder is on the server.
+- **The tab is pinged** every 20 seconds, so a proxy in front doesn't close
+  a quiet one.
+
+Built with `--no-default-features --features web`, the viewer has no
+desktop at all: no WebKit or GTK, for a server with no display.
+
 ## Isolation
 
 - **Scope comes from outside:** the viewer is started for one matter (`adhoc
@@ -243,7 +290,8 @@ page's Bates number, as for documents we produced.
 
 ## Downloads
 
-The ⋯ menu saves the document to the user's Downloads folder
+The ⋯ menu saves the document to the user's Downloads folder (in a
+browser, to the browser's downloads: [In a browser](#in-a-browser))
 (`$XDG_DOWNLOAD_DIR`, else `~/Downloads`; `ADHOC_DOWNLOAD_DIR` overrides),
 never overwriting a file there:
 

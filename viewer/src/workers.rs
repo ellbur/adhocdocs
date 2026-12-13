@@ -20,7 +20,7 @@ use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 
 use serde_json::{json, Value};
-use tao::event_loop::EventLoopProxy;
+use crate::app::Proxy;
 
 use crate::UserEvent;
 
@@ -36,7 +36,7 @@ struct Waiting {
     pane: String,
     cmd: Option<String>,
     args: Vec<String>,
-    proxy: EventLoopProxy<UserEvent>,
+    proxy: Proxy,
 }
 
 #[derive(Default)]
@@ -63,7 +63,7 @@ fn arg(v: &Value, k: &str) -> Option<String> {
 impl Workers {
     /// Start a job, queue it, or say it's at work already. `req`: {pane, task, map, room, path: [titles]},
     /// and for "near" {date, until}.
-    pub fn start(&self, cmd: Option<&str>, root: &Path, req: &Value, proxy: EventLoopProxy<UserEvent>) -> Value {
+    pub fn start(&self, cmd: Option<&str>, root: &Path, req: &Value, proxy: Proxy) -> Value {
         if req["task"] == "lookup" {
             return self.lookup(cmd, root, req, proxy);
         }
@@ -103,7 +103,7 @@ impl Workers {
 
     /// An entity looked up for its card (#135): `req` {pane, entity: "e_…", doc: "sha256:…", user}.
     /// Keyed "@entity/ID/lookup" ('@' starts no map's name), one at a time for an entity.
-    fn lookup(&self, cmd: Option<&str>, root: &Path, req: &Value, proxy: EventLoopProxy<UserEvent>) -> Value {
+    fn lookup(&self, cmd: Option<&str>, root: &Path, req: &Value, proxy: Proxy) -> Value {
         let ok = |s: &str, pre: &str| s.starts_with(pre) && s.len() < 100 && s[pre.len()..].chars().all(|c| c.is_ascii_alphanumeric());
         let (Some(pane), Some(entity)) = (arg(req, "pane"), arg(req, "entity").filter(|e| ok(e, "e_")))
         else { return json!({"error": "a lookup needs a pane and an entity"}) };
@@ -125,7 +125,7 @@ impl Workers {
     /// a question. `req` {pane, task: "outline"|"find", doc: "sha256:…", layer, query, n, again}. Keyed
     /// "@doc/DOC/outline", one at a time for a document, and "@doc/DOC/find:N", N the pane's count of its
     /// questions, so a second question doesn't wait for the first.
-    fn reading(&self, cmd: Option<&str>, root: &Path, req: &Value, proxy: EventLoopProxy<UserEvent>) -> Value {
+    fn reading(&self, cmd: Option<&str>, root: &Path, req: &Value, proxy: Proxy) -> Value {
         let hash = |s: &str| s.strip_prefix("sha256:").is_some_and(|h| h.len() == 64 && h.chars().all(|c| c.is_ascii_hexdigit()));
         let task = req["task"].as_str().unwrap_or_default().to_string();
         let (Some(pane), Some(doc)) = (arg(req, "pane"), arg(req, "doc").map(|d| d.trim_start_matches("doc:").to_string()).filter(|d| hash(d)))
@@ -152,7 +152,7 @@ impl Workers {
 
     /// What to file under an issue, suggested (suggest.py). `req` {pane, facet, skip: ["entity:e_1", …]}: what
     /// the user turned down isn't suggested again. Keyed "@issue/KEY", KEY from the issue's name (suggestions_key).
-    fn suggest(&self, cmd: Option<&str>, root: &Path, req: &Value, proxy: EventLoopProxy<UserEvent>) -> Value {
+    fn suggest(&self, cmd: Option<&str>, root: &Path, req: &Value, proxy: Proxy) -> Value {
         let (Some(pane), Some(facet)) = (arg(req, "pane"), arg(req, "facet").filter(|f| !f.chars().any(char::is_control)))
         else { return json!({"error": "suggesting needs an issue"}) };
         let kinds = ["entity:", "link:", "note:", "tag:", "bundle:"];
@@ -169,7 +169,7 @@ impl Workers {
 
     /// A passage checked: does anything say otherwise? (worker.py: Otherwise) `req` {pane, doc, layer,
     /// start, end, user}. Keyed "@check/DOC/START-END": one at a time for a passage.
-    fn otherwise(&self, cmd: Option<&str>, root: &Path, req: &Value, proxy: EventLoopProxy<UserEvent>) -> Value {
+    fn otherwise(&self, cmd: Option<&str>, root: &Path, req: &Value, proxy: Proxy) -> Value {
         let hash = |s: &str| s.strip_prefix("sha256:").is_some_and(|h| h.len() == 64 && h.chars().all(|c| c.is_ascii_hexdigit()));
         let (Some(pane), Some(doc)) = (arg(req, "pane"), arg(req, "doc").map(|d| d.trim_start_matches("doc:").to_string()).filter(|d| hash(d)))
         else { return json!({"error": "checking a passage needs a pane and a document"}) };
@@ -222,7 +222,7 @@ impl Workers {
         let mut command = Command::new(prog);
         // the worker redraws the map through this viewer's socket, which isn't the matter's default
         // when the viewer was given one (--socket: `adhoc open` puts it in the session's run dir)
-        if let Some(s) = crate::SOCKET.get() {
+        if let Some(s) = crate::app::SOCKET.get() {
             command.env("ADHOC_VIEW_SOCKET", s);
         }
         let mut child = command

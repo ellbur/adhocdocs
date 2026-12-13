@@ -451,13 +451,16 @@ def _end_on_hangup():
 
 
 def open_session(m: Matter, user: str, viewer=True, command=(), terminal="here",
-                 api_socket: Path | None = None, test_hooks=False, agent: str = "claude") -> int:
+                 api_socket: Path | None = None, test_hooks=False, agent: str = "claude",
+                 listen: str | None = None) -> int:
     """Run a session to its end. ``terminal``: ``here``, Claude Code in this
     process's terminal; ``beside`` or ``window``, in the viewer's own
     terminal (adhocdocs.gui), beside the documents or in a window of its own.
     ``api_socket`` and ``test_hooks`` are for scripted screenshots
     (tools/screenshots): the Claude API on a socket on the host, and a viewer
-    that says where things are on screen.
+    that says where things are on screen. ``listen``: the viewer serves the
+    session to a browser at that address (viewer/src/web.rs) instead of
+    opening windows; the link, with this session's token, goes to stderr.
 
     ``agent`` is ``claude`` or ``opencode``. OpenCode sessions always run in
     the viewer (its chat pane) and need an Anthropic key on the host; their
@@ -568,7 +571,16 @@ def open_session(m: Matter, user: str, viewer=True, command=(), terminal="here",
         from .view import annotate_command, viewer_binary
         viewer_cmd = [viewer_binary(), "--matter", str(m.root), "--user", user,
                       "--socket", str(sockets / "viewer.sock"), "--annotate", annotate_command(),
-                      *(["--test-hooks"] if test_hooks else [])] if viewer else []
+                      *(["--test-hooks"] if test_hooks else []),
+                      *(["--listen", listen] if listen else [])] if viewer else []
+        if listen:
+            # the link's token: this session's alone (the viewer takes it from its environment, not argv)
+            token = host_secrets.token_urlsafe(24)
+            os.environ["ADHOC_WEB_TOKEN"] = token
+            host = listen.rsplit(":", 1)[0] if ":" in listen else listen
+            port = listen.rsplit(":", 1)[1] if ":" in listen else "80"
+            shown = "localhost" if host in ("", "0.0.0.0", "127.0.0.1", "[::]") else host
+            print(f"Open the session in a browser: http://{shown}:{port}/?token={token}", file=sys.stderr)
         if agent == "opencode":
             viewer_cmd += ["--agent", "opencode"]
         if viewer and not in_viewer:
