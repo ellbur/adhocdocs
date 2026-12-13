@@ -32,15 +32,28 @@ library only, like the key proxy.
 The dispatcher needs a Sprites API token that can act on the pool's sprites:
 read, write files (`fs`), list and delete checkpoints, restore, and set the
 network policy (`update`). It doesn't need to create, destroy or run
-commands on sprites. `sprite token attenuate` narrows a token offline, for
-example to sprites named `adhocdocs-demo-`:
+commands on sprites. Make it with flyctl, which names it in the Sprites
+dashboard (revoking it there revokes it) and prints it bare:
 
 ```sh
-sprite token attenuate - --name-prefix adhocdocs-demo- --ttl 8760h \
-    --sprite '*=read,fs,checkpoint,restore,update' < parent-token
+fly tokens create sprites -o personal --name "adhocdocs demo dispatcher" \
+    --name-prefix adhocdocs-demo- --sprite 'adhocdocs-demo-1=read,fs,checkpoint,restore,update' \
+    --expiry 8760h
 ```
 
-A narrowed token dies with its parent.
+The narrowing flags (`--name-prefix`, `--sprite`, even `--expiry`) need an
+organization that issues Sprites 2 tokens. One still on Sprites 1 refuses
+them, and only an unrestricted token can be made: it can act on every sprite
+in the organization, though not on its Fly apps. That's what the demo has
+now ("adhocdocs demo dispatcher", in the Sprites dashboard). Once the
+organization moves to Sprites 2, make a narrowed one in its place.
+
+What doesn't work, so it needn't be tried again:
+
+- A Fly org token (`fly tokens create org`) is refused by the Sprites API,
+  and `sprite token attenuate` won't take it (it carries a discharge).
+- `POST /v1/tokens` with the sprite CLI's own login makes an opaque root
+  token, which can't be narrowed either.
 
 ## Deploying on fly.io
 
