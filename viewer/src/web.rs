@@ -75,6 +75,15 @@ impl Head {
     fn header(&self, name: &str) -> Option<&str> {
         self.headers.iter().find(|(k, _)| k.eq_ignore_ascii_case(name)).map(|(_, v)| v.as_str())
     }
+    /// Whether the page asking is the viewer's own (a page elsewhere can't use the
+    /// cookie to drive the viewer). Its host is `Host`, or, behind a proxy that
+    /// rewrites that (a sprite's URL arrives as `Host: relay.sprites.dev`), the
+    /// `X-Forwarded-Host` the proxy sets. A page can't set either on a WebSocket.
+    fn same_origin(&self) -> bool {
+        let Some((_, origin)) = self.header("origin").and_then(|o| o.split_once("://")) else { return false };
+        let forwarded = self.header("x-forwarded-host").and_then(|h| h.split(',').next()).map(str::trim);
+        self.header("host") == Some(origin) || forwarded.is_some_and(|h| !h.is_empty() && h == origin)
+    }
     fn cookie(&self, name: &str) -> Option<&str> {
         self.header("cookie")?.split(';').filter_map(|c| c.trim().split_once('=')).find(|(k, _)| *k == name).map(|(_, v)| v)
     }
@@ -189,10 +198,7 @@ impl Server {
 
     /// A tab's WebSocket: its shell's messages in, the viewer's calls out.
     fn socket(&self, mut stream: TcpStream, head: &Head, rest: Vec<u8>) {
-        // only the page's own origin (a page elsewhere can't use the cookie to drive the viewer)
-        let host = head.header("host").unwrap_or("");
-        let same_origin = head.header("origin").and_then(|o| o.split_once("://")).is_some_and(|(_, h)| h == host);
-        let Some(key) = head.header("sec-websocket-key").filter(|_| same_origin) else {
+        let Some(key) = head.header("sec-websocket-key").filter(|_| head.same_origin()) else {
             return write_response(&mut stream, 403, &[], b"");
         };
         let accept = tungstenite::handshake::derive_accept_key(key.as_bytes());
@@ -307,6 +313,20 @@ mod tests {
         // the shell's page loads web.js first
         let r = get(addr, "GET / HTTP/1.1\r\nHost: x\r\nCookie: adhoc_viewer=s3cret\r\n\r\n");
         assert!(r.contains("<head>\n<script src=\"/web.js\"></script>"), "{}", r);
+    }
+
+    #[test]
+    fn the_origin_is_the_host_or_the_one_a_proxy_forwards() {
+        let head = |h: &[(&str, &str)]| Head { method: "GET".into(), path: "/ws".into(), query: String::new(),
+                                               headers: h.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect() };
+        assert!(head(&[("Host", "a.example"), ("Origin", "https://a.example")]).same_origin());
+        assert!(!head(&[("Host", "a.example"), ("Origin", "https://evil.example")]).same_origin());
+        assert!(!head(&[("Host", "a.example")]).same_origin());
+        // a sprite's proxy: Host is its own, the page's host is forwarded
+        let sprite = [("Host", "relay.sprites.dev"), ("X-Forwarded-Host", "demo-1.sprites.app"), ("Origin", "https://demo-1.sprites.app")];
+        assert!(head(&sprite).same_origin());
+        assert!(!head(&[("Host", "relay.sprites.dev"), ("X-Forwarded-Host", "demo-1.sprites.app"), ("Origin", "https://evil.example")]).same_origin());
+        assert!(!head(&[("Host", "relay.sprites.dev"), ("X-Forwarded-Host", ""), ("Origin", "https://")]).same_origin());
     }
 
     #[test]

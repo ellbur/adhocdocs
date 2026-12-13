@@ -259,6 +259,7 @@ class Usage:
         self.text = b""
         self.usage: dict | None = None
         self.complete = False     # a stream's message_stop, or a parsed JSON body
+        self.error = None         # an error response's message, for the log
 
     def feed(self, raw: bytes):
         data = self.dechunk.feed(raw) if self.dechunk else raw
@@ -292,6 +293,8 @@ class Usage:
                 body = json.loads(self.text)
                 if isinstance(body, dict) and isinstance(body.get("usage"), dict):
                     self.usage = body["usage"]
+                if isinstance(body, dict) and isinstance(body.get("error"), dict):
+                    self.error = str(body["error"].get("message", ""))[:300]
                 self.complete = True
             except ValueError:
                 pass
@@ -486,9 +489,9 @@ class Proxy:
 
         self.reserved += hold
         self.in_flight[v["id"]] = self.in_flight.get(v["id"], 0) + 1
-        status, usage, charged, started = None, None, 0.0, time.monotonic()
+        status, usage, error, charged, started = None, None, None, 0.0, time.monotonic()
         try:
-            status, usage, complete = await self._exchange(writer, method, target, version, headers, body,
+            status, usage, complete, error = await self._exchange(writer, method, target, version, headers, body,
                                                            stream=not counting)
             if counting:
                 pass
@@ -505,6 +508,7 @@ class Proxy:
             if charged or not counting:
                 self.store.charge(v["id"], month_of(self.clock()), path, model, status, charged, usage, self.clock())
             log(visit=v["id"], path=path, model=model, status=status, cost=round(charged, 5),
+                **({"error": error} if error else {}),
                 seconds=round(time.monotonic() - started, 2),
                 **({k: usage.get(k) for k in ("input_tokens", "output_tokens",
                                               "cache_read_input_tokens", "cache_creation_input_tokens")}
@@ -583,7 +587,7 @@ class Proxy:
             reading.finish()
             if client_gone:
                 log(event="visitor-left", status=status, read_to_end=reading.complete)
-            return status, reading.usage, reading.complete
+            return status, reading.usage, reading.complete, reading.error
         finally:
             up_w.close()
 

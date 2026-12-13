@@ -200,3 +200,16 @@ def test_managed_opencode_config_locks_down_external_access():
     assert (root / "plugins" / "adhoc-audit" / "index.js").is_file()
     assert (root / "agents" / "reader.md").is_file()
     assert "/etc/opencode/CLAUDE.md" in cfg["instructions"]
+
+def test_gateway_upstream(monkeypatch):
+    # the web demo forwards to its key proxy instead of the API
+    for k in ("UPSTREAM_HOST", "UPSTREAM_PORT", "UPSTREAM_TLS"):
+        monkeypatch.setattr(llm_gateway, k, getattr(llm_gateway, k))
+    llm_gateway.set_upstream("https://keys.example.dev")
+    assert (llm_gateway.UPSTREAM_HOST, llm_gateway.UPSTREAM_PORT, llm_gateway.UPSTREAM_TLS) == ("keys.example.dev", 443, True)
+    assert llm_gateway.host_header() == "keys.example.dev"
+    llm_gateway.set_upstream("http://127.0.0.1:8099/")
+    assert (llm_gateway.UPSTREAM_PORT, llm_gateway.UPSTREAM_TLS) == (8099, False)
+    assert llm_gateway.host_header() == "127.0.0.1:8099"
+    with pytest.raises(SystemExit):
+        llm_gateway.set_upstream("https://keys.example.dev/v1")

@@ -108,7 +108,7 @@ def request_head(method: str, path: str, version: str, headers, body: bytes, key
             continue
         kept.append((name, value))
     kept += [
-        ("Host", UPSTREAM_HOST),
+        ("Host", host_header()),
         ("x-api-key", key),
         ("content-length", str(len(body))),
         ("accept-encoding", "identity"),
@@ -117,6 +117,23 @@ def request_head(method: str, path: str, version: str, headers, body: bytes, key
     lines = [f"{method} {path} {version}"]
     lines += [f"{name}: {value}" for name, value in kept]
     return ("\r\n".join(lines) + "\r\n\r\n").encode("latin-1") + body
+
+
+def set_upstream(url: str):
+    """Forward to ``url`` (``http(s)://host[:port]``, no path) instead of the API."""
+    from urllib.parse import urlsplit
+    u = urlsplit(url)
+    if u.scheme not in ("http", "https") or not u.hostname or u.path.strip("/"):
+        raise SystemExit(f"--upstream needs http(s)://host[:port], not {url!r}")
+    global UPSTREAM_HOST, UPSTREAM_PORT, UPSTREAM_TLS
+    UPSTREAM_TLS = u.scheme == "https"
+    UPSTREAM_HOST = u.hostname
+    UPSTREAM_PORT = u.port or (443 if UPSTREAM_TLS else 80)
+
+
+def host_header() -> str:
+    default = 443 if UPSTREAM_TLS else 80
+    return UPSTREAM_HOST if UPSTREAM_PORT == default else f"{UPSTREAM_HOST}:{UPSTREAM_PORT}"
 
 
 async def open_upstream():
@@ -233,7 +250,11 @@ def main(argv=None):
     p.add_argument("--unix", required=True, help="the socket (or endpoint file) to listen on")
     p.add_argument("--audit", help="the matter's audit directory")
     p.add_argument("--session", help="the session ID to record under")
+    p.add_argument("--upstream", help="forward here instead of https://api.anthropic.com "
+                   "(scheme://host[:port]; the web demo's key proxy)")
     a = p.parse_args(argv)
+    if a.upstream:
+        set_upstream(a.upstream)
     if a.audit:
         from .audit import AuditLog
         global AUDIT
