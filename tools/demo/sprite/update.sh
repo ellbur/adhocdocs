@@ -1,7 +1,8 @@
 #!/bin/bash
 # Brings a prepared sprite up to date, faster than prepare.sh: adhocdocs from
-# this checkout's HEAD and the viewer, then a new "ready" checkpoint (the
-# dispatcher restores the newest one at each visit's end).
+# this checkout's HEAD (with OpenCode's configuration) and the viewer, then a
+# new "ready" checkpoint (the dispatcher restores the newest one at each
+# visit's end).
 #
 #   tools/demo/sprite/update.sh SPRITE [--viewer PATH]
 #
@@ -57,6 +58,12 @@ rm -rf "$OPT/src"
 mv "$OPT/src.new" "$OPT/src"
 (cd "$OPT/src" && uv sync --frozen --no-dev --python 3.14 -q)
 install -m 755 "$D/adhoc-viewer" "$OPT/bin/adhoc-viewer"
+# OpenCode's managed configuration, as setup.sh installs it
+sudo rm -rf /etc/opencode
+sudo cp -r "$OPT/src/container/opencode" /etc/opencode
+sudo install -m 644 "$OPT/src/container/CLAUDE.md" /etc/opencode/CLAUDE.md
+sudo chown -R root:root /etc/opencode
+sudo chmod -R go-w,a+rX /etc/opencode
 rm -rf "$D"
 rm -f /srv/visit.json /srv/front.json
 sprite-env services restart demo >/dev/null
