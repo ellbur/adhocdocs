@@ -16,7 +16,7 @@ set -euo pipefail
 die() { echo "prepare.sh: $*" >&2; exit 1; }
 [ $# -ge 2 ] || die "usage: prepare.sh SPRITE MATTER.tar.gz [--viewer PATH] [--opencode-version V]"
 S=$1 TAR=$2; shift 2
-VIEWER="" CCV=""
+VIEWER="" OCV=""
 while [ $# -gt 0 ]; do
   case $1 in
     --viewer) VIEWER=$2; shift 2 ;;
@@ -51,6 +51,6 @@ sprite file push -s "$S" "$TAR" /tmp/demo-setup/demo.tar.gz
 sprite file push -s "$S" "$REPO/tools/demo/sprite/setup.sh" /tmp/demo-setup/setup.sh
 sprite exec -s "$S" ${OCV:+--env OPENCODE_VERSION=$OCV} -- bash /tmp/demo-setup/setup.sh
 # The viewer asks for the visit's own token: the URL itself is public.
-sprite url update -s "$S" --auth public
+sprite config update -s "$S" --url-auth public
 sprite checkpoint create -s "$S" --comment ready
 sprite info -s "$S" | grep -i url || true
