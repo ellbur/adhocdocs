@@ -66,12 +66,19 @@ fly secrets import --stage <<'EOF'
 SPRITES_TOKEN=...
 KEYPROXY_ADMIN_TOKEN=...
 DISPATCHER_ADMIN_TOKEN=...
+DEMO_PROXY_TOKEN=...                   # shared with the owenhealy.com Worker
 EOF
 fly deploy --ha=false                  # one machine, always on: it ends visits on time
 ```
 
 `fly.toml` names the pool (`DEMO_POOL`), the key proxy and the front page's
-own URL. To add a sprite, prepare it (`tools/demo/sprite/prepare.sh`), add
+own URL: https://owenhealy.com/adhocdocs/demo/, where a Cloudflare Worker
+(in the owenhealy.com site's repository) forwards to this app. It sends the
+visitor's address in `X-Demo-Client-IP` and `DEMO_PROXY_TOKEN` in
+`X-Demo-Proxy`; the dispatcher believes the address only with the token, and
+sends a visitor who comes to `/` here directly to the front page's URL. Its
+pages link relatively, so the path doesn't matter to it. `/admin` is
+reached only here, at adhocdocs-demo.fly.dev. To add a sprite, prepare it (`tools/demo/sprite/prepare.sh`), add
 it to `DEMO_POOL` and deploy. The dispatcher makes it ready when it starts.
 
 ```sh
