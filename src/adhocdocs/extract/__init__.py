@@ -137,6 +137,12 @@ def text_presentation(text: str, segments: list) -> str:
     bold = [(seg["start"], seg["end"]) for seg in segments if seg["kind"] == "sender"]
     titles = {seg["start"]: seg["title"] for seg in segments if seg["kind"] in NOTE_KINDS and seg.get("title")}
     images = [seg for seg in segments if seg["kind"] == "image"]
+    # a table row (a .docx's: one line, cells divided by tabs) is laid out as
+    # its cells, each carrying its own offset, so the columns line up (CSS
+    # grid; the tabs between them are only whitespace there, and a space
+    # where grids aren't drawn, as in MuPDF's exports)
+    rows = {seg["start"]: seg["end"] for seg in segments if seg["kind"] == "row"}
+    cells = sorted(((seg["start"], seg["end"]) for seg in segments if seg["kind"] == "cell"))
     out = ['<article class="adhoc-flow">']
     pos = 0
     lines = text.split("\n")
@@ -148,7 +154,12 @@ def text_presentation(text: str, segments: list) -> str:
         cls = f' class="{" ".join(classes)}"' if classes else ""
         if pos in titles:     # shown by CSS (::before), so it isn't selected or quoted as the document's text
             cls += f' data-title="{html.escape(titles[pos])}"'
-        if line:
+        row = [(a, b) for a, b in cells if pos <= a and b <= end] if rows.get(pos) == end and "\t" in line else []
+        if row:
+            out.append(f'<p class="row{" " + " ".join(classes) if classes else ""}" style="--cells:{len(row)}">'
+                       + "\t".join(f'<span class="cell">{_raised_spans(text[a:b], a, raised, bold)}</span>' for a, b in row)
+                       + "</p>")
+        elif line:
             out.append(f"<p{cls}>{_raised_spans(line, pos, raised, bold)}</p>")
         else:
             out.append(f"<p{cls}><br></p>")

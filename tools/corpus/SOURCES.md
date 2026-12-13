@@ -50,6 +50,38 @@ They need the Liberation fonts from `/usr/share/fonts/liberation`, or set
 `ADHOC_FONT_DIR`. Scans are rendered with PyMuPDF, given seeded numpy noise,
 skew and speckle, and saved as JPEG-only PDFs.
 
+### The web corpus
+
+The browser demo's matter has no PDFs, so nothing in it needs OCR or a PDF
+renderer. `build_web.py DIR` writes that version of the five custodians'
+directories, with a `manifest.toml`; `public/` is left out. It's built on
+demand, not kept in the repository:
+
+```
+uv run python tools/corpus/build_web.py DIR        # build_synthetic.py and build_noise.py with --web DIR
+```
+
+It tells the same story in other formats. Each generated PDF is a Word
+document of the same name (`INV-2026-0347.docx`, the memos, the demand
+letter, the notice of deposition, the pickup order in the .pst). The scans
+become what the same paper would be without a scanner:
+- the proof of delivery is the carrier's web page (`pod-TCF-889104.html`);
+- the discrepancy report is a form typed in Word;
+- the claim letter comes from Word.
+
+The deposition is the court reporter's text transcript
+(`deposition-kettering-2026-04-28.txt`), with the same page:line
+citations. Email attachments follow these changes. The decoy PDFs among
+the noise are Word documents too.
+
+Facts tied to the PDFs themselves don't hold: the memos' hyphenation, the
+OCR'd scans, the PDF dates. `tests/test_web_corpus.py` checks the rest:
+- there is no PDF anywhere;
+- the same phrases are found in the same documents;
+- the transcript's citations are unchanged.
+
+`tools/demo/build_matter.py` ingests it into the demo's matter.
+
 ## Files
 
 Format notes: "native PDF" means the PDF has a text layer, and "image-only PDF"

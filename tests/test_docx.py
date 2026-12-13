@@ -299,3 +299,23 @@ def test_note_numbers_are_raised_in_the_presentation():
     assert '<sup><span data-o="8">1</span></sup><span data-o="9"> Per the log.</span>' in layer.presentation
     assert [(s["kind"], layer.text[s["start"]:s["end"]]) for s in layer.segments if s["kind"] in ("note-ref", "note-mark")] == [
         ("note-ref", "1"), ("note-mark", "1")]
+
+
+def test_table_rows_are_laid_out_as_cells_in_the_presentation():
+    import docx
+    d = docx.Document()
+    d.add_paragraph("Lines")
+    t = d.add_table(rows=2, cols=3)
+    for r, row in enumerate([["Part", "Qty", ""], ["44-B/7", "12,000", "2.85"]]):
+        for c, v in enumerate(row):
+            t.cell(r, c).text = v
+    buf = io.BytesIO()
+    d.save(buf)
+    layer = extract("t.docx", buf.getvalue()).layers[0]
+    assert layer.text == "Lines\nPart\tQty\t\n44-B/7\t12,000\t2.85"
+    p = layer.presentation
+    # each cell its own span, with its own offset; an empty cell keeps its column
+    assert ('<p class="row" style="--cells:3"><span class="cell"><span data-o="6">Part</span></span>\t'
+            '<span class="cell"><span data-o="11">Qty</span></span>\t<span class="cell"></span></p>') in p
+    assert '<span class="cell"><span data-o="30">2.85</span></span></p>' in p
+    assert '<p><span data-o="0">Lines</span></p>' in p

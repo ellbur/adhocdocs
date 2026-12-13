@@ -1,7 +1,10 @@
 """Deposition transcript of Thomas Kettering (fictional), 25 numbered lines per page.
 
 build_deposition(path) writes the PDF and returns an index of page:line
-locations for phrases that the tests care about.
+locations for phrases that the tests care about. A path ending in .txt gets
+the court reporter's plain-text (ASCII) transcript instead: the same pages,
+each headed by its page number, its numbered lines, and a form feed between
+pages.
 """
 
 from __future__ import annotations
@@ -203,14 +206,33 @@ CERT = [
 ] + [""] * 12
 
 
-def build_deposition(path):
+def transcript_pages():
     body = render_lines()
     pages = [caption_lines(), appearance_lines()]
     for i in range(0, len(body), LINES_PER_PAGE):
         chunk = body[i:i + LINES_PER_PAGE]
         pages.append(chunk + [""] * (LINES_PER_PAGE - len(chunk)))
     pages.append(CERT)
+    return pages
 
+
+def write_text_transcript(pages, path):
+    out = []
+    for pno, lines in enumerate(pages, 1):
+        out.append(f"{'Page ' + str(pno):>66}\n\n" + "".join(f"{n:>2}  {t}".rstrip() + "\n" for n, t in enumerate(lines, 1)))
+    path.write_text("\f".join(out), encoding="utf-8")
+
+
+def build_deposition(path):
+    pages = transcript_pages()
+    if path.suffix == ".txt":
+        write_text_transcript(pages, path)
+        return index(pages)
+    write_pdf_transcript(pages, path)
+    return index(pages)
+
+
+def write_pdf_transcript(pages, path):
     mono = str(FONT_DIR / FONTS["mono"])
     doc = pymupdf.open()
     for pno, lines in enumerate(pages, 1):
@@ -227,6 +249,8 @@ def build_deposition(path):
         p.insert_text((150, 745), "HARBOR COURT REPORTING  (757) 555-0110", fontname="mono", fontfile=mono, fontsize=9)
     save_pdf(doc, path, "Deposition of Thomas Kettering - April 28, 2026", "Harbor Court Reporting", "20260430120000")
 
+
+def index(pages):
     # Index: page:line of phrases (searched within single lines).
     def find(substr, nth=1, all_=False):
         hits = []

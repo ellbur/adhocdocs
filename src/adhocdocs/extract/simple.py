@@ -19,8 +19,23 @@ def decode(data: bytes) -> str:
 
 
 def extract_text(data: bytes) -> Extraction:
+    """Plain text. Pages divided by form feeds, with numbered lines, are a
+    court reporter's text transcript: it gets page:line segments and a
+    transcript layer as a PDF transcript does (extract.pdf.mark_transcript)."""
+    text = decode(data)
+    if "\f" in text:
+        from .pdf import mark_transcript, transcript_view
+        b = TextBuilder()
+        for i, page in enumerate(text.split("\f")):
+            if i:
+                b.raw("\f")
+            b.add(page)
+        if mark_transcript(b):
+            native = b.layer("native")
+            return Extraction(kind="text", layers=[native, transcript_view(native, 0)],
+                              metadata={"transcript": True, "pages": text.count("\f") + 1})
     b = TextBuilder()
-    b.add(decode(data))
+    b.add(text)
     return Extraction(kind="text", layers=[b.layer("native", primary=True)])
 
 
