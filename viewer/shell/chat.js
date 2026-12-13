@@ -123,7 +123,7 @@
   function renderSessions() {
     const sel = document.querySelector("#dock .chat-session");
     if (!sel) return;
-    sel.replaceChildren(...S.sessions.map((s) => mk("option", { value: s.id, selected: s.id === S.session }, s.title || s.id)));
+    sel.replaceChildren(...S.sessions.map((s) => mk("option", { value: s.id, selected: s.id === S.session }, s.title || "New chat")));
     if (S.session && !S.sessions.some((s) => s.id === S.session)) {
       sel.append(mk("option", { value: S.session, selected: true }, S.session));
     }
