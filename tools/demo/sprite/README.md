@@ -59,6 +59,12 @@ sprite restore -s demo-1 <the ready checkpoint>
 4. When the visit ends, the key proxy refuses its token, and the dispatcher
    restores `ready`. Nothing the visitor did is kept.
 
-The sprite's network can be limited to the key proxy once it is set up.
-That's a network policy, set through the sprites API (step 5's dispatcher):
-`{"rules": [{"domain": "<keyproxy host>", "action": "allow"}]}`.
+The [dispatcher](../dispatcher/README.md) does steps 1, 2 and 4. After each
+restore it also sets the sprite's network policy again, because a restore
+clears it: the key proxy is the only host a sprite can reach during a
+visit. It also writes `/srv/front.json`, so the waiting page links back to
+the front page for a visitor who returns after their visit has ended.
+
+A restore saves a "pre-restore" checkpoint of what it replaces; the
+dispatcher deletes those. After changing a sprite by hand, save a new
+checkpoint commented `ready`: the dispatcher uses the newest one.

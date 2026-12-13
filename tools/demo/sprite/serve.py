@@ -28,6 +28,7 @@ which has no visit file, so the next start waits again.
 Run by `sprite-env services` (setup.sh), which restarts it if it stops.
 """
 
+import html
 import http.server
 import json
 import os
@@ -46,9 +47,24 @@ RUN = Path(os.environ.get("ADHOC_DEMO_RUN", "/srv/run"))
 HERE = Path(__file__).resolve().parent
 PORT = int(os.environ.get("ADHOC_DEMO_PORT", "8080"))
 API_PORT = 3129                  # container.API_PORT: where OpenCode's config sends it
-WAITING = b"""<!doctype html><meta charset=utf-8><title>adhocdocs demo</title>
+FRONT = Path(os.environ.get("ADHOC_DEMO_FRONT", "/srv/front.json"))
+WAITING = """<!doctype html><meta charset=utf-8><title>adhocdocs demo</title>
 <meta http-equiv=refresh content=2><body style="font:16px system-ui;margin:3em">
-Getting a machine ready for you&hellip;</body>"""
+<p>Getting a machine ready for you&hellip;</p>{back}</body>"""
+
+
+def waiting_page() -> bytes:
+    """While no visit is given. The dispatcher leaves its own URL in /srv/front.json,
+    for a visitor who comes back here after their visit has ended."""
+    back = ""
+    try:
+        url = json.loads(FRONT.read_text()).get("url", "")
+        if url.startswith(("https://", "http://")):
+            back = (f'<p style="color:#555">If your visit has ended, you can start a new one at '
+                    f'<a href="{html.escape(url)}">{html.escape(url)}</a>.</p>')
+    except (OSError, ValueError, AttributeError):
+        pass
+    return WAITING.format(back=back).encode()
 
 
 def log(**kw):
@@ -60,16 +76,18 @@ class Waiting(http.server.BaseHTTPRequestHandler):
         self.send_response(503)
         self.send_header("Content-Type", "text/html; charset=utf-8")
         self.send_header("Retry-After", "2")
-        self.send_header("Content-Length", str(len(WAITING)))
+        body = waiting_page()
+        self.send_header("Content-Length", str(len(body)))
         self.end_headers()
-        self.wfile.write(WAITING)
+        self.wfile.write(body)
 
     def log_message(self, *a):
         pass
 
 
-def wait_for_visit() -> dict:
-    """Answers "getting ready" on the port until the visit's file is there."""
+def wait_for_visit():
+    """Answers "getting ready" on the port until the visit's file is there; returns the
+    visit, and the server still answering (stop_waiting ends it)."""
     server = None
     try:
         server = http.server.ThreadingHTTPServer(("", PORT), Waiting)
@@ -85,10 +103,15 @@ def wait_for_visit() -> dict:
         except (OSError, ValueError):
             pass
         time.sleep(0.25)
+    return visit, server
+
+
+def stop_waiting(server):
+    """The "getting ready" page goes just before the viewer takes the port: until then
+    a visitor sent here gets it (and its refresh), not the sprite's own 502."""
     if server:
         server.shutdown()
         server.server_close()
-    return visit
 
 
 def session_env(visit: dict, sockets: Path) -> dict:
@@ -139,7 +162,7 @@ def banner(visit: dict) -> str:
             f"Nothing you do here is kept.")
 
 
-def run_visit(visit: dict) -> int:
+def run_visit(visit: dict, waiting=None) -> int:
     from adhocdocs.audit import AuditLog
     from adhocdocs.matter import new_event_id
     from adhocdocs.view import annotate_command, viewer_binary
@@ -181,6 +204,7 @@ def run_visit(visit: dict) -> int:
         AuditLog(MATTER / "audit").append(
             session=session, source="launcher", kind="session-start", user="visitor", container=None,
             agent="opencode", demo=True)
+        stop_waiting(waiting)
         viewer = spawn([viewer_binary(), "--matter", str(MATTER.resolve()), "--user", "visitor",
                         "--socket", str(sockets / "viewer.sock"), "--annotate", annotate_command(),
                         "--listen", f"0.0.0.0:{PORT}", "--dock", "beside", "--banner", banner(visit),
@@ -203,9 +227,9 @@ def run_visit(visit: dict) -> int:
 
 def main():
     signal.signal(signal.SIGTERM, lambda *a: sys.exit(0))
-    visit = wait_for_visit()
+    visit, waiting = wait_for_visit()
     log(visit="started", minutes=visit.get("minutes"))
-    sys.exit(run_visit(visit))
+    sys.exit(run_visit(visit, waiting))
 
 
 if __name__ == "__main__":
