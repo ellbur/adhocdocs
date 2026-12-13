@@ -1,0 +1,35 @@
+# The web demo's front door on fly.io: one machine, always on (it ends visits
+# on time), the pool's state in SQLite on a volume. See README.md.
+app = "adhocdocs-demo"
+primary_region = "iad"
+
+[build]
+  dockerfile = "Dockerfile"
+
+[env]
+  DISPATCHER_DB = "/data/dispatcher.sqlite"
+  DEMO_POOL = "adhocdocs-demo-1"
+  KEYPROXY_URL = "https://adhocdocs-demo-keys.fly.dev"
+  DEMO_FRONT_URL = "https://adhocdocs-demo.fly.dev"
+  DEMO_MINUTES = "30"
+  DEMO_BUDGET = "2.50"
+  DEMO_IDLE_MINUTES = "5"
+  DEMO_VISITS_PER_DAY = "3"
+
+[[mounts]]
+  source = "dispatcher_data"
+  destination = "/data"
+
+[http_service]
+  internal_port = 8080
+  force_https = true
+  auto_stop_machines = "off"
+  auto_start_machines = true
+  min_machines_running = 1
+
+[[http_service.checks]]
+  method = "GET"
+  path = "/health"
+  interval = "30s"
+  timeout = "5s"
+  grace_period = "10s"
