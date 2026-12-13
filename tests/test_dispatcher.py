@@ -146,8 +146,11 @@ def test_startup_makes_the_pool_ready(rig):
 
 def test_a_visit_is_lent_a_sprite_and_its_file(rig):
     fake, d = rig
+    for f in fake.sprites.values():
+        f["policy"] = []                         # cleared since (a restore by hand)
     s = d.start("1.2.3.4", "alice", 1000.0)
     assert s["state"] == "lent" and s["expires"] == 1000.0 + 30 * 60
+    assert fake.sprites[s["name"]]["policy"] == [{"action": "allow", "domain": "127.0.0.1"}]
     body, mode = fake.sprites[s["name"]]["files"]["/srv/visit.json"]
     visit = json.loads(body)
     assert mode == "0600"

@@ -6,6 +6,8 @@
 #   tools/demo/sprite/update.sh SPRITE [--viewer PATH]
 #
 # --viewer: as for prepare.sh; by default CI's latest build on main.
+# With DEMO_DISPATCHER (its URL) and DISPATCHER_ADMIN_TOKEN, the dispatcher
+# then makes the sprite ready (its network policy, which a restore clears).
 # The matter, OpenCode and the system packages stay as they are: for those,
 # prepare.sh again. Run it while the sprite isn't lent to a visitor
 # (the dispatcher's /admin/status shows), or end that visit first.
@@ -68,3 +70,14 @@ sprite file push -p -s "$S" "$W/apply.sh" /tmp/demo-update/apply.sh
 echo "== updating"
 sprite exec -s "$S" --no-stdin -- bash /tmp/demo-update/apply.sh
 sprite checkpoint create -s "$S" --comment ready
+# The restore cleared the sprite's network policy; the dispatcher sets it again
+# when it makes the sprite ready (and before lending it).
+if [ -n "${DEMO_DISPATCHER:-}" ] && [ -n "${DISPATCHER_ADMIN_TOKEN:-}" ]; then
+  echo "== the dispatcher makes it ready"
+  curl -fsS -X POST -H "Authorization: Bearer $DISPATCHER_ADMIN_TOKEN" "$DEMO_DISPATCHER/admin/reset/$S"
+  echo
+else
+  echo "note: $S has no network policy until the dispatcher resets it:" >&2
+  echo "      curl -X POST -H \"Authorization: Bearer \$ADMIN\" <dispatcher>/admin/reset/$S" >&2
+  echo "      (or give DEMO_DISPATCHER and DISPATCHER_ADMIN_TOKEN to do it here)" >&2
+fi
