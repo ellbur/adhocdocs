@@ -44,12 +44,12 @@ fi
 if ! sprite list | grep -qw -- "$S"; then
   sprite create --skip-console "$S"
 fi
-sprite exec -s "$S" -- mkdir -p /tmp/demo-setup
-sprite file push -s "$S" "$W/src.tar.gz" /tmp/demo-setup/src.tar.gz
-sprite file push -s "$S" "$VIEWER" /tmp/demo-setup/adhoc-viewer
-sprite file push -s "$S" "$TAR" /tmp/demo-setup/demo.tar.gz
-sprite file push -s "$S" "$REPO/tools/demo/sprite/setup.sh" /tmp/demo-setup/setup.sh
-sprite exec -s "$S" ${OCV:+--env OPENCODE_VERSION=$OCV} -- bash /tmp/demo-setup/setup.sh
+sprite exec -s "$S" --no-stdin -- mkdir -p /tmp/demo-setup
+sprite file push -p -s "$S" "$W/src.tar.gz" /tmp/demo-setup/src.tar.gz
+sprite file push -p -s "$S" "$VIEWER" /tmp/demo-setup/adhoc-viewer
+sprite file push -p -s "$S" "$TAR" /tmp/demo-setup/demo.tar.gz
+sprite file push -p -s "$S" "$REPO/tools/demo/sprite/setup.sh" /tmp/demo-setup/setup.sh
+sprite exec -s "$S" --no-stdin ${OCV:+--env OPENCODE_VERSION=$OCV} -- bash /tmp/demo-setup/setup.sh
 # The viewer asks for the visit's own token: the URL itself is public.
 sprite config update -s "$S" --url-auth public
 sprite checkpoint create -s "$S" --comment ready
