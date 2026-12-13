@@ -26,7 +26,7 @@ anything else using the key.
 ```sh
 cd tools/demo/keyproxy
 fly apps create <name>                 # and put the name in fly.toml
-fly volumes create keyproxy_data --size 1 --region ewr
+fly volumes create keyproxy_data --size 1 --region iad
 fly secrets set ANTHROPIC_API_KEY=... KEYPROXY_ADMIN_TOKEN="$(openssl rand -hex 32)"
 fly deploy --ha=false                  # one machine: SQLite is not shared
 ```

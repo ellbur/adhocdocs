@@ -1,7 +1,7 @@
 # The demo's key proxy on fly.io: one machine, its spending in SQLite on a
 # volume. See README.md. Change `app` to a name of your own.
 app = "adhocdocs-demo-keys"
-primary_region = "ewr"
+primary_region = "iad"
 
 [build]
   dockerfile = "Dockerfile"
