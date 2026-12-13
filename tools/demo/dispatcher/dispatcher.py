@@ -356,6 +356,8 @@ class Dispatcher:
                 if e.status == 503:
                     raise OverBudget() from e
                 raise
+            # again, whatever happened since its reset (a restore by hand clears it)
+            self.sprites.set_policy(name, self.allow)
             web = secrets.token_urlsafe(24)
             visit = {"token": v["token"], "proxy": self.keyproxy.url, "web_token": web,
                      "minutes": self.minutes, "budget": self.budget, "visit": v["id"]}

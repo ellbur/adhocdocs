@@ -26,6 +26,7 @@ key proxy allows Sonnet only, within the visit's budget and the month's cap.
 | `serve.py` | The `demo` service on :8080. Until a visit is given, it answers "getting ready". Then it starts the session: the matter's annotation and audit APIs, the LLM gateway to the key proxy, and the viewer with OpenCode's chat pane. |
 | `session.sh` | The viewer's `--run` command: `opencode serve` in the matter's workspace, with the socket the viewer reaches it on. |
 | `prepare.sh` | Run from your machine: makes a sprite with `setup.sh`, makes its URL public, and saves the checkpoint `ready`. |
+| `update.sh` | Run from your machine: brings a prepared sprite's adhocdocs and viewer up to date (this checkout's HEAD, CI's viewer), faster than `prepare.sh`, and saves a new `ready`. |
 | `visit.sh` | Run from your machine: starts a visit on a prepared sprite by hand, as the dispatcher will, and prints the link. |
 
 ## By hand
