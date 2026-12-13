@@ -71,6 +71,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
-      - name: The key proxy's tests
-        # the proxy needs only the standard library; pytest from the project's own lock
-        run: uv run --locked --only-dev pytest -q tests/test_keyproxy.py
+      - name: The key proxy's and the dispatcher's tests
+        # they need only the standard library; pytest from the project's own lock
+        run: uv run --locked --only-dev pytest -q tests/test_keyproxy.py tests/test_dispatcher.py
