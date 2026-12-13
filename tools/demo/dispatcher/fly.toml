@@ -8,7 +8,7 @@ primary_region = "iad"
 
 [env]
   DISPATCHER_DB = "/data/dispatcher.sqlite"
-  DEMO_POOL = "adhocdocs-demo-1"
+  DEMO_POOL = "adhocdocs-demo-1,adhocdocs-demo-2,adhocdocs-demo-3"
   KEYPROXY_URL = "https://adhocdocs-demo-keys.fly.dev"
   DEMO_FRONT_URL = "https://adhocdocs-demo.fly.dev"
   DEMO_MINUTES = "30"
