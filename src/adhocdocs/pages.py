@@ -161,7 +161,7 @@ class Page:
             return (f'{html.escape(signal) + " " if signal else ""}search [{html.escape(r.search["header"]["query"])}] '
                     f'({n} document{"s" * (n != 1)})')
         if r.kind == "interp":
-            return "Claude’s reading of " + self.cite(_doc_only(r), signal) + f" ({html.escape(r.interp['title'])})"
+            return "Your agent’s reading of " + self.cite(_doc_only(r), signal) + f" ({html.escape(r.interp['title'])})"
         style = self.meta.get("cite-style", "default")
         info = self.cite_info(r, signal)
         if style == "filename":
@@ -423,7 +423,7 @@ def interp_html(page: Page, d, r: Resolved, images: str) -> str:
     cap = re.sub("<[^>]+>", "", interp.caption(page.m, r.interp, r.ptr, names))
     frag = f'<span class="adhoc-interp" data-interp="{html.escape(r.interp["name"])}" title="{html.escape(cap)}">{html.escape(text)}</span>'
     if d.opts.get("cite", "inline") != "none":
-        frag += f' <span class="adhoc-mark">(Claude’s reading of {names[r.doc]})</span>'
+        frag += f' <span class="adhoc-mark">(your agent’s reading of {names[r.doc]})</span>'
     return frag
 
 

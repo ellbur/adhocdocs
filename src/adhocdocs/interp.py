@@ -393,7 +393,7 @@ def caption(m, rec: dict, ptr: str | None = None, names: dict | None = None) -> 
     files = ", ".join(f'{html.escape(Path(f["path"]).name)} ({f["sha256"][7:15]})' for f in rec["decoder"]["files"])
     by = f" by {files}" if files else f" by <code>{html.escape(' '.join(rec['decoder']['command']))}</code>"
     at = f", at <code>{html.escape(ptr)}</code>" if ptr else ""
-    return (f'<span class="adhoc-interp-label">Interpretation by Claude, not the document’s own content:</span> '
+    return (f'<span class="adhoc-interp-label">Interpretation by your agent, not the document’s own content:</span> '
             f'{html.escape(rec["title"])}. Decoded from {", ".join(srcs)}{by}{at}; output {rec["output"]["sha256"][7:15]}.')
 
 
@@ -665,7 +665,7 @@ def search_list(header: dict, items: list[dict]) -> tuple[dict, list[dict]]:
     evidence opens the interpretation's first input, and says so. The header
     is marked ``"unofficial": true``, and the list display captions it as
     Claude's readings."""
-    head = {"type": "list", "v": 1, "title": f"Claude's readings: {header['query']}",
+    head = {"type": "list", "v": 1, "title": f"Your agent's readings: {header['query']}",
             "columns": ["where", "snippet", "evidence"], "made_by": "interp search", "query": header["query"],
             "unofficial": True, "note": header["note"],
             "search": {k: header[k] for k in ("of", "parsed", "exhaustive", "coverage") if k in header}}

@@ -230,7 +230,7 @@ def test_run_and_check(m):
 def test_rendering(m):
     rec = run_ledger(m)
     html_ = interp.figure_html(m, rec, "/records", "table")
-    assert "Interpretation by Claude, not the document’s own content" in html_
+    assert "Interpretation by your agent, not the document’s own content" in html_
     assert "<th>party</th>" in html_ and "_bytes" not in html_
     assert f'loc:doc:{rec["inputs"][0]["doc"]}#bytes=8,32' in html_
     assert interp.shown_as(rec, interp.value_of(m, rec, "/records"), "table", block=False)[1]
@@ -259,7 +259,7 @@ def test_page_with_bytes_pointers_and_interpretations(m, tmp_path):
     assert "54 58 4c 47" in out and "ledger at bytes 0–3" in out
     assert "|rrowgate" in out                                        # the hex dump's text column
     assert "PO-BMS-26-0112</span>" in out
-    assert "Bellwether</span> <span class=\"adhoc-mark\">(Claude’s reading of ledger)" in out
+    assert "Bellwether</span> <span class=\"adhoc-mark\">(your agent’s reading of ledger)" in out
     assert "<th>party</th>" in out
     assert [d for d, _ in pages.cited_docs(page)] == [led, exp]
 
@@ -360,7 +360,7 @@ def test_interp_search_as_a_list(m, tmp_path):
     lists.write(p, head, rows)
     files, seq = view.list_html(m, p)
     page = base64.b64decode(files["index.html"]).decode()
-    assert "Interpretation by Claude" in page and "Bellwether" in page
+    assert "Interpretation by your agent" in page and "Bellwether" in page
     assert seq[0].startswith("doc:")
 
 

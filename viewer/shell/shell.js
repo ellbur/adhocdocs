@@ -303,7 +303,7 @@ function renderStatus() {
   const label = t && thisLabel(t);
   // a passage selected in a document: an agent can check it against the rest of the matter
   const p = focusedPane(), check = t?.what === "selection" && t.text && p?.kind === "document" && p.selection?.select?.char;
-  bar.replaceChildren(...(label ? [el("span", {}, "This: "), el("b", {}, label), el("span", { class: "hint" }, " · ask Claude about “this”"),
+  bar.replaceChildren(...(label ? [el("span", {}, "This: "), el("b", {}, label), el("span", { class: "hint" }, " · ask your agent about “this”"),
     ...(check ? [el("span", { class: "hint" }, " · or "), el("a", { class: "status-act", title: "An agent searches the matter for what contradicts it, confirms it, or adds to it (a minute or so)",
       onmousedown: (ev) => ev.preventDefault(), onclick: () => startCheck(p, t.text) }, "does anything say otherwise?")] : [])] : []));
 }
@@ -736,7 +736,7 @@ function drawRangeBoxes(container, scroller, root, s, e, cls, index = null) {
 const MODES = {
   page: { label: "Pages", title: "The pages as they print" },
   flow: { label: "Formatted", title: "The document as it reads, with its formatting" },
-  text: { label: "Extracted text", title: "The extracted text, line by line: exactly what search, quotes and Claude read" },
+  text: { label: "Extracted text", title: "The extracted text, line by line: exactly what search, quotes and your agent read" },
   grid: { label: "Cells", title: "The sheet's cells, one sheet at a time" },
   hex: { label: "Bytes", title: "The original's bytes, exactly as collected" },
 };
@@ -1009,7 +1009,7 @@ class DocumentPane {
         title: (MODES[m]?.title || m) + " (f)", onclick: () => this.setMode(m) }, MODES[m]?.label || m))) : "",
       el("span", { class: "chips" }),
       el("span", { class: "fetchnote", hidden: true }),
-      el("button", { class: "entstat", title: "The entity layer: hover a name to see what it is, or a date to see what came before and after; click to select it and ask Claude. E shows all, known only, or none.",
+      el("button", { class: "entstat", title: "The entity layer: hover a name to see what it is, or a date to see what came before and after; click to select it and ask your agent. E shows all, known only, or none.",
         onclick: () => cycleEntityMode() }), el("span", { class: "status" }),
       // a search in plain English (#135): an agent reads the document and highlights what answers
       this.askBox(),
@@ -1031,7 +1031,7 @@ class DocumentPane {
       if (!xs.length) continue;
       const pct = (x) => x.similarity != null ? ` (${Math.round(100 * Math.max(x.similarity, x.containment || 0))}% alike: an estimate)` : "";
       groups.push([REL[rel][xs.length > 1 ? 1 : 0], xs.slice(0, 6).map((x) => [(x.name || short(x.doc)) + (x.date ? " · " + String(x.date).slice(0, 10) : ""),
-        x.doc, (x.name || x.doc) + pct(x)]).concat(xs.length > 6 ? [[`+${xs.length - 6} more`, null, "Ask Claude: graph show this document --doc-links"]] : [])]);
+        x.doc, (x.name || x.doc) + pct(x)]).concat(xs.length > 6 ? [[`+${xs.length - 6} more`, null, "Ask your agent: graph show this document --doc-links"]] : [])]);
     }
     this.titlebar.replaceChildren(...[...this.head.children].filter((e) => e.matches(".pane-kind, .pane-title, .produced")).map((e) => e.cloneNode(true)));
     this.links.replaceChildren(...groups.map(([label, ds]) => el("span", { class: "grp" }, label + ":",
@@ -1045,7 +1045,7 @@ class DocumentPane {
     this.body.replaceChildren();
     this.body.className = "pane-body docview" + (this.mode === "page" ? " paged" : "");
     this.words = null;
-    if (!layer) { this.body.append(el("p", { class: "hint", style: "padding:1em" }, "This document has no text layer: nothing here reads its format. " + (this.mode === "hex" ? "These are its bytes, exactly as given. " : "") + "Ask Claude what it is; it can look at the bytes, and show you its own reading of them, marked as such.")); }
+    if (!layer) { this.body.append(el("p", { class: "hint", style: "padding:1em" }, "This document has no text layer: nothing here reads its format. " + (this.mode === "hex" ? "These are its bytes, exactly as given. " : "") + "Ask your agent what it is; it can look at the bytes, and show you its own reading of them, marked as such.")); }
     if (this.mode === "page") await this.renderPages();
     else if (this.mode === "flow") await this.renderFlow();
     else if (this.mode === "grid") await this.renderGrid();
@@ -1085,7 +1085,7 @@ class DocumentPane {
         disabled: !info.pages && !layer, title: info.pages ? "The pages as a PDF" : "The formatted view, laid out as pages", onclick: () => this.exportAs("pdf") },
       { label: "PDF with annotations", hint: n ? `${n} marked` : "none yet", disabled: !n || (!info.pages && !layer),
         title: "Tags, notes and highlights marked on the pages, notes as PDF comments (or numbered, at the end)", onclick: () => this.exportAs("annotated") },
-      { label: "Text", hint: ".txt", disabled: !layer, title: "The extracted text of this layer: what search and Claude read", onclick: () => this.exportAs("text") }];
+      { label: "Text", hint: ".txt", disabled: !layer, title: "The extracted text of this layer: what search and your agent read", onclick: () => this.exportAs("text") }];
     items.push("-", { label: "What it's part of", hint: "a list", title: "Its thread, family, copies, versions and bundles, each with its parts, in a list pane beside it",
       onclick: () => metaPane(["doc:" + info.doc, "--of"], this) });
     if (bundlesOf(info.doc).some((b) => b.split)) items.push({ label: "Its splits", hint: "a list", title: "The ways it has been split into pieces, a row per piece",
@@ -2449,7 +2449,7 @@ class DocumentPane {
     this.selection = { doc: this.info.doc, layer: this.layer, select: { char: [x.start, x.end] } };
     entityCard.hide();
     const name = x.known ? entityById(x.entities[0])?.name : x.form.replace(/\s+/g, " ");
-    toast(`Selected ${name}: ask Claude about it` + (x.known ? "" : x.isDate ? " (\"what else happened then?\")" : ", or press e to add it to the entities"));
+    toast(`Selected ${name}: ask your agent about it` + (x.known ? "" : x.isDate ? " (\"what else happened then?\")" : ", or press e to add it to the entities"));
     changed();
   }
   // the entity the selection is (or is inside of): what Claude sees as "this"
@@ -3132,8 +3132,8 @@ class WebPane {
     if (st) {
       st.dataset.plain ??= st.textContent;
       const day = this.roomDate && new Date(this.roomDate.date + "T12:00:00").toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
-      st.textContent = this.roomMore ? `Ask Claude about this to find more ${this.roomMore}`
-        : this.roomDate ? `Ask Claude about this to see what happened around ${day}` : st.dataset.plain;
+      st.textContent = this.roomMore ? `Ask your agent about this to find more ${this.roomMore}`
+        : this.roomDate ? `Ask your agent about this to see what happened around ${day}` : st.dataset.plain;
       st.classList.toggle("on", !!(this.roomMore || this.roomDate));
     }
     const nw = $("[data-room-new]", sec);
@@ -3199,7 +3199,7 @@ class WebPane {
     } else if (dsel) {
       const n = job?.state === "done" ? job.found : null;
       line = [(n === null ? "" : `The agent found ${n} ${workWhat(job, n)}. `)
-              + `Ask Claude about this to see what happened around ${dsel.day}, or `,
+              + `Ask your agent about this to see what happened around ${dsel.day}, or `,
               button(`Let an agent look ${n === null ? "" : "again "}for ${dsel.what}`, "start",
                      { room: rid, task: "near", date: dsel.date, until: dsel.until }), also];
     } else if (job && job.state === "done" && !sel) {
@@ -3211,7 +3211,7 @@ class WebPane {
       st.title = job.summary || "";
     } else if (sel) {
       const looked = sel.dataset.worked;
-      line = ["Ask Claude about this to find more documents, or ",
+      line = ["Ask your agent about this to find more documents, or ",
               button(`Let an agent look ${looked ? "again " : ""}for ${sel.dataset.workWhat}`, "start",
                      { room: rid, task: sel.dataset.worker }),
               ...(looked ? [` (last looked ${looked})`] : [])];
@@ -3234,7 +3234,7 @@ class WebPane {
         : { label: `Let an agent look for ${nw.what}`, hint: "double-click", onclick: () => this.startWork(rid, "near", nw) },
         ...(all.length > 1 ? [{ label: `Let agents look near each of the ${all.length} dates here`,
                                 hint: "a few at a time", onclick: () => all.forEach((el) => this.startWork(rid, "near", nearWork(el))) }] : []),
-        { label: this.roomDate?.el === tick ? "Unselect" : `Select: ask Claude about ${nw.day}`, onclick: () => tick.click() }];
+        { label: this.roomDate?.el === tick ? "Unselect" : `Select: ask your agent about ${nw.day}`, onclick: () => tick.click() }];
     }
     const ask = t.closest("a.gask"), card = !ask && t.closest(".gc");
     const node = !ask && !card && t.closest('a.gn[href^="#room-"]:not(.gmore, [data-pile]), a.ghead[href^="#room-"]');
@@ -3253,7 +3253,7 @@ class WebPane {
             hint: w.dataset.worked ? `last looked ${w.dataset.worked}` : (ask ? "double-click" : ""),
             onclick: () => this.startWork(room, task) });
     }
-    if (ask) items.push({ label: this.roomMore === ask.dataset.more ? "Unselect" : `Select: ask Claude about more ${ask.dataset.more}`,
+    if (ask) items.push({ label: this.roomMore === ask.dataset.more ? "Unselect" : `Select: ask your agent about more ${ask.dataset.more}`,
                           onclick: () => ask.click() });
     if (node && room !== rid) items.push({ label: `Go to ${this.roomSection(room)?.dataset.title || "it"}`, onclick: () => this.showRoom(room) });
     // a new map from this room (#131), in a tab of its own: a copy of this one, starting there
@@ -3420,7 +3420,7 @@ class WebPane {
     d.addEventListener("submit", (ev) => {
       ev.preventDefault();
       const action = ev.target.getAttribute("action") || "";
-      if (!action.startsWith("svc:")) return toast("Form values are recorded for Claude; this form has no service.");
+      if (!action.startsWith("svc:")) return toast("Form values are recorded for your agent; this form has no service.");
       const values = {};
       for (const [k, v] of new FormData(ev.target, ev.submitter)) (values[k] ??= []).push(v);
       for (const k in values) if (values[k].length === 1) values[k] = values[k][0];
@@ -3516,7 +3516,7 @@ async function copyText(t) {
 async function askClaude(t) {
   // OpenCode's chat pane: into its draft, to send with Enter
   if (window.adhocChat?.draft?.(t)) return toast("In the chat: press Enter to send it.");
-  toast((await copyText(t)) ? `Copied. Paste it into Claude: “${t}”` : `Ask Claude: “${t}”`);
+  toast((await copyText(t)) ? `Copied. Paste it into your agent's prompt: “${t}”` : `Ask your agent: “${t}”`);
 }
 const plural = (n, one, many = one + "s") => `${n.toLocaleString()} ${n === 1 ? one : many}`;
 function fmtDate(d) {
@@ -3539,7 +3539,7 @@ class HomePane {
     this.selected = []; this.cursor = -1; this.data = null; this.raw = "";
     this.root = el("section", { class: "pane", "data-pane": id });
     this.head = el("div", { class: "pane-head" }, el("span", { class: "pane-title" }, "Overview"),
-      el("span", { class: "status" }, "What this matter holds. Ask Claude to work on it."));
+      el("span", { class: "status" }, "You can ask your agent about the things listed below."));
     this.body = el("div", { class: "pane-body home" });
     this.root.append(this.head, this.body);
     this.refresh();
@@ -3564,7 +3564,7 @@ class HomePane {
   }
 
   // a suggestion the user can paste into Claude
-  ask(text, cls = "") { return el("button", { class: "ask " + cls, title: "Copy, to paste into Claude", onclick: () => askClaude(text) }, text); }
+  ask(text, cls = "") { return el("button", { class: "ask " + cls, title: "Copy, to paste into your agent's prompt", onclick: () => askClaude(text) }, text); }
   // a row: opens a document, or copies a request about it
   row(main, side, action, title) {
     return el("li", { class: "row", tabindex: "0", title, onclick: action, onkeydown: (ev) => { if (ev.key === "Enter") { ev.stopPropagation(); action(); } } },
@@ -3578,7 +3578,7 @@ class HomePane {
   // new matter's overview isn't a wall of explanations (#96)
   later(name, what, ask) { return { later: true, name, what, ask }; }
   more(n, shown, what, ask, whats = what + "s") {
-    return n > shown ? el("p", { class: "more" }, `${plural(n - shown, "more " + what, "more " + whats)} · `, el("a", { onclick: () => askClaude(ask) }, "ask Claude for them")) : "";
+    return n > shown ? el("p", { class: "more" }, `${plural(n - shown, "more " + what, "more " + whats)} · `, el("a", { onclick: () => askClaude(ask) }, "ask your agent for them")) : "";
   }
 
   render() {
@@ -3591,7 +3591,6 @@ class HomePane {
     const intro = el("header", { class: "home-intro" },
       el("h1", {}, o.matter || "This matter"),
       el("p", { class: "lede" }, lede),
-      el("p", {}, "To work on these documents, ask Claude in its prompt. It can open things here for you."),
       d.total ? el("div", { class: "asks" }, el("span", { class: "label" }, "Try asking:"),
         this.ask("What is this matter about?"),
         this.ask("What are the key events, in order?"),
@@ -3601,15 +3600,13 @@ class HomePane {
                  this.tags(ann), this.productions(o.productions, o.exhibits)].filter(Boolean);
     const later = all.filter((c) => c.later), cards = all.filter((c) => !c.later);
     if (later.length) cards.push(el("section", { class: "card later" }, el("h2", {}, "Not started yet"),
-      el("p", { class: "muted" }, "Click one to copy something to ask Claude."),
       el("ul", { class: "rows" }, ...later.map((x) => this.row(x.name, x.what, () => askClaude(x.ask), "Copy: " + x.ask)))));
-    this.body.replaceChildren(intro, el("div", { class: "cards" }, ...cards),
-      el("p", { class: "home-foot" }, "Click a row to open it: documents, pages and lists open in a new pane. Click a suggestion to copy it, then paste it into Claude. Press ? for keys."));
+    this.body.replaceChildren(intro, el("div", { class: "cards" }, ...cards));
   }
 
   documents(d) {
     if (!d.total) return this.section("Documents", 0,
-      this.empty("Documents are added on your computer with adhoc ingest (Claude can't add or remove them). Once they're in, they show up here."));
+      this.empty("Documents are added on your computer with adhoc ingest (your agent can't add or remove them). Once they're in, they show up here."));
     const state = [];
     if (d.attachments) state.push(`${plural(d.attachments, "attachment")} among them`);
     if (d.no_text) state.push(`${plural(d.no_text, "document")} without text yet, so searches don't reach ${d.no_text === 1 ? "it" : "them"}`);
@@ -3631,18 +3628,18 @@ class HomePane {
   }
 
   entities(e, d) {
-    const sugg = e.suggested ? el("div", {},
-      el("p", { class: "muted", title: "They have dotted underlines in a document" },
-        `${e.total ? "" : "None listed yet. "}${plural(e.suggested, "name")} in the documents ${e.suggested === 1 ? "isn't" : "aren't"} on the list. Most mentioned:`),
-      el("ul", { class: "rows" }, ...e.top_suggested.slice(0, 3).map((x) => this.row(x.name, [x.kind, plural(x.docs, "document")].filter(Boolean).join(" · "),
-        () => openPane("search", x.name, this), `The documents that mention ${x.name}`)))) : "";
+    // names not on the list: one quiet line, the most mentioned of them links to their documents
+    const top = e.top_suggested.slice(0, 3).map((x) => el("a", { onclick: () => openPane("search", x.name, this),
+      title: `The ${plural(x.docs, "document")} that mention ${x.name}` }, x.name));
+    const sugg = e.suggested ? el("p", { class: "muted", title: "They have dotted underlines in a document" },
+      `${e.total ? "" : "None listed yet. "}${plural(e.suggested, "name")} in the documents ${e.suggested === 1 ? "isn't" : "aren't"} on the list` +
+        (top.length ? ", most often " : "."),
+      ...top.flatMap((a, i) => [a, i < top.length - 2 ? ", " : i === top.length - 2 ? " and " : "."])) : "";
     if (!e.total && !e.suggested) return this.later("Entities", "the people, companies and terms that matter, with what each is",
       d.total ? "Who are the main people and companies? Add them to the entity list." : "What is the entity list for?");
     if (!e.total) return this.section("Entities", 0, sugg,
       this.ask("Who are the main people and companies? Add them to the entity list.", "small"));
-    const kinds = e.kinds.map((k) => `${k.n} ${k.name}`).join(" · ");
     return this.section("Entities", e.total,
-      kinds ? el("p", { class: "muted" }, kinds) : "",
       el("ul", { class: "rows ent-rows" }, ...e.known.slice(0, RECENT_ROWS).map((x) => this.row(x.name, x.summary || x.kind || "",
         () => openPane("about", "entity:" + x.entity, this, ["--by", adhoc.user]),
         `Explore ${x.name} in a map` + (x.summary ? `: ${x.summary}` : "")))),
@@ -3651,7 +3648,7 @@ class HomePane {
   }
 
   people(p, d) {
-    if (!p.total) return d.total ? this.later("People", "no email headers to take names from; Claude can find them in the text",
+    if (!p.total) return d.total ? this.later("People", "no email headers to take names from; your agent can find them in the text",
       "Who are the people in these documents, and what are their roles?") : null;
     return this.section("Email correspondents", p.total,
       el("ul", { class: "rows" }, ...p.top.slice(0, RECENT_ROWS).map((x) => this.row(x.name || x.address, plural(x.emails, "email"),
@@ -3672,7 +3669,7 @@ class HomePane {
   }
 
   lists(lists) {
-    if (!lists.length) return this.later("Lists", "documents Claude found for a question, to step through",
+    if (!lists.length) return this.later("Lists", "documents your agent found for a question, to step through",
       "Which documents show what happened, and in what order? Give me a key set.");
     return this.section("Lists", lists.length,
       el("ul", { class: "rows" }, ...lists.slice(0, RECENT_ROWS).map((x) => this.row(x.title || x.question || x.file,
@@ -3705,7 +3702,7 @@ class HomePane {
           .filter(Boolean).join(" · "),
         () => openPane(x.what, "work/" + x.file, this), "work/" + x.file))),
       p.forks ? el("p", { class: "muted" }, `${plural(p.forks, "item")} revised on two installations at once. `,
-        el("a", { onclick: () => askClaude("Which published work has forks? Show me the differences.") }, "Ask Claude to compare them")) : "",
+        el("a", { onclick: () => askClaude("Which published work has forks? Show me the differences.") }, "Ask your agent to compare them")) : "",
       this.more(items.length, RECENT_ROWS, "item", "List the published work"));
   }
 
@@ -3718,14 +3715,14 @@ class HomePane {
     return this.section("Tags", a.tags.length,
       el("ul", { class: "rows" }, ...a.tags.map((t) => this.row(
         el("span", {}, el("span", { class: "swatch", style: t.color ? `background:${t.color}` : "" }), t.tag, t.hotkey ? el("kbd", {}, t.hotkey) : ""),
-        t.by_user + t.by_claude ? `on ${t.by_user + t.by_claude}` + (t.by_claude ? ` (${t.by_claude} by Claude)` : "") : "not used yet",
+        t.by_user + t.by_claude ? `on ${t.by_user + t.by_claude}` + (t.by_claude ? ` (${t.by_claude} by your agent)` : "") : "not used yet",
         () => openPane("tagged", t.tag, this), t.description || ""))),
       notes,
       ...a.recent_notes.slice(0, 2).map((n) => this.noteQuote(n)));
   }
   noteQuote(n) {
     return el("blockquote", { class: "note", title: "Open the document", onclick: () => openFromPane(this, "doc:" + n.doc, true) },
-      el("span", { class: "who" }, `${n.by === adhoc.user ? "You" : String(n.by || "").startsWith("user:") ? n.by.slice(5) : "Claude"} · ${fmtDate(n.at)}`), String(n.body || "").slice(0, 200));
+      el("span", { class: "who" }, `${n.by === adhoc.user ? "You" : String(n.by || "").startsWith("user:") ? n.by.slice(5) : "Your agent"} · ${fmtDate(n.at)}`), String(n.body || "").slice(0, 200));
   }
 
   productions(prods, exhibits) {
@@ -3761,10 +3758,10 @@ function filesRequest(msg) {
 adhoc.filesDone = (id, result) => { const res = filesWaiting.get(id); filesWaiting.delete(id); res?.(downloaded(result)); };
 
 const FILE_KINDS = {
-  uploads: { title: "For Claude", from: "you",
-             empty: "Nothing yet. Drop files anywhere in the viewer, or on Claude's terminal, to hand them to Claude." },
-  "from-claude": { title: "From Claude", from: "Claude",
-                   empty: "Nothing yet. When Claude makes a file for you (a draft, a spreadsheet), it appears here to save." },
+  uploads: { title: "For your agent", from: "you",
+             empty: "Nothing yet. Drop files anywhere in the viewer, or on your agent's terminal, to hand them to your agent." },
+  "from-claude": { title: "From your agent", from: "your agent",
+                   empty: "Nothing yet. When your agent makes a file for you (a draft, a spreadsheet), it appears here to save." },
 };
 // how a path is typed at a shell-like prompt: quoted if it needs to be
 const quotePath = (p) => /^[\w@%+=:,./-]+$/.test(p) ? p : "'" + p.replace(/'/g, "'\\''") + "'";
@@ -3822,12 +3819,12 @@ class FilesPane {
     const o = this.data;
     const warn = el("div", { class: "files-warn", role: "note" },
       el("strong", {}, "These are not discovery documents. "),
-      "They aren't ingested or numbered, have no document IDs, aren't searched, synced or tracked, and Claude can read, change or delete them. " +
+      "They aren't ingested or numbered, have no document IDs, aren't searched, synced or tracked, and your agent can read, change or delete them. " +
       "To make one part of the record, ingest it on the host (adhoc ingest).");
     const add = el("div", { class: "files-add" },
       el("button", { class: "primary", onclick: () => this.pick(false) }, "Add files…"),
       el("button", { onclick: () => this.pick(true) }, "Add a folder…"),
-      el("span", { class: "hint" }, "or drop them anywhere in the viewer. Dropped on Claude's terminal, their paths are typed at its prompt."));
+      el("span", { class: "hint" }, "or drop them anywhere in the viewer. Dropped on your agent's terminal, their paths are typed at its prompt."));
     const section = (kind) => {
       const k = FILE_KINDS[kind], rows = o[kind] || [];
       const head = el("h2", {}, k.title, el("span", { class: "count" }, String(rows.length)),
@@ -3839,10 +3836,10 @@ class FilesPane {
           el("span", { class: "main" },
             el("span", { class: "fname" }, (x.files != null ? "📁 " : "") + x.name),
             x.note ? el("span", { class: "fnote" }, x.note) : "",
-            el("code", { class: "fpath", title: "Where Claude finds it" }, x.path)),
+            el("code", { class: "fpath", title: "Where your agent finds it" }, x.path)),
           el("span", { class: "side" }, meta),
           el("span", { class: "acts" },
-            el("button", { title: "Copy the path, to paste into Claude", onclick: async () => toast((await copyText(x.path)) ? "Copied " + x.path : x.path) }, "Copy path"),
+            el("button", { title: "Copy the path, to paste into your agent's prompt", onclick: async () => toast((await copyText(x.path)) ? "Copied " + x.path : x.path) }, "Copy path"),
             el("button", { title: "Save a copy to your Downloads folder", onclick: () => this.act("save", kind, x.name) }, "Save to Downloads"),
             el("button", { class: "danger", title: "Delete it from the workspace (click twice)", onclick: (ev) => {
               // a second click within a few seconds deletes: no dialog to get in the way
@@ -4005,11 +4002,11 @@ function filesAdded(r, into, filesPane) {
   } else if (into === "term") {
     window.adhocTerm.paste(added.map((x) => quotePath(x.path)).join(" ") + " ");
     window.adhocTerm.focus();
-    toast(`Handed Claude ${what} (in /matter/workspace/files/uploads). Not a discovery document.`);
+    toast(`Handed your agent ${what} (in /matter/workspace/files/uploads). Not a discovery document.`);
     adhoc.panes.find((p) => p.kind === "files")?.flash(added.map((x) => x.name));
   } else {
     (filesPane || openFiles()).flash(added.map((x) => x.name));
-    toast(`Handed Claude ${what}. Tell Claude what to do with ${added.length === 1 ? "it" : "them"}.`);
+    toast(`Handed your agent ${what}. Tell your agent what to do with ${added.length === 1 ? "it" : "them"}.`);
   }
 }
 // Files dragged over the window, from outside (the host sees them over any frame)
@@ -4027,7 +4024,7 @@ adhoc.dropped = (at, r) => {
 };
 $("#menu-btn").addEventListener("click", (ev) => showMenu(ev.currentTarget, [
   { label: "⌂ Overview", hint: "H", onclick: () => openHome() },
-  { label: "Files: hand Claude files", hint: "or drop them", onclick: () => openFiles() },
+  { label: "Files: hand your agent files", hint: "or drop them", onclick: () => openFiles() },
   { label: "Usage of the API", hint: "agents, OpenCode", onclick: () => usagePane() },
   "-",
   { label: "Move this pane to a new window", hint: "W", disabled: !focusedPane(), onclick: () => focusedPane() && post({ type: "tearoff", pane: focusedPane().id }) },
@@ -4632,7 +4629,7 @@ function cycleEntityMode() {
   changed();
 }
 const shortDate = (at) => { try { return new Date(at).toLocaleDateString(undefined, { month: "short", day: "numeric" }); } catch { return ""; } };
-const who = (by) => by === "claude" ? "Claude" : by === adhoc.user ? "you" : (by || "").replace("user:", "");
+const who = (by) => by === "claude" ? "your agent" : by === adhoc.user ? "you" : (by || "").replace("user:", "");
 
 // -- links and facets --------------------------------------------------------------------------
 // Links join two entities (a relation, its evidence); facets are issues that
@@ -4681,9 +4678,9 @@ function facetMenu(anchor) {
     { label: "All issues", checked: !adhoc.facet, onclick: () => setFacet(null) },
     ...fs.map((f) => ({ label: f.facet, hint: String(count(f.facet)), title: f.description || "", checked: adhoc.facet === f.facet,
                         onclick: () => setFacet(f.facet) })),
-    ...(fs.length ? [] : [{ label: "No issues yet: ask Claude to define some", disabled: true }]),
+    ...(fs.length ? [] : [{ label: "No issues yet: ask your agent to define some", disabled: true }]),
     ...(adhoc.facet ? ["-", { label: `Suggest what to file under “${adhoc.facet}”…`, title: "An agent suggests; you take or leave each", onclick: () => openSuggest(adhoc.facet) }] : []),
-    "-", { label: "Ask Claude to file things under an issue…", onclick: () => askClaude(adhoc.facet
+    "-", { label: "Ask your agent to file things under an issue…", onclick: () => askClaude(adhoc.facet
       ? `File the entities, links and notes that bear on “${adhoc.facet}” under that facet.`
       : "Define facets for the main issues in this matter, and file the key entities, links and notes under them.") }]);
 }
@@ -4735,9 +4732,9 @@ const entityCard = {
     if (this.stack.length) return this.showEntity(this.stack[this.stack.length - 1], false);
     if (x.isDate) return dateCard.show(this, pane, x, at);
     const body = x.known ? x.entities.map((id) => this.knownBlock(pane, entityById(id))).filter(Boolean) : [this.suggestedBlock(pane, x)];
-    this.el.replaceChildren(...body, el("div", { class: "ec-foot" }, x.claude ? "Claude showed you this · Esc closes"
-      : x.known ? "Click to select, then ask Claude · e edits"
-      : "Not in the entity list · click to select and ask Claude · e adds it"));
+    this.el.replaceChildren(...body, el("div", { class: "ec-foot" }, x.claude ? "Your agent showed you this · Esc closes"
+      : x.known ? "Click to select, then ask your agent · e edits"
+      : "Not in the entity list · click to select and ask your agent · e adds it"));
     this.place(at);
   },
   place(at) {
@@ -4795,7 +4792,7 @@ const entityCard = {
     });
     const more = links.length - shown.length;
     return [el("div", { class: "ec-links" }, el("div", { class: "ec-label" }, "Connections"), ...rows,
-      ...(more ? [el("div", { class: "ec-why" }, `${more} more: ask Claude to draw them (view graph)`)] : []))];
+      ...(more ? [el("div", { class: "ec-why" }, `${more} more: ask your agent to draw them (view graph)`)] : []))];
   },
   knownBlock(pane, e) {
     if (!e) return null;
@@ -4804,7 +4801,7 @@ const entityCard = {
     const facets = facetsOf("entity", e.entity);
     return el("div", { class: "ec-entity" },
       el("div", { class: "ec-head" }, el("span", { class: "ec-name" }, e.name), el("span", { class: "ec-kind" }, (ENTITY_KIND[e.kind] || e.kind) + (e.date ? " · " + e.date : ""))),
-      e.summary ? el("div", { class: "ec-summary" }, ...this.linkify(e.summary, e.entity)) : el("div", { class: "ec-summary ec-empty" }, "Not described yet: select it and ask Claude."),
+      e.summary ? el("div", { class: "ec-summary" }, ...this.linkify(e.summary, e.entity)) : el("div", { class: "ec-summary ec-empty" }, "Not described yet: select it and ask your agent."),
       ...(e.recap ? [el("div", { class: "ec-recap" }, el("span", { class: "ec-label" }, "Last time" + (e.recap_at ? ` (${shortDate(e.recap_at)})` : "") + ": "), ...this.linkify(e.recap, e.entity))] : []),
       ...this.connections(pane, e),
       ...(see.length ? [el("div", { class: "ec-sees" }, "See ", ...see.flatMap((a, i) => i ? [" · ", a] : [a]))] : []),
@@ -4822,7 +4819,7 @@ const entityCard = {
       return el("div", { class: "ec-lookup busy" }, l.state === "queued" ? "An agent will look it up when one is free…" : `An agent is looking it up · ${l.text || "starting"}`);
     const again = !!e?.looked_up;
     return el("div", { class: "ec-lookup" },
-      el("button", { title: "Claude Haiku searches the matter for who or what it is, and writes it here. "
+      el("button", { title: "A quick agent searches the matter for who or what it is, and writes it here. "
                             + (id ? "" : "It is added to the entities. ") + "A few cents at most.",
                      onclick: (ev) => { ev.stopPropagation(); lookUp(pane, this.mention && (!id || this.mention.entities?.includes(id)) ? this.mention : { known: true, entities: [id] }); } },
          again ? "Look it up again" : "Look it up"),
@@ -4925,7 +4922,7 @@ const dateCard = {
     if (seq !== this.seq || card.mention !== x || card.el.hidden) return;
     const body = r ? this.body(pane, x, r) : [el("div", { class: "ec-empty" }, "The matter's dates couldn't be read.")];
     card.el.replaceChildren(el("div", { class: "ec-entity dc" }, head, ...lines, ...body),
-      el("div", { class: "ec-foot" }, x.strip ? "Click an entry to open it" : "Click the date to select it, then ask Claude · click an entry to open it"));
+      el("div", { class: "ec-foot" }, x.strip ? "Click an entry to open it" : "Click the date to select it, then ask your agent · click an entry to open it"));
     card.place(at);
   },
   open(pane, loc) { entityCard.hide(); openFromPane(pane, loc, true); },
@@ -4972,7 +4969,7 @@ const dateCard = {
       out.push(el("div", { class: "dc-line" }, ...rows));
     } else {
       out.push(el("div", { class: "ec-why" }, "No events marked yet. They come from chronologies, pages' citations, key sets, dated events in the entity list, and documents tagged hot or key. ",
-        el("a", { onclick: () => askClaude("Write a chronology of the key events, quoting the documents, and add the turning points to the entity list as dated events.") }, "Ask Claude for a chronology")));
+        el("a", { onclick: () => askClaude("Write a chronology of the key events, quoting the documents, and add the turning points to the entity list as dated events.") }, "Ask your agent for a chronology")));
     }
     // documents near it
     const n = r.near;
@@ -5009,7 +5006,7 @@ function entityEditor() {
   name.value = known ? known.name : (x?.kind === "person" ? x.form.replace(/^(?:Mr|Mrs|Ms|Dr|Judge|Justice)\.?\s+/, "") : x?.form || selected);
   kind.value = known ? (ENTITY_KIND[known.kind] ? known.kind : "other") : (x?.kind || "other");
   summary.value = known ? known.summary || "" : (x?.kind === "term" && x.means ? x.means : "");
-  summary.placeholder = known ? "What it is (shown when you hover over it)" : "What it is (optional: leave it for Claude)";
+  summary.placeholder = known ? "What it is (shown when you hover over it)" : "What it is (optional: leave it for your agent)";
   box.hidden = false; name.focus(); name.select();
   const close = () => { box.hidden = true; p.body.focus(); };
   box.onkeydown = async (ev) => {
@@ -5033,7 +5030,7 @@ function entityEditor() {
     } else {
       r = await annotate({ op: "define-entity", name: n, kind: kind.value, aliases: alias, ...(summary.value.trim() ? { summary: summary.value.trim() } : {}) });
     }
-    if (!r.error && !r.refused) toast(known ? `Updated ${n}` : `Added ${n}` + (summary.value.trim() ? "" : ": ask Claude to describe it"));
+    if (!r.error && !r.refused) toast(known ? `Updated ${n}` : `Added ${n}` + (summary.value.trim() ? "" : ": ask your agent to describe it"));
   };
 }
 
@@ -5087,7 +5084,7 @@ document.addEventListener("copy", (ev) => {
   if (p?.mode === "hex" && p.byteSel()) {
     ev.preventDefault();
     p.byteSelText().then((t) => t ? navigator.clipboard.writeText(t).then(() => toast("Copied the bytes as hex"), () => toast("Couldn't copy"))
-                                  : toast("Too many bytes to copy; ask Claude for raw hex"));
+                                  : toast("Too many bytes to copy; ask your agent for raw hex"));
     return;
   }
   const x = p?.mode === "grid" && p.rect();
@@ -5405,8 +5402,12 @@ adhoc.config = (c) => {
     adhoc.testHooks = true;
     if (window.adhocTerm?.term) window.adhocTerm.term.options.cursorBlink = false;
   }
-  // the first window opens on the overview; Claude's commands then open panes beside it
-  if (adhoc.window === "w1" && !adhoc.panes.length) openHome();
+  // the first window opens on the overview; the agent's commands then open panes beside it
+  if (adhoc.window === "w1" && !adhoc.panes.length) {
+    openHome();
+    // and what the session asked for (--open), such as the demo's explore map
+    if (c.open?.length === 2) openPane(c.open[0], c.open[1], null, ["--by", adhoc.user]);
+  }
 };
 adhoc.elsewhere = (map) => { adhoc.elsewhereMap = map; };
 // a limited copy's original finished fetching: whoever waits for it looks again

@@ -796,7 +796,7 @@ def cluster_room(rooms: dict, owner: dict, focus: dict | None, by: str, when: st
             title = f"{owner['title']} · {focus['title'] if focus else 'other'}"
             note = (f"Documents that mention {owner['title']} and bear on {focus['title']}" if focus else
                     f"Documents that mention {owner['title']}, about other things: who they are, "
-                    "what else they do. Ask Claude to explore this to split it by topic")
+                    "what else they do. Ask your agent to explore this to split it by topic")
         rooms[rid] = {"room": rid, "kind": "cluster", "ref": f"cluster:{owner['room']}/{when + '/' if when else ''}{key}",
                       "title": title, "sub": "", "of": owner["room"], "focus": focus["room"] if focus else None,
                       **({"when": when} if when else {}), "explored": True, "exits": [], "by": by, "note": note}
@@ -1030,7 +1030,7 @@ def _timeline(r: dict, w: int, ask: bool) -> str:
             mine = any(d.get("by") != "matter" for d in ds)
             first = next((d for d in ds if d.get("loc")), ds[0])
             words = [("this document's date (" + d["what"] + ")") if d.get("own") else
-                     (f"“{d['what']}”" if d.get("by") == "matter" else d["what"] + " — Claude") for d in ds]
+                     (f"“{d['what']}”" if d.get("by") == "matter" else d["what"] + " — your agent") for d in ds]
             tip = _day_label(a, True) + " · " + "; ".join(words)
             h = min(10 + 4 * (len(ds) - 1), 22) + (6 if own else 0)
             out.append(f'<a class="gtick{" own" if own else ""}{" claude" if mine else ""}" href="#date"{wk} '
@@ -1056,7 +1056,7 @@ def _timeline(r: dict, w: int, ask: bool) -> str:
             out.append(f'<span class="gtl-l{cls}" style="left:{X(d)}px;top:{ay + 6}px">{text}</span>')
     if ask:
         out.append(f'<a class="gn gask" href="#more-dates" data-more="dates" '
-                   f'title="{"Dates not looked for yet" if not r["explored"] else "No dates yet"}: select this, then ask Claude about it" '
+                   f'title="{"Dates not looked for yet" if not r["explored"] else "No dates yet"}: select this, then ask your agent about it" '
                    f'style="left:{right + 12}px;top:{20}px;width:{WA}px;height:{H - 6}px"><span class="gt">…</span></a>')
     out.append("</div>")
     return "".join(out)
@@ -1132,13 +1132,13 @@ def _graph(rooms, adj, rid, exits):
                      + (f'data-worker="{worker}" data-work-what="{html.escape(work_words(worker, r["title"]))}" '
                         f'data-work-one="{html.escape(work_words(worker, r["title"], 1))}" ' if worker else "")
                      + (f'data-worked="{looked}" ' if looked else "")
-                     + f'title="{html.escape(tip)}: select this, then ask Claude about it'
+                     + f'title="{html.escape(tip)}: select this, then ask your agent about it'
                      + (", or double-click to let an agent look" if worker else "") + '"><span class="gt">…</span></a>')
     if r["kind"] in DATED and (r.get("dates") or ask_dates):
         parts.append(_timeline(r, TL_W, ask_dates))
     kind = {"lobby": "map", "doc": "document", "cluster": "documents"}.get(r["kind"], r["kind"])
     note = r.get("note") or ""
-    who = "" if not note else (" — Claude" if r.get("by", "claude") == "claude" else " — " + _author(r["by"]))
+    who = "" if not note else (" — your agent" if r.get("by", "claude") == "claude" else " — " + _author(r["by"]))
     inner = (f'<span class="gk">{kind}</span><span class="gt">{html.escape(r["title"])}</span>'
              + (f'<span class="gs">{html.escape(r["sub"])}</span>' if r.get("sub") else "")
              + (f'<span class="gnote">{html.escape(note)}<i>{html.escape(who)}</i></span>' if note else
@@ -1210,8 +1210,8 @@ def _room_html(header, rooms, adj, rid) -> str:
     exits = adj[rid]
     graph, sides = _graph(rooms, adj, rid, exits)
     # no button to copy a prompt: Claude's "this" is the room the user stands in (view explore state)
-    hint = ("Not explored yet: ask Claude to explore this" if not r["explored"]
-            else "Ask Claude about this to explore further")
+    hint = ("Not explored yet: ask your agent to explore this" if not r["explored"]
+            else "Ask your agent about this to explore further")
     if _work_line(r):
         hint = _work_line(r) + " · " + hint
     attrs = " ".join(f'data-{k}="{html.escape(str(r[k]))}"' for k in ("kind", "ref", "title"))

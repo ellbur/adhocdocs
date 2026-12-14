@@ -146,6 +146,8 @@ pub struct Config {
     pub banner: String,
     pub agent: String,
     pub test_hooks: bool,
+    /// a pane each window opens beside the overview when it starts (--open)
+    pub open: Vec<String>,
     pub title: String,
     /// a browser's tabs: the session outlives any one of them
     pub web: bool,
@@ -171,6 +173,7 @@ pub struct App {
     agent: Option<agent::Agent>,
     /// started with --test-hooks: `locate` answers
     test_hooks: bool,
+    open: Vec<String>,
     /// the explore maps' workers at work
     workers: workers::Workers,
     matter: Arc<Mutex<Matter>>,
@@ -273,6 +276,7 @@ pub fn start(c: Config, proxy: Proxy) -> App {
                                                      agent: c.agent.clone() }),
         agent,
         test_hooks: c.test_hooks,
+        open: c.open,
         workers: workers::Workers::default(),
         matter: c.matter, panes: c.panes, socket: c.socket, annotate: c.annotate, web: c.web,
     }
@@ -749,7 +753,7 @@ impl App {
                 let (user, test_hooks) = (format!("user:{}", self.user), self.test_hooks);
                 let Some(w) = self.windows.get_mut(&win) else { return };
                 w.ready = true;
-                w.surface.call("adhoc.config", &json!([{"user": user, "window": win, "test_hooks": test_hooks}]));
+                w.surface.call("adhoc.config", &json!([{"user": user, "window": win, "test_hooks": test_hooks, "open": self.open}]));
                 for (seq, cmd) in w.queued.drain(..) {
                     w.surface.call("adhoc.command", &json!([seq, cmd]));
                 }
@@ -885,7 +889,7 @@ impl App {
                 let Some(w) = self.windows.get(&win) else { return };
                 let folders = v["folders"].as_bool().unwrap_or(false);
                 let req = json!({"kind": if folders { "folders" } else { "files" },
-                                 "title": if folders { "Give Claude folders (not discovery documents)" } else { "Give Claude files (not discovery documents)" }});
+                                 "title": if folders { "Give your agent folders (not discovery documents)" } else { "Give your agent files (not discovery documents)" }});
                 let paths = w.surface.pick(&req);
                 let (root, id) = (self.matter.lock().unwrap().root.clone(), v["id"].clone());
                 self.off_loop(win, "adhoc.filesDone", move || {
