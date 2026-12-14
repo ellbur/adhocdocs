@@ -88,7 +88,7 @@ def waiting_page() -> bytes:
     /srv/front.json, for a visitor who comes back here after their visit has ended."""
     back = ""
     try:
-        url = json.loads(FRONT.read_text()).get("url", "")
+        url = json.loads(FRONT.read_text(encoding="utf-8")).get("url", "")
         if url.startswith(("https://", "http://")):
             back = (f'<p style="color:#555">If your visit has ended, you can start a new one at '
                     f'<a href="{html.escape(url)}">{html.escape(url)}</a>.</p>')
@@ -142,7 +142,7 @@ def wait_for_visit():
     log(waiting=str(VISIT))
     while True:
         try:
-            visit = json.loads(VISIT.read_text())
+            visit = json.loads(VISIT.read_text(encoding="utf-8"))
             if visit.get("token") and visit.get("proxy") and visit.get("web_token"):
                 STARTING.set()
                 break
