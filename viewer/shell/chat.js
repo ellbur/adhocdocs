@@ -72,7 +72,7 @@
     let t = id ? S.turns.get(id) : null;
     if (!t) {
       const body = mk("div", { class: "chat-text" });
-      const root = mk("div", { class: `chat-turn ${kind}` }, mk("div", { class: "chat-who" }, kind === "user" ? "You" : "OpenCode"), body);
+      const root = mk("div", { class: `chat-turn ${kind}` }, mk("div", { class: "chat-who" }, kind === "user" ? "You" : "Agent"), body);
       transcript.append(root);
       t = { root, body, text: "" };
       if (id) S.turns.set(id, t);
@@ -93,7 +93,7 @@
   function showInline(id) {
     const transcript = document.querySelector("#dock .chat-transcript");
     if (!transcript || !id || transcript.querySelector(`[data-inline="${id}"]`)) return;
-    const slot = mk("div", { class: "chat-turn inline", "data-inline": id }, mk("div", { class: "chat-who" }, "OpenCode"),
+    const slot = mk("div", { class: "chat-turn inline", "data-inline": id }, mk("div", { class: "chat-who" }, "Agent"),
                     mk("div", { class: "ci-wait" }, "…"));
     transcript.append(slot);
     const stick = nearBottom(transcript);
@@ -157,6 +157,7 @@
     S.statusLines.clear();
     const transcript = document.querySelector("#dock .chat-transcript");
     transcript?.replaceChildren();
+    renderIntro();
     renderSessions();
     renderStatus();
     const r = await request("chat-load", { session: id });
@@ -212,16 +213,24 @@
     }
   }
 
-  function renderNotices() {
-    const box = document.querySelector("#dock .chat-notices");
-    if (!box) return;
+  // The session's banner (--banner: the demo's welcome) as the chat's first message, in every
+  // conversation
+  function renderIntro() {
+    const transcript = document.querySelector("#dock .chat-transcript");
     const text = (S.info.banner || "").trim();
-    box.hidden = !text;
-    box.replaceChildren();
-    if (text) {
-      box.append(mk("div", { class: "chat-notice-text" }, text),
-        mk("button", { class: "link", onclick: () => { box.hidden = true; } }, "Dismiss"));
-    }
+    if (!transcript || !text || transcript.querySelector(".chat-turn.intro")) return;
+    transcript.prepend(mk("div", { class: "chat-turn intro" }, mk("div", { class: "chat-text" }, text)));
+  }
+
+  // small icons for the input's buttons
+  const ICON = {
+    send: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 13V3M3.5 7.5 8 3l4.5 4.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+    stop: '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="4" y="4" width="8" height="8" rx="1.5" fill="currentColor"/></svg>',
+  };
+  function iconButton(name, cls, title, onclick) {
+    const b = mk("button", { class: "chat-icon " + cls, title, "aria-label": title, onclick });
+    b.innerHTML = ICON[name];
+    return b;
   }
 
   const C = {
@@ -234,31 +243,30 @@
       S.statusLines.clear();
       const dock = document.getElementById("dock");
       const transcript = mk("div", { class: "chat-transcript", role: "log", "aria-live": "polite" });
-      const input = mk("textarea", { rows: "3", placeholder: "Ask OpenCode about this matter…", spellcheck: "true" });
-      const sendBtn = mk("button", { class: "primary", onclick: send }, "Send");
-      const stopBtn = mk("button", { title: "Interrupt the current turn", onclick: async () => {
+      const input = mk("textarea", { rows: "3", placeholder: "Ask your agent about this matter…", spellcheck: "true" });
+      const sendBtn = iconButton("send", "primary", "Send (Enter; Shift+Enter for a new line)", send);
+      const stopBtn = iconButton("stop", "", "Stop: interrupt the current turn", async () => {
         if (!S.session) return;
         status("interrupting…");
         const r = await request("chat-interrupt", { session: S.session });
         if (r?.error) note("interrupt", "Could not interrupt: " + textOf(r.error).slice(0, 200));
-      } }, "Stop");
+      });
       const sessionSel = mk("select", { class: "chat-session", "aria-label": "Conversation",
         onchange: (ev) => selectSession(ev.target.value) });
+      // in a browser there are no other windows to move it to
+      const web = document.documentElement.classList.contains("adhoc-web");
       const tools = mk("span", { class: "dock-tools" },
         mk("button", { class: "icon-btn", title: "New chat", onclick: () => newSession() }, "＋"),
-        mk("button", { class: "icon-btn", title: info.alone ? "Put OpenCode back beside the documents" : "Move OpenCode to a window of its own",
+        web ? "" : mk("button", { class: "icon-btn", title: info.alone ? "Put the chat back beside the documents" : "Move the chat to a window of its own",
           onclick: () => post({ type: "term-move", to: info.alone ? "back" : "window" }) }, info.alone ? "⇲" : "⇱"));
       (document.getElementById("dock-main") || dock).replaceChildren(
         mk("div", { class: "dock-head" },
-          mk("span", { class: "dock-title" }, info.title || "OpenCode"),
           sessionSel,
           mk("span", { class: "dock-status" }, "starting…"),
           tools),
-        mk("div", { class: "chat-notices", hidden: true }),
         transcript,
         mk("div", { class: "chat-status" }),
-        mk("div", { class: "chat-input" }, input, mk("div", { class: "chat-input-buttons" },
-          mk("span", { class: "hint" }, "Enter sends · Shift+Enter for a new line"), sendBtn, stopBtn)),
+        mk("div", { class: "chat-input" }, input, mk("div", { class: "chat-input-buttons" }, sendBtn, stopBtn)),
         mk("div", { class: "dock-dialog", hidden: true }));
       dock.hidden = false;
       document.body.classList.add("has-dock");
@@ -271,7 +279,7 @@
         if (ev.key === "Enter" && !ev.shiftKey && !ev.isComposing) { ev.preventDefault(); send(); }
       });
       input.focus();
-      renderNotices();
+      renderIntro();
       renderSessions();
       renderStatus();
       post({ type: "chat-ready" });
@@ -313,7 +321,7 @@
           if (S.connected) refreshSessions();
           break;
         case "adhoc.status":
-          status(d.state === "starting" ? "starting OpenCode…" : "reconnecting…");
+          status(d.state === "starting" ? "starting your agent…" : "reconnecting…");
           // While `opencode serve` starts, its socket isn't there yet: that's expected, so
           // the error is shown only if it's still starting after a while.
           if (d.state === "starting") {

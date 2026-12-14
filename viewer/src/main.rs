@@ -65,6 +65,8 @@ struct Args {
     launcher: bool,
     /// `locate` in the API: where things are on screen, for scripted screenshots (tools/screenshots)
     test_hooks: bool,
+    /// a pane to open beside the overview when a window starts: `open-pane`'s WHAT and REF
+    open: Vec<String>,
     /// in a browser: the address to serve on (web.rs), and the link's token
     listen: Option<String>,
     token: Option<String>,
@@ -73,7 +75,7 @@ struct Args {
 fn args() -> Result<Args, String> {
     let mut a = Args { matter: PathBuf::new(), socket: None, user: std::env::var("USER").or_else(|_| std::env::var("USERNAME")).unwrap_or("user".into()), annotate: None,
                       run: vec![], banner: String::new(), dock: "beside".into(), agent: "claude".into(), launcher: false, test_hooks: false,
-                      listen: None, token: std::env::var("ADHOC_WEB_TOKEN").ok().filter(|t| !t.is_empty()) };
+                      open: vec![], listen: None, token: std::env::var("ADHOC_WEB_TOKEN").ok().filter(|t| !t.is_empty()) };
     let mut it = std::env::args().skip(1);
     while let Some(x) = it.next() {
         match x.as_str() {
@@ -84,13 +86,18 @@ fn args() -> Result<Args, String> {
             "--banner" => a.banner = it.next().ok_or("--banner needs text")?,
             "--launcher" => a.launcher = true,
             "--test-hooks" => a.test_hooks = true,
+            "--open" => {
+                let what = it.next().ok_or("--open needs what and a reference, such as: about entity:ID")?;
+                let r = it.next().ok_or("--open needs what and a reference, such as: about entity:ID")?;
+                a.open = vec![what, r];
+            }
             "--dock" => a.dock = it.next().ok_or("--dock needs beside or window")?,
             "--agent" => a.agent = it.next().ok_or("--agent needs claude or opencode")?,
             "--listen" => a.listen = Some(it.next().ok_or("--listen needs an address, such as 127.0.0.1:8080")?),
             "--token" => a.token = Some(it.next().ok_or("--token needs a token")?),
             "--run" => { a.run = it.by_ref().collect(); }
             "-h" | "--help" => {
-                println!("adhoc-viewer --matter <dir> [--socket <path>] [--user <id>] [--annotate <cmd>] [--banner <text>] [--agent claude|opencode] [--test-hooks] [--listen <addr> [--token <t>]] [--run <command>…]\n\
+                println!("adhoc-viewer --matter <dir> [--socket <path>] [--user <id>] [--annotate <cmd>] [--banner <text>] [--open <what> <ref>] [--agent claude|opencode] [--test-hooks] [--listen <addr> [--token <t>]] [--run <command>…]\n\
                           adhoc-viewer --launcher --annotate <adhoc command>");
                 std::process::exit(0);
             }
@@ -133,7 +140,7 @@ fn main() {
     let root_name = a.matter.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
     let c = app::Config {
         matter, panes, socket, user: a.user, annotate: a.annotate, run: a.run, banner: a.banner, agent: a.agent,
-        test_hooks: a.test_hooks, title: format!("adhocdocs: {}", root_name), web: a.listen.is_some(),
+        test_hooks: a.test_hooks, open: a.open, title: format!("adhocdocs: {}", root_name), web: a.listen.is_some(),
     };
     match a.listen {
         #[cfg(feature = "web")]

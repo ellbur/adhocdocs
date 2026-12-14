@@ -187,7 +187,7 @@ def list_html(m: Matter, path) -> tuple[dict, list[str]]:
         if note:
             out.append(f'<p class="adhoc-query">{html.escape(str(note))} · {len(items)} items</p>')
         if header.get("unofficial"):         # interp search --list: places in Claude's readings
-            out.append('<p class="adhoc-interp-label">Interpretation by Claude, not the documents’ own content. '
+            out.append('<p class="adhoc-interp-label">Interpretation by your agent, not the documents’ own content. '
                        'Each row opens the evidence its reading points at; quote that, not the row.</p>')
         nav = []
         if n > 0:

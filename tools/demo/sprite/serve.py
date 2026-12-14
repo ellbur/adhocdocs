@@ -51,6 +51,9 @@ HERE = Path(__file__).resolve().parent
 PORT = int(os.environ.get("ADHOC_DEMO_PORT", "8080"))
 API_PORT = 3129                  # container.API_PORT: where OpenCode's config sends it
 FRONT = Path(os.environ.get("ADHOC_DEMO_FRONT", "/srv/front.json"))
+# opened beside the overview, so visitors find explore maps: one about the Q-3 pallet, the
+# unlabeled pallet the dispute turns on (made when it's opened, from the matter's links)
+OPEN = ["about", os.environ.get("ADHOC_DEMO_OPEN", "entity:e_01M9H1Z9615JKEDNHV02R67BT9")]
 WAITING = """<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
 <title>adhocdocs demo</title>
 <noscript><meta http-equiv=refresh content=2></noscript>
@@ -85,7 +88,7 @@ def waiting_page() -> bytes:
     /srv/front.json, for a visitor who comes back here after their visit has ended."""
     back = ""
     try:
-        url = json.loads(FRONT.read_text()).get("url", "")
+        url = json.loads(FRONT.read_text(encoding="utf-8")).get("url", "")
         if url.startswith(("https://", "http://")):
             back = (f'<p style="color:#555">If your visit has ended, you can start a new one at '
                     f'<a href="{html.escape(url)}">{html.escape(url)}</a>.</p>')
@@ -139,7 +142,7 @@ def wait_for_visit():
     log(waiting=str(VISIT))
     while True:
         try:
-            visit = json.loads(VISIT.read_text())
+            visit = json.loads(VISIT.read_text(encoding="utf-8"))
             if visit.get("token") and visit.get("proxy") and visit.get("web_token"):
                 STARTING.set()
                 break
@@ -202,9 +205,9 @@ def session_env(visit: dict, sockets: Path) -> dict:
 
 
 def banner(visit: dict) -> str:
-    return ("This is the adhocdocs demo: a made-up commercial dispute, with Claude (Sonnet) to ask about it. "
-            "Nothing you do here is kept. Your questions go to Anthropic's API, so don't put anything "
-            "confidential in them.")
+    return ("Explore the adhocdocs demo.\n"
+            "This is a fictional commercial dispute.\n"
+            "This is a public website: don't put any real client confidences in here.")
 
 
 def run_visit(visit: dict, waiting=None) -> int:
@@ -252,7 +255,7 @@ def run_visit(visit: dict, waiting=None) -> int:
         stop_waiting(waiting)
         viewer = spawn([viewer_binary(), "--matter", str(MATTER.resolve()), "--user", "visitor",
                         "--socket", str(sockets / "viewer.sock"), "--annotate", annotate_command(),
-                        "--listen", f"0.0.0.0:{PORT}", "--dock", "beside", "--banner", banner(visit),
+                        "--listen", f"0.0.0.0:{PORT}", "--dock", "beside", "--banner", banner(visit), "--open", *OPEN,
                         "--agent", "opencode", "--run", str(HERE / "session.sh")], "viewer")
         log(serving=PORT, session=session)
         return viewer.wait()

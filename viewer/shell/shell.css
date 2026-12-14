@@ -78,11 +78,6 @@ body.dock-only #dock { flex: 1; width: auto !important; }
 .dock-dialog button.primary:hover, .launcher button.primary:hover { filter: brightness(1.08); }
 /* the OpenCode chat dock (chat.js) */
 #dock .chat-session { max-width: 42%; min-width: 0; font: inherit; padding: 2px 4px; background: var(--pane); color: var(--ink); border: 1px solid var(--line); border-radius: 5px; }
-.chat-notices { flex: none; padding: 8px 12px; background: var(--pane); color: var(--ink); border-bottom: 1px solid var(--line);
-  white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12.5px; }
-.chat-notices[hidden] { display: none; }
-.chat-notices .chat-notice-text { display: inline; }
-.chat-notices button { float: right; margin-left: 8px; }
 .chat-transcript { flex: 1; min-height: 0; overflow-y: auto; padding: 12px 14px; background: var(--term-bg); color: var(--term-ink); }
 .chat-turn { margin: 0 0 14px; }
 .chat-turn .chat-who { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin-bottom: 2px; }
@@ -105,8 +100,17 @@ body.dock-only #dock { flex: 1; width: auto !important; }
 .chat-input { flex: none; display: flex; gap: 8px; padding: 8px; border-top: 1px solid var(--line); background: var(--head); }
 .chat-input textarea { flex: 1; min-width: 0; resize: none; font: inherit; color: var(--ink); background: var(--pane);
   border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; }
-.chat-input-buttons { display: flex; flex-direction: column; gap: 6px; align-items: stretch; }
-.chat-input-buttons .hint { align-self: center; margin-bottom: auto; }
+.chat-input-buttons { display: flex; flex-direction: column; gap: 4px; justify-content: flex-end; }
+.chat-icon { width: 24px; height: 24px; padding: 0; display: grid; place-items: center; border-radius: 6px; cursor: pointer;
+  border: 1px solid var(--line); background: var(--pane); color: var(--muted); }
+.chat-icon svg { width: 14px; height: 14px; }
+.chat-icon:hover { color: var(--ink); background: var(--hover); }
+.chat-icon.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+.chat-icon.primary:hover { filter: brightness(1.08); background: var(--accent); color: var(--accent-ink); }
+/* the session's welcome (--banner), as the chat's first message */
+.chat-turn.intro { padding: 8px 10px; border: 1px solid var(--line); border-radius: 7px; background: var(--pane); color: var(--ink); }
+.chat-turn.intro .chat-text { font-size: 12.5px; }
+.chat-turn.intro .chat-text::first-line { font-weight: 600; }
 /* the top bar: the window's tabs, then the window's own controls */
 #top { display: flex; align-items: flex-end; border-bottom: 1px solid var(--line); flex: none; }
 #tabs { display: flex; gap: 2px; padding: 5px 6px 0; flex: 1; min-width: 0; overflow-x: auto; }
@@ -491,7 +495,7 @@ p.adhoc-interp-label { font-size: 12px; color: var(--warn-ink); background: var(
 .home-intro { max-width: 60em; margin-bottom: 18px; }
 .home-intro h1 { font-size: 20px; margin: 0 0 4px; }
 .home-intro p { margin: 4px 0; color: var(--muted); }
-.home-intro .lede { color: var(--ink); font-size: 15px; }
+.home-intro .lede { font-size: 13px; }
 .asks { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 10px; }
 .asks .label, .breakdown .label { color: var(--muted); margin-right: 2px; }
 button.ask { font: inherit; color: var(--accent); background: none; border: 1px dashed var(--accent); border-radius: 14px;
@@ -516,11 +520,23 @@ ul.rows { list-style: none; margin: 0; padding: 0; }
 ul.rows .row { display: flex; gap: 10px; justify-content: space-between; padding: 3px 5px; border-radius: 4px; cursor: pointer; }
 ul.rows .row:hover, ul.rows .row:focus-visible { background: var(--sel); outline: none; }
 ul.rows .row .main { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+/* the overview: its headings stand out, and what's under them is smaller and quieter */
+.pane-body.home .card { font-size: 12.5px; }
+.pane-body.home ul.rows .row .main { color: color-mix(in srgb, var(--ink) 78%, transparent); }
+.pane-body.home ul.rows .row .side { font-size: 11.5px; opacity: .85; }
+.pane-body.home .card .muted, .pane-body.home .more { font-size: 11.5px; opacity: .85; }
+.pane-body.home button.tally { font-size: 11.5px; color: var(--muted); }
+.pane-body.home .asks { font-size: 12.5px; }
+.pane-body.home .card h2 { font-size: 14px; color: var(--ink); }
+.pane-body.home .card p.muted a { color: inherit; text-decoration: underline dotted; cursor: pointer; }
+.pane-body.home .card p.muted a:hover { color: var(--accent); }
+/* a card's own suggestion: there if wanted, without the intro's emphasis */
+.pane-body.home .card button.ask.small { border-color: var(--line); }
 ul.rows .row .side { color: var(--muted); white-space: nowrap; flex: none; font-size: 12px; }
-/* entities: a summary can be a sentence (an event's), so it goes under the name, wrapped, at most two lines */
-ul.rows.ent-rows .row { flex-direction: column; gap: 0; }
-ul.rows.ent-rows .row .side { white-space: normal; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical; line-height: 1.35; }
+/* entities: a table, the name in one column and what it is in the other (one line; the row's
+   tooltip has the whole summary) */
+ul.rows.ent-rows .row { display: grid; grid-template-columns: minmax(0, 42%) minmax(0, 1fr); gap: 12px; }
+ul.rows.ent-rows .row .side { flex: initial; overflow: hidden; text-overflow: ellipsis; }
 /* "Not started yet": a section's name, then what it would hold */
 .card.later .row { justify-content: flex-start; }
 .card.later .row .main { flex: none; width: 6.5em; }
@@ -532,7 +548,6 @@ kbd { font: 11px ui-monospace, monospace; border: 1px solid var(--line); border-
 blockquote.note { margin: 6px 0 0; padding: 4px 8px; border-left: 3px solid var(--line); cursor: pointer; font-size: 12px; }
 blockquote.note:hover { border-left-color: var(--accent); }
 blockquote.note .who { display: block; color: var(--muted); font-size: 11px; }
-.home-foot { color: var(--muted); font-size: 12px; margin-top: 16px; }
 
 /* -- the launcher (launcher.js) ------------------------------------------------------------- */
 body.launcher { font-size: 13.5px; }
