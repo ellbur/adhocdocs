@@ -73,4 +73,4 @@ jobs:
       - uses: astral-sh/setup-uv@v6
       - name: The key proxy's and the dispatcher's tests
         # they need only the standard library; pytest from the project's own lock
-        run: uv run --locked --only-dev pytest -q tests/test_keyproxy.py tests/test_dispatcher.py
+        run: uv run --locked --only-dev pytest -q tests/test_keyproxy.py tests/test_dispatcher.py tests/test_demo_serve.py

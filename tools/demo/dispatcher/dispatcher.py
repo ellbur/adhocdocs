@@ -24,12 +24,13 @@ one closes: the tab was closed). The sprite is then made ready again:
   a visitor who comes back to it after their visit.
 
 A visitor who comes back while their visit lasts (a cookie) is sent back to
-it. Each address gets a few visits a week. The pool's size is the most
+it. Each address gets a few visits a week; one
+that never asked Claude anything doesn't count. The pool's size is the most
 visits at once; the key proxy's monthly cap is the most spending.
 
 Endpoints (its pages link relatively, so it can be served under a path):
 
-    GET  /                  the front page (or the way back to your visit)
+    GET  /                  starts a visit (a page that posts to /start), or back to yours
     POST /start             lends a sprite; 303 to it
     GET  /health
     GET  /admin/status      the pool and the month (Bearer admin token)
@@ -199,6 +200,14 @@ class KeyProxy:
             raise Unavailable("key proxy", s, why(b))
         return json.loads(b)
 
+    def spent(self, vid: str) -> float | None:
+        """What the visit has spent; None if the key proxy can't say."""
+        try:
+            s, b = call("GET", f"{self.url}/admin/visits/{urllib.parse.quote(vid)}", token=self.token, timeout=15)
+            return float(json.loads(b)["spent"]) if ok(s) else None
+        except Exception:
+            return None
+
     def end_visit(self, vid: str):
         s, b = call("DELETE", f"{self.url}/admin/visits/{urllib.parse.quote(vid)}", token=self.token)
         if not ok(s) and s != 404:
@@ -229,6 +238,9 @@ class Store:
             CREATE INDEX IF NOT EXISTS visits_by_address ON visits(address, started);
             CREATE TABLE IF NOT EXISTS config (k TEXT PRIMARY KEY, v TEXT);
         """)
+        if "used" not in [r[1] for r in self.db.execute("PRAGMA table_info(visits)")]:
+            # whether the visit spent anything on Claude: 0 if not, NULL while unknown
+            self.db.execute("ALTER TABLE visits ADD COLUMN used INTEGER")
 
     def salt(self) -> str:
         """The key addresses are hashed with: made once, kept, so counts survive a restart."""
@@ -269,10 +281,12 @@ class Store:
             return dict(r) if r else None
 
     def starts_since(self, address: str, since: float) -> list[float]:
-        """When the address's visits since then started, oldest first."""
+        """When the address's visits since then started, oldest first: the ones that count,
+        which is all but those known to have spent nothing (a visit still going counts)."""
         with self.lock:
             return [r[0] for r in self.db.execute(
-                "SELECT started FROM visits WHERE address = ? AND started > ? ORDER BY started",
+                "SELECT started FROM visits WHERE address = ? AND started > ? AND used IS NOT 0 "
+                "ORDER BY started",
                 (address, since))]
 
     def visit_started(self, vid: str, sprite: str, address: str, visitor: str, now: float):
@@ -280,10 +294,10 @@ class Store:
             self.db.execute("INSERT INTO visits (id, sprite, address, visitor, started) VALUES (?, ?, ?, ?, ?)",
                             (vid, sprite, address, visitor, now))
 
-    def visit_ended(self, vid: str, reason: str, now: float):
+    def visit_ended(self, vid: str, reason: str, now: float, used: bool | None = None):
         with self.lock:
-            self.db.execute("UPDATE visits SET ended = ?, reason = ? WHERE id = ? AND ended IS NULL",
-                            (now, reason, vid))
+            self.db.execute("UPDATE visits SET ended = ?, reason = ?, used = ? WHERE id = ? AND ended IS NULL",
+                            (now, reason, None if used is None else int(used), vid))
 
 
 def viewer_up(url: str, timeout: float = 45) -> bool:
@@ -417,8 +431,10 @@ class Dispatcher:
             s = self.store.sprite(name) or {}
             self.store.put(name, now or time.time(), state="resetting")
             if s.get("visit"):
+                spent = self.keyproxy.spent(s["visit"])
                 self.keyproxy.end_visit(s["visit"])
-                self.store.visit_ended(s["visit"], reason, now or time.time())
+                self.store.visit_ended(s["visit"], reason, now or time.time(),
+                                       used=None if spent is None else spent > 0)
             info = self.sprites.info(name)
             checkpoint = self.sprites.ready_checkpoint(name)
             self.sprites.restore(name, checkpoint)
@@ -525,38 +541,25 @@ def page(title: str, body: str) -> bytes:
             f"<title>{html.escape(title)}</title>{STYLE}<body>{body}</body>").encode()
 
 
-def front_page(minutes: float, budget: float, mine: dict | None, now: float) -> bytes:
-    if mine:
-        left = max(1, round((mine["expires"] - now) / 60))
-        action = (f"<p>Your visit has about {left} minute{'s' if left != 1 else ''} left.</p>"
-                  f"<p><a href='{html.escape(mine['link'])}'><button type=button>Back to your visit</button></a></p>")
-    else:
-        action = ("<form method=post action=start><p><button>Start the demo</button></p></form>")
-    return page("adhocdocs demo", f"""
-<h1>adhocdocs</h1>
-<p class=sub>Working through a dispute's documents with Claude.</p>
-<p>The demo is a sample commercial dispute: 819 emails, memos, spreadsheets and pages from five
-people, already indexed, with Claude's first pass at the people, events and chronology. You get
-the documents on one side and Claude on the other. Ask it what happened, have it find and quote
-the documents, build a timeline, or draft a memo.</p>
-{action}
-<ul class=note>
-<li>You get a machine of your own for {minutes:g} minutes, with ${budget:.2f} of Claude (Sonnet).</li>
-<li>Nothing you do is kept: the machine is reset when your visit ends.</li>
-<li>The documents are made up. Your questions go to Anthropic's API, so don't put anything
-confidential in them.</li>
-</ul>""")
+def starting_page() -> bytes:
+    """No front page: this posts to /start at once (a GET doesn't start a visit, so a
+    link preview or a crawler doesn't take a machine)."""
+    return page("adhocdocs demo", """
+<form method=post action=start><p>Starting the demo&hellip;</p>
+<noscript><p><button>Start the demo</button></p></noscript></form>
+<script>document.forms[0].submit()</script>""")
 
 
 def busy_page(wait: float) -> bytes:
     mins = max(1, round(wait / 60)) if wait else None
     when = f"The next one is free in about {mins} minute{'s' if mins != 1 else ''}." if mins else ""
     return page("adhocdocs demo: busy", f"""<h1>All the demo machines are in use</h1>
-<p>{when} Try again then.</p><p><a href=./>Back</a></p>""")
+<p>{when} Try again then.</p><p><a href=./>Try again</a></p>""")
 
 
-def message_page(title: str, text: str) -> bytes:
-    return page(f"adhocdocs demo: {title}", f"<h1>{html.escape(title)}</h1><p>{text}</p><p><a href=./>Back</a></p>")
+def message_page(title: str, text: str, again: bool = True) -> bytes:
+    link = "<p><a href=./>Try again</a></p>" if again else ""
+    return page(f"adhocdocs demo: {title}", f"<h1>{html.escape(title)}</h1><p>{text}</p>{link}")
 
 
 def make_handler(d: Dispatcher, admin_token: str, proxy_token: str = ""):
@@ -611,8 +614,10 @@ def make_handler(d: Dispatcher, admin_token: str, proxy_token: str = ""):
                 if proxy_token and d.front_url and not self.proxied():
                     return self.send(302, b"", headers=[("Location", d.front_url)])
                 mine = d.current(self.visitor(), now)
-                return self.send(200, front_page(d.minutes, d.budget, mine and {**mine, "link": d.link(mine)}, now))
-            self.send(404, message_page("Not here", "There's nothing at this address."))
+                if mine:
+                    return self.send(302, b"", headers=[("Location", d.link(mine))])
+                return self.send(200, starting_page())
+            self.send(404, message_page("Not here", "There's nothing at this address.", again=False))
 
         def do_POST(self):
             path = urllib.parse.urlsplit(self.path).path
@@ -627,12 +632,12 @@ def make_handler(d: Dispatcher, admin_token: str, proxy_token: str = ""):
                     return self.json(404, {"error": "not in the pool"})
                 return self.json(200, {"ready": d.reset(name, "admin", now)})
             if path != "/start":
-                return self.send(404, message_page("Not here", "There's nothing at this address."))
+                return self.send(404, message_page("Not here", "There's nothing at this address.", again=False))
             # a form on this page only (another site's page can't start visits with your cookie)
             origin = self.headers.get("Origin")
             host = self.headers.get("X-Forwarded-Host") or self.headers.get("Host") or ""
             if origin and urllib.parse.urlsplit(origin).netloc != host:
-                return self.send(403, message_page("Not from here", "Start the demo from its own page."))
+                return self.send(403, message_page("Not from here", "Start the demo from its own page.", again=False))
             visitor = self.visitor() or secrets.token_urlsafe(18)
             # no Path: the cookie belongs to the directory this page is served from
             cookie = (COOKIE, f"{visitor}; Max-Age=86400; HttpOnly; Secure; SameSite=Lax")
@@ -642,11 +647,13 @@ def make_handler(d: Dispatcher, admin_token: str, proxy_token: str = ""):
                 return self.send(503, busy_page(e.wait), headers=[("Retry-After", str(int(e.wait) or 60))])
             except OverBudget:
                 return self.send(503, message_page("The demo is resting",
-                                 "It has used this month's allowance of Claude. It will be back next month."))
+                                 "It has used this month's allowance of Claude. It will be back next month.",
+                                 again=False))
             except TooMany as e:
                 return self.send(429, message_page("That's all for this week",
-                                 f"Each visitor gets {d.per_week} visits a week. "
-                                 f"You can start another in {in_about(e.wait)}."),
+                                 f"Each visitor gets {d.per_week} visits a week (a visit counts once you've "
+                                 f"asked Claude something). You can start another in {in_about(e.wait)}.",
+                                 again=False),
                                  headers=[("Retry-After", str(int(e.wait)))])
             except Exception as e:
                 log(event="start failed", error=str(e)[:500])

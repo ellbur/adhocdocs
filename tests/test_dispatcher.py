@@ -91,8 +91,11 @@ class Fake:
                         if fake.month_full:
                             return self.reply(503, {"error": "the month's cap"})
                         vid = f"visit{len(fake.visits) + 1}"
-                        fake.visits[vid] = {"active": True, **json.loads(body)}
+                        fake.visits[vid] = {"active": True, "spent": 0.0, **json.loads(body)}
                         return self.reply(201, {"id": vid, "token": f"tok-{vid}"})     # as the key proxy does
+                    if method == "GET" and parts[1] == "visits" and len(parts) == 3:
+                        v = fake.visits.get(parts[2])
+                        return self.reply(200, {"id": parts[2], **v}) if v else self.reply(404, {"error": "no such visit"})
                     if method == "DELETE" and parts[1] == "visits":
                         v = fake.visits.get(parts[2])
                         if not v:
@@ -264,8 +267,10 @@ def test_the_front_door_over_http(rig):
         return r.status, dict(r.getheaders()), r.read().decode()
 
     try:
+        # no front page: one that posts to /start at once (a GET alone doesn't take a machine)
         status, _, body = req("GET", "/")
-        assert status == 200 and "Start the demo" in body
+        assert status == 200 and "action=start" in body and "submit()" in body
+        assert all(s["state"] == "ready" for s in d.store.sprites())
         # from another site's page: refused
         status, _, _ = req("POST", "/start", {"Origin": "https://evil.example", "Host": f"127.0.0.1:{port}"})
         assert status == 403
@@ -273,8 +278,9 @@ def test_the_front_door_over_http(rig):
         assert status == 303 and "/?token=" in h["Location"]
         cookie = h["Set-Cookie"].split(";")[0]
         assert cookie.startswith("demo_visitor=") and "HttpOnly" in h["Set-Cookie"]
-        status, _, body = req("GET", "/", {"Cookie": cookie})
-        assert "Back to your visit" in body and h["Location"].replace("&", "&amp;") in body
+        # coming back while the visit lasts: straight to it
+        status, h2, _ = req("GET", "/", {"Cookie": cookie})
+        assert status == 302 and h2["Location"] == h["Location"]
         assert req("GET", "/admin/status")[0] == 401
         status, _, body = req("GET", "/admin/status", {"Authorization": "Bearer front-admin"})
         pool = json.loads(body)["pool"]
@@ -325,4 +331,27 @@ def test_behind_a_proxy_under_a_path(rig):
         assert status == 503 and "href=./" in body
     finally:
         server.shutdown()
+
+
+def test_a_visit_that_never_asked_claude_doesnt_count(rig):
+    fake, d = rig
+    d.per_week = 1
+    s = d.start("1.1.1.1", "a", 1000.0)
+    with pytest.raises(dp.TooMany):                # one still going counts
+        d.start("1.1.1.1", "b", 1001.0)
+    d.reset(s["name"], "idle", 1500.0)              # it spent nothing
+    s = d.start("1.1.1.1", "b", 1600.0)
+    fake.visits[s["visit"]]["spent"] = 0.02
+    d.reset(s["name"], "idle", 2000.0)
+    with pytest.raises(dp.TooMany):
+        d.start("1.1.1.1", "c", 2100.0)
+    # when the key proxy can't say, it counts
+    d.per_week = 2
+    fake.month_full = False
+    s = d.start("2.2.2.2", "d", 2200.0)
+    fake.visits.pop(s["visit"])
+    d.reset(s["name"], "idle", 2300.0)
+    d.per_week = 1
+    with pytest.raises(dp.TooMany):
+        d.start("2.2.2.2", "e", 2400.0)
 

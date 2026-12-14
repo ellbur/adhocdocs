@@ -1,14 +1,18 @@
 # The demo's dispatcher
 
-The web demo's front page. Each visitor gets a sprite of their own from a
+The web demo's front door. There is no intro page: opening it starts a
+visit (the page posts to `/start` at once, so a link preview or a crawler,
+which only GETs, doesn't take a machine). Each visitor gets a sprite of their own from a
 pool (see [the sprites](../sprite/README.md)), with a token from the
 [key proxy](../keyproxy/README.md) in place of an API key.
 
 - **Start the demo:** the dispatcher takes a ready sprite, asks the key proxy
   for a visit (30 minutes, $2.50), writes the visit's file into the sprite,
-  waits for its viewer to answer, and sends the visitor there.
+  and sends the visitor there, where the sprite's "getting ready" page waits
+  for the viewer.
 - **Coming back:** a cookie takes the visitor back to their visit while it
-  lasts. Each address gets 10 visits a week.
+  lasts. Each address gets 10 visits a week; a visit that never asked
+  Claude anything (the key proxy says it spent nothing) doesn't count.
 - **The end of a visit:** after its time, or after 5 minutes with no
   connection to its sprite (a sprite goes to sleep about 30 s after its
   last connection closes, so a closed tab shows). The dispatcher:

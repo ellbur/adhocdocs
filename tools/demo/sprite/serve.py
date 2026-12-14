@@ -21,7 +21,10 @@ this waits for the visit's file, which the dispatcher writes:
                       "web_token": "<the link's token>", "minutes": 30,
                       "budget": 2.5}
 
-The sprite's URL is then https://<sprite>…/?token=<web_token>. When the
+The sprite's URL is then https://<sprite>…/?token=<web_token>. While the
+visit starts, the "getting ready" page keeps a request open (a long poll):
+a sprite with no connection is paused within seconds, and a page that only
+refreshed now and then let it run in bursts, so starting took minutes. When the
 visit is over the dispatcher restores the sprite to its "ready" checkpoint,
 which has no visit file, so the next start waits again.
 
@@ -48,14 +51,38 @@ HERE = Path(__file__).resolve().parent
 PORT = int(os.environ.get("ADHOC_DEMO_PORT", "8080"))
 API_PORT = 3129                  # container.API_PORT: where OpenCode's config sends it
 FRONT = Path(os.environ.get("ADHOC_DEMO_FRONT", "/srv/front.json"))
-WAITING = """<!doctype html><meta charset=utf-8><title>adhocdocs demo</title>
-<meta http-equiv=refresh content=2><body style="font:16px system-ui;margin:3em">
-<p>Getting a machine ready for you&hellip;</p>{back}</body>"""
+WAITING = """<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
+<title>adhocdocs demo</title>
+<noscript><meta http-equiv=refresh content=2></noscript>
+<body style="font:16px system-ui;margin:3em;color:#222">
+<p id=msg>Starting the demo&hellip;</p>{back}
+<script>
+// Asks again and again, each request held open until the demo is up (the sprite runs
+// only while a connection is open), then loads it.
+(async () => {{
+  const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+  for (let idle = 0; ;) {{
+    let r = null;
+    try {{ r = await fetch(location.href, {{ headers: {{ "X-Demo-Wait": "1" }}, cache: "no-store" }}); }} catch (e) {{}}
+    const waiting = r && r.headers.get("X-Demo-Waiting");
+    const state = waiting ? await r.text() : "";
+    if (r && !waiting && ![502, 503, 504].includes(r.status)) return location.reload();
+    if (state === "idle" && ++idle > 20) {{
+      document.getElementById("msg").textContent = "This demo machine isn't in use.";
+      return;
+    }}
+    await pause(state === "starting" ? 0 : 500);
+  }}
+}})();
+</script></body>"""
+STARTING = threading.Event()    # the visit's file is here: a long poll waits for READY
+READY = threading.Event()       # the viewer is about to take the port
+LONG_POLL = 20
 
 
 def waiting_page() -> bytes:
-    """While no visit is given. The dispatcher leaves its own URL in /srv/front.json,
-    for a visitor who comes back here after their visit has ended."""
+    """While the visit starts, or none is given. The dispatcher leaves its own URL in
+    /srv/front.json, for a visitor who comes back here after their visit has ended."""
     back = ""
     try:
         url = json.loads(FRONT.read_text()).get("url", "")
@@ -72,11 +99,23 @@ def log(**kw):
 
 
 class Waiting(http.server.BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
     def do_GET(self):
+        if self.headers.get("X-Demo-Wait"):
+            # the page's long poll: held while the visit starts, which keeps the sprite awake
+            if STARTING.is_set():
+                READY.wait(LONG_POLL)
+            state = "ready" if READY.is_set() else "starting" if STARTING.is_set() else "idle"
+            return self.answer(state.encode(), "text/plain")
+        self.answer(waiting_page(), "text/html; charset=utf-8")
+
+    def answer(self, body: bytes, ctype: str):
         self.send_response(503)
-        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Type", ctype)
         self.send_header("Retry-After", "2")
-        body = waiting_page()
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Demo-Waiting", "1")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
@@ -99,6 +138,7 @@ def wait_for_visit():
         try:
             visit = json.loads(VISIT.read_text())
             if visit.get("token") and visit.get("proxy") and visit.get("web_token"):
+                STARTING.set()
                 break
         except (OSError, ValueError):
             pass
@@ -109,7 +149,9 @@ def wait_for_visit():
 def stop_waiting(server):
     """The "getting ready" page goes just before the viewer takes the port: until then
     a visitor sent here gets it (and its refresh), not the sprite's own 502."""
+    READY.set()                  # the long polls answer "ready"; their pages then ask the viewer
     if server:
+        time.sleep(0.2)
         server.shutdown()
         server.server_close()
 
@@ -157,9 +199,9 @@ def session_env(visit: dict, sockets: Path) -> dict:
 
 
 def banner(visit: dict) -> str:
-    return (f"This is the adhocdocs demo: a sample dispute, with Claude (Sonnet) to ask about it. "
-            f"Your visit has {visit.get('minutes', 30):g} minutes and ${visit.get('budget', 2.5):.2f} of Claude. "
-            f"Nothing you do here is kept.")
+    return ("This is the adhocdocs demo: a made-up commercial dispute, with Claude (Sonnet) to ask about it. "
+            "Nothing you do here is kept. Your questions go to Anthropic's API, so don't put anything "
+            "confidential in them.")
 
 
 def run_visit(visit: dict, waiting=None) -> int:
