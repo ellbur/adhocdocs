@@ -125,7 +125,7 @@ def rig():
     fake = Fake(["demo-1", "demo-2"])
     d = dp.Dispatcher(sprites=dp.Sprites(TOKEN, fake.url), keyproxy=dp.KeyProxy(fake.url, ADMIN),
                       store=dp.Store(":memory:"), pool=["demo-1", "demo-2"], front_url="https://front.example",
-                      minutes=30, budget=2.5, idle_minutes=5, per_day=3, wait_up=lambda url: True)
+                      minutes=30, budget=2.5, idle_minutes=5, per_week=10, wait_up=lambda url: True)
     d.startup()
     yield fake, d
     fake.server.shutdown()
@@ -173,18 +173,23 @@ def test_a_full_pool_says_when_the_next_is_free(rig):
     assert len(fake.visits) == 2
 
 
-def test_the_months_cap_and_an_addresss_day(rig):
+def test_the_months_cap_and_an_addresss_week(rig):
     fake, d = rig
     fake.month_full = True
     with pytest.raises(dp.OverBudget):
         d.start("1.1.1.1", "a", 1000.0)
     assert all(s["state"] == "ready" for s in d.store.sprites())   # the sprite went back
     fake.month_full = False
-    d.per_day = 1
+    d.per_week = 2
     d.start("1.1.1.1", "a", 1000.0)
-    with pytest.raises(dp.TooMany):
-        d.start("1.1.1.1", "someone-else", 2000.0)
-    d.start("1.1.1.1", "someone-else", 1000.0 + 86401)  # a day later (its sprite ended long ago)
+    d.start("1.1.1.1", "b", 1000.0 + 86400)  # a day later
+    with pytest.raises(dp.TooMany) as e:
+        d.start("1.1.1.1", "c", 1000.0 + 2 * 86400)
+    assert e.value.wait == 5 * 86400  # the first visit is a week old in five days
+    assert dp.in_about(e.value.wait) == "about 5 days" and dp.in_about(7200) == "about 2 hours"
+    assert dp.in_about(30) == "about 1 minute"
+    d.tick(1000.0 + dp.WEEK)  # their visits ended long ago
+    d.start("1.1.1.1", "c", 1000.0 + dp.WEEK)  # a week after the first
 
 
 def test_a_visit_ends_on_time_and_its_sprite_is_ready_again(rig):

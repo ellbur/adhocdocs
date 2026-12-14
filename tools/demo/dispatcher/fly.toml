@@ -14,7 +14,7 @@ primary_region = "iad"
   DEMO_MINUTES = "30"
   DEMO_BUDGET = "2.50"
   DEMO_IDLE_MINUTES = "5"
-  DEMO_VISITS_PER_DAY = "3"
+  DEMO_VISITS_PER_WEEK = "10"
 
 [[mounts]]
   source = "dispatcher_data"
