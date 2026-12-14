@@ -8,7 +8,7 @@ pool (see [the sprites](../sprite/README.md)), with a token from the
   for a visit (30 minutes, $2.50), writes the visit's file into the sprite,
   waits for its viewer to answer, and sends the visitor there.
 - **Coming back:** a cookie takes the visitor back to their visit while it
-  lasts. Each address gets 3 visits a day.
+  lasts. Each address gets 10 visits a week.
 - **The end of a visit:** after its time, or after 5 minutes with no
   connection to its sprite (a sprite goes to sleep about 30 s after its
   last connection closes, so a closed tab shows). The dispatcher:

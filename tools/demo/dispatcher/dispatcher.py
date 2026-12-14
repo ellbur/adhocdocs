@@ -24,7 +24,7 @@ one closes: the tab was closed). The sprite is then made ready again:
   a visitor who comes back to it after their visit.
 
 A visitor who comes back while their visit lasts (a cookie) is sent back to
-it. Each address gets a few visits a day. The pool's size is the most
+it. Each address gets a few visits a week. The pool's size is the most
 visits at once; the key proxy's monthly cap is the most spending.
 
 Endpoints:
@@ -48,7 +48,7 @@ Configuration, from the environment:
     DEMO_MINUTES            a visit's length (default 30)
     DEMO_BUDGET             a visit's dollars (default 2.50)
     DEMO_IDLE_MINUTES       no connection for this long ends a visit (default 5)
-    DEMO_VISITS_PER_DAY     per address (default 3)
+    DEMO_VISITS_PER_WEEK    per address (default 10)
     DEMO_ALLOW              more hosts a sprite may reach, comma-separated
     DISPATCHER_DB           default /data/dispatcher.sqlite
     PORT                    default 8080
@@ -264,10 +264,12 @@ class Store:
                                 (visitor, now)).fetchone()
             return dict(r) if r else None
 
-    def visits_since(self, address: str, since: float) -> int:
+    def starts_since(self, address: str, since: float) -> list[float]:
+        """When the address's visits since then started, oldest first."""
         with self.lock:
-            return self.db.execute("SELECT COUNT(*) FROM visits WHERE address = ? AND started >= ?",
-                                   (address, since)).fetchone()[0]
+            return [r[0] for r in self.db.execute(
+                "SELECT started FROM visits WHERE address = ? AND started > ? ORDER BY started",
+                (address, since))]
 
     def visit_started(self, vid: str, sprite: str, address: str, visitor: str, now: float):
         with self.lock:
@@ -311,16 +313,30 @@ class OverBudget(Exception):
 
 
 class TooMany(Exception):
-    pass
+    def __init__(self, wait: float):
+        super().__init__(f"the week's visits are used; the next in {wait:.0f} s")
+        self.wait = wait
+
+
+WEEK = 7 * 86400
+
+
+def in_about(seconds: float) -> str:
+    """Roughly how long: "about 3 days", "about 5 hours", "about 20 minutes"."""
+    for unit, size in (("day", 86400), ("hour", 3600), ("minute", 60)):
+        n = round(seconds / size)
+        if n >= 2 or unit == "minute":
+            n = max(1, n)
+            return f"about {n} {unit}{'s' if n != 1 else ''}"
 
 
 class Dispatcher:
     def __init__(self, *, sprites: Sprites, keyproxy: KeyProxy, store: Store, pool: list[str],
                  front_url: str = "", minutes: float = 30, budget: float = 2.5, idle_minutes: float = 5,
-                 per_day: int = 3, allow: list[str] = (), salt: str = "", wait_up=viewer_up):
+                 per_week: int = 10, allow: list[str] = (), salt: str = "", wait_up=viewer_up):
         self.sprites, self.keyproxy, self.store, self.pool = sprites, keyproxy, store, pool
         self.front_url, self.minutes, self.budget = front_url, minutes, budget
-        self.idle, self.per_day = idle_minutes * 60, per_day
+        self.idle, self.per_week = idle_minutes * 60, per_week
         self.allow = [urllib.parse.urlsplit(keyproxy.url).hostname, *[a for a in allow if a]]
         self.salt = salt or secrets.token_hex(16)
         self.wait_up = wait_up
@@ -342,8 +358,11 @@ class Dispatcher:
         if mine:
             return {**mine, "link": self.link(mine)}
         key = self.address_key(address)
-        if self.per_day and self.store.visits_since(key, now - 86400) >= self.per_day:
-            raise TooMany()
+        if self.per_week:
+            starts = self.store.starts_since(key, now - WEEK)
+            if len(starts) >= self.per_week:
+                # when the visit that makes it one too many is a week old
+                raise TooMany(starts[len(starts) - self.per_week] + WEEK - now)
         s = self.store.take_ready(now)
         if not s:
             lent = [x["expires"] for x in self.store.sprites() if x["state"] == "lent" and x["expires"]]
@@ -611,9 +630,11 @@ def make_handler(d: Dispatcher, admin_token: str):
             except OverBudget:
                 return self.send(503, message_page("The demo is resting",
                                  "It has used this month's allowance of Claude. It will be back next month."))
-            except TooMany:
-                return self.send(429, message_page("That's all for today",
-                                 f"Each visitor gets {d.per_day} visits a day. Come back tomorrow."))
+            except TooMany as e:
+                return self.send(429, message_page("That's all for this week",
+                                 f"Each visitor gets {d.per_week} visits a week. "
+                                 f"You can start another in {in_about(e.wait)}."),
+                                 headers=[("Retry-After", str(int(e.wait)))])
             except Exception as e:
                 log(event="start failed", error=str(e)[:500])
                 return self.send(503, message_page("Something went wrong",
@@ -645,7 +666,7 @@ def main(argv=None):
         store=store, pool=[p.strip() for p in env["DEMO_POOL"].split(",") if p.strip()],
         front_url=env.get("DEMO_FRONT_URL", ""), minutes=float(env.get("DEMO_MINUTES", 30)),
         budget=float(env.get("DEMO_BUDGET", 2.5)), idle_minutes=float(env.get("DEMO_IDLE_MINUTES", 5)),
-        per_day=int(env.get("DEMO_VISITS_PER_DAY", 3)),
+        per_week=int(env.get("DEMO_VISITS_PER_WEEK", 10)),
         allow=[a.strip() for a in env.get("DEMO_ALLOW", "").split(",")], salt=store.salt())
     port = int(env.get("PORT", 8080))
     server = Server(("::", port), make_handler(d, env["DISPATCHER_ADMIN_TOKEN"]))
