@@ -27,7 +27,7 @@ A visitor who comes back while their visit lasts (a cookie) is sent back to
 it. Each address gets a few visits a week. The pool's size is the most
 visits at once; the key proxy's monthly cap is the most spending.
 
-Endpoints:
+Endpoints (its pages link relatively, so it can be served under a path):
 
     GET  /                  the front page (or the way back to your visit)
     POST /start             lends a sprite; 303 to it
@@ -45,6 +45,10 @@ Configuration, from the environment:
     KEYPROXY_ADMIN_TOKEN    its admin token (required)
     DISPATCHER_ADMIN_TOKEN  for /admin here (required)
     DEMO_FRONT_URL          this front door's own URL, for the sprites' waiting page
+    DEMO_PROXY_TOKEN        shared with a proxy in front (owenhealy.com/adhocdocs/demo/):
+                            a request carrying it in X-Demo-Proxy has its visitor's
+                            address in X-Demo-Client-IP, and a request to / without it
+                            is sent to DEMO_FRONT_URL
     DEMO_MINUTES            a visit's length (default 30)
     DEMO_BUDGET             a visit's dollars (default 2.50)
     DEMO_IDLE_MINUTES       no connection for this long ends a visit (default 5)
@@ -527,7 +531,7 @@ def front_page(minutes: float, budget: float, mine: dict | None, now: float) -> 
         action = (f"<p>Your visit has about {left} minute{'s' if left != 1 else ''} left.</p>"
                   f"<p><a href='{html.escape(mine['link'])}'><button type=button>Back to your visit</button></a></p>")
     else:
-        action = ("<form method=post action=/start><p><button>Start the demo</button></p></form>")
+        action = ("<form method=post action=start><p><button>Start the demo</button></p></form>")
     return page("adhocdocs demo", f"""
 <h1>adhocdocs</h1>
 <p class=sub>Working through a dispute's documents with Claude.</p>
@@ -548,14 +552,14 @@ def busy_page(wait: float) -> bytes:
     mins = max(1, round(wait / 60)) if wait else None
     when = f"The next one is free in about {mins} minute{'s' if mins != 1 else ''}." if mins else ""
     return page("adhocdocs demo: busy", f"""<h1>All the demo machines are in use</h1>
-<p>{when} Try again then.</p><p><a href=/>Back</a></p>""")
+<p>{when} Try again then.</p><p><a href=./>Back</a></p>""")
 
 
 def message_page(title: str, text: str) -> bytes:
-    return page(f"adhocdocs demo: {title}", f"<h1>{html.escape(title)}</h1><p>{text}</p><p><a href=/>Back</a></p>")
+    return page(f"adhocdocs demo: {title}", f"<h1>{html.escape(title)}</h1><p>{text}</p><p><a href=./>Back</a></p>")
 
 
-def make_handler(d: Dispatcher, admin_token: str):
+def make_handler(d: Dispatcher, admin_token: str, proxy_token: str = ""):
     class Handler(http.server.BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
         server_version = "adhocdocs-demo"
@@ -583,7 +587,13 @@ def make_handler(d: Dispatcher, admin_token: str):
                     return v
             return None
 
+        def proxied(self) -> bool:
+            given = self.headers.get("X-Demo-Proxy", "")
+            return bool(proxy_token) and hmac.compare_digest(given, proxy_token)
+
         def address(self) -> str:
+            if self.proxied() and self.headers.get("X-Demo-Client-IP"):
+                return self.headers["X-Demo-Client-IP"].strip()
             return (self.headers.get("Fly-Client-IP") or self.client_address[0]).strip()
 
         def admin(self) -> bool:
@@ -598,6 +608,8 @@ def make_handler(d: Dispatcher, admin_token: str):
             if path == "/admin/status":
                 return self.json(200, d.status(now)) if self.admin() else self.json(401, {"error": "admin only"})
             if path in ("/", "/index.html"):
+                if proxy_token and d.front_url and not self.proxied():
+                    return self.send(302, b"", headers=[("Location", d.front_url)])
                 mine = d.current(self.visitor(), now)
                 return self.send(200, front_page(d.minutes, d.budget, mine and {**mine, "link": d.link(mine)}, now))
             self.send(404, message_page("Not here", "There's nothing at this address."))
@@ -622,7 +634,8 @@ def make_handler(d: Dispatcher, admin_token: str):
             if origin and urllib.parse.urlsplit(origin).netloc != host:
                 return self.send(403, message_page("Not from here", "Start the demo from its own page."))
             visitor = self.visitor() or secrets.token_urlsafe(18)
-            cookie = (COOKIE, f"{visitor}; Path=/; Max-Age=86400; HttpOnly; Secure; SameSite=Lax")
+            # no Path: the cookie belongs to the directory this page is served from
+            cookie = (COOKIE, f"{visitor}; Max-Age=86400; HttpOnly; Secure; SameSite=Lax")
             try:
                 s = d.start(self.address(), visitor, now)
             except Full as e:
@@ -669,7 +682,7 @@ def main(argv=None):
         per_week=int(env.get("DEMO_VISITS_PER_WEEK", 10)),
         allow=[a.strip() for a in env.get("DEMO_ALLOW", "").split(",")], salt=store.salt())
     port = int(env.get("PORT", 8080))
-    server = Server(("::", port), make_handler(d, env["DISPATCHER_ADMIN_TOKEN"]))
+    server = Server(("::", port), make_handler(d, env["DISPATCHER_ADMIN_TOKEN"], env.get("DEMO_PROXY_TOKEN", "")))
     server.daemon_threads = True
     stop = threading.Event()
 

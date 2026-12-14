@@ -289,3 +289,40 @@ def test_an_error_is_logged_without_the_rest_of_its_answer():
     assert dp.why(b'{"error": {"type": "x", "message": "no"}, "token": "adv-secret"}') == "no"
     assert dp.why(b'{"id": "v1", "token": "adv-secret"}') == ""
     assert dp.why(b"adv-secret") == "(not JSON)"
+
+
+def test_behind_a_proxy_under_a_path(rig):
+    fake, d = rig
+    d.front_url = "https://example.com/adhocdocs/demo/"
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), dp.make_handler(d, "front-admin", "proxy-secret"))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    port = server.server_address[1]
+
+    def req(method, path, headers=None):
+        c = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+        c.request(method, path, headers=headers or {})
+        r = c.getresponse()
+        return r.status, dict(r.getheaders()), r.read().decode()
+
+    via = {"X-Demo-Proxy": "proxy-secret", "X-Forwarded-Host": "example.com"}
+    try:
+        # straight to it: sent to the proxy's address
+        status, h, _ = req("GET", "/")
+        assert status == 302 and h["Location"] == d.front_url
+        # through the proxy: the page, linking relatively
+        status, _, body = req("GET", "/", via)
+        assert status == 200 and "action=start>" in body and "action=/" not in body
+        # the visitor's address is the proxy's word for it, and only the proxy's
+        d.per_week = 1
+        start = {**via, "Origin": "https://example.com", "X-Demo-Client-IP": "203.0.113.9"}
+        status, h, _ = req("POST", "/start", start)
+        assert status == 303 and "Path=" not in h["Set-Cookie"]
+        assert req("POST", "/start", start)[0] == 429
+        assert req("POST", "/start", {**start, "X-Demo-Client-IP": "203.0.113.10"})[0] == 303
+        # without the proxy's token the header is ignored: not 429 for 203.0.113.9, but
+        # counted as 127.0.0.1, which finds the pool full
+        status, _, body = req("POST", "/start", {**start, "X-Demo-Proxy": "wrong"})
+        assert status == 503 and "href=./" in body
+    finally:
+        server.shutdown()
+
