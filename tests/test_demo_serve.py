@@ -49,6 +49,13 @@ def get(port, headers=None):
 
 def test_the_page_and_its_long_poll(serve):
     mod, port, tmp, t, got = serve
+    # each answer closes its connection (a proxy that kept one would keep asking this
+    # page after the viewer has the port)
+    c = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+    c.request("GET", "/")
+    r = c.getresponse()
+    r.read()
+    assert r.version == 10 and r.getheader("Connection") == "close"
     status, waiting, body = get(port)
     assert status == 503 and waiting == "1" and "X-Demo-Wait" in body and "https://front.example/demo/" in body
     # no visit: answered at once

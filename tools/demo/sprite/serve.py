@@ -99,7 +99,9 @@ def log(**kw):
 
 
 class Waiting(http.server.BaseHTTPRequestHandler):
-    protocol_version = "HTTP/1.1"
+    # HTTP/1.0, and each connection closed after its answer: the sprite's proxy keeps a
+    # connection open if it may, and would go on asking this page after the viewer has
+    # the port
 
     def do_GET(self):
         if self.headers.get("X-Demo-Wait"):
@@ -116,6 +118,7 @@ class Waiting(http.server.BaseHTTPRequestHandler):
         self.send_header("Retry-After", "2")
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Demo-Waiting", "1")
+        self.send_header("Connection", "close")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
