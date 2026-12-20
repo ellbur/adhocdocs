@@ -37,15 +37,15 @@ The result is maximum **flexibility and power** while ensuring that final work p
 </tr>
 <tr>
 <td valign="top"><a href="docs/screenshots/explore-room.png"><img src="docs/screenshots/thumbs/explore-room.png" alt="An explore map standing in an email's room: its sender and recipient, its attachment and replies, and its dates"></a><br><b>Explore maps</b> · a document's room</td>
-<td valign="top"><a href="docs/screenshots/explore-person.png"><img src="docs/screenshots/thumbs/explore-person.png" alt="An explore map standing in a person's room: who he wrote to, what he sent and received, and Claude's note on him"></a><br><b>People</b> · who they dealt with</td>
-<td valign="top"><a href="docs/screenshots/explore-claude.png"><img src="docs/screenshots/thumbs/explore-claude.png" alt="An explore map after Claude explored a room: a report joined to it and a new room, the camera notes, marked new"></a><br><b>Explore this</b> · Claude adds rooms</td>
+<td valign="top"><a href="docs/screenshots/explore-person.png"><img src="docs/screenshots/thumbs/explore-person.png" alt="An explore map standing in a person's room: who he wrote to, what he sent and received, and the AI agent's note on him"></a><br><b>People</b> · who they dealt with</td>
+<td valign="top"><a href="docs/screenshots/explore-claude.png"><img src="docs/screenshots/thumbs/explore-claude.png" alt="An explore map after the AI agent explored a room: a report joined to it and a new room, the camera notes, marked new"></a><br><b>Explore this</b> · the AI agent adds rooms</td>
 </tr>
 </table>
 
 <table>
 <tr>
-<td width="50%" valign="top"><a href="https://ellbur.github.io/adhocdocs/#chronology-dates"><img src="https://ellbur.github.io/adhocdocs/chronology-dates.gif" alt="Claude Code beside the viewer: asked to show a chronology it wrote as a timeline, Claude opens it; clicking an event opens the email it rests on, and hovering a date there shows the chronology's events around it" width="100%"></a><br><i>Chronological linking between documents.</i></td>
-<td width="50%" valign="top"><a href="https://ellbur.github.io/adhocdocs/#explore-map"><img src="https://ellbur.github.io/adhocdocs/explore-map.gif" alt="Claude Code beside the viewer: asked for a map of the missing pallet dispute, Claude opens an explore map with three places to start; the user steps into the proof of delivery and its attached receipt, signed TK, and asks Claude to explore it; Claude adds the receiving report and the Dock 4 camera notes, which show who really signed" width="100%"></a><br><i>Exploring a matter room by room: Claude adds rooms where you stand.</i></td>
+<td width="50%" valign="top"><a href="https://ellbur.github.io/adhocdocs/#chronology-dates"><img src="https://ellbur.github.io/adhocdocs/chronology-dates.gif" alt="An AI coding agent beside the viewer: asked to show a chronology it wrote as a timeline, the agent opens it; clicking an event opens the email it rests on, and hovering a date there shows the chronology's events around it" width="100%"></a><br><i>Chronological linking between documents.</i></td>
+<td width="50%" valign="top"><a href="https://ellbur.github.io/adhocdocs/#explore-map"><img src="https://ellbur.github.io/adhocdocs/explore-map.gif" alt="An AI coding agent beside the viewer: asked for a map of the missing pallet dispute, the agent opens an explore map with three places to start; the user steps into the proof of delivery and its attached receipt, signed TK, and asks the agent to explore it; the agent adds the receiving report and the Dock 4 camera notes, which show who really signed" width="100%"></a><br><i>Exploring a matter room by room: the AI agent adds rooms where you stand.</i></td>
 </tr>
 </table>
 
