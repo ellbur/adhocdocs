@@ -42,13 +42,12 @@ The result is maximum **flexibility and power** while ensuring that final work p
 </tr>
 </table>
 
-<a href="https://ellbur.github.io/adhocdocs/#chronology-dates"><img src="https://ellbur.github.io/adhocdocs/chronology-dates.gif" alt="Claude Code beside the viewer: asked to show a chronology it wrote as a timeline, Claude opens it; clicking an event opens the email it rests on, and hovering a date there shows the chronology's events around it"></a>
-
-*Chronological linking between documents.*
-
-<a href="https://ellbur.github.io/adhocdocs/#explore-map"><img src="https://ellbur.github.io/adhocdocs/explore-map.gif" alt="Claude Code beside the viewer: asked for a map of the missing pallet dispute, Claude opens an explore map with three places to start; the user steps into the proof of delivery and its attached receipt, signed TK, and asks Claude to explore it; Claude adds the receiving report and the Dock 4 camera notes, which show who really signed"></a>
-
-*Exploring a matter room by room: Claude adds rooms where you stand.*
+<table>
+<tr>
+<td width="50%" valign="top"><a href="https://ellbur.github.io/adhocdocs/#chronology-dates"><img src="https://ellbur.github.io/adhocdocs/chronology-dates.gif" alt="Claude Code beside the viewer: asked to show a chronology it wrote as a timeline, Claude opens it; clicking an event opens the email it rests on, and hovering a date there shows the chronology's events around it" width="100%"></a><br><i>Chronological linking between documents.</i></td>
+<td width="50%" valign="top"><a href="https://ellbur.github.io/adhocdocs/#explore-map"><img src="https://ellbur.github.io/adhocdocs/explore-map.gif" alt="Claude Code beside the viewer: asked for a map of the missing pallet dispute, Claude opens an explore map with three places to start; the user steps into the proof of delivery and its attached receipt, signed TK, and asks Claude to explore it; Claude adds the receiving report and the Dock 4 camera notes, which show who really signed" width="100%"></a><br><i>Exploring a matter room by room: Claude adds rooms where you stand.</i></td>
+</tr>
+</table>
 
 ## Under the Hood: Building Verifiable Outputs
 
