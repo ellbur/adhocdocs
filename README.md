@@ -1,6 +1,6 @@
 # adhocdocs
 
-Tools for working with evidentiary documents from Claude Code.
+Tools for interfacing an AI coding agent with evidentiary documents.
 
 **This software is a proof of concept and is not intended or suitable for production use.**
 
@@ -13,14 +13,6 @@ The idea:
 The real work is in the interface: giving the agent tools for presenting data that leave freedom for unexpected situations while remaining verifiable.
 
 The result is maximum **flexibility and power** while ensuring that final work product is **grounded in a pipeline that does not depend on AI**.
-
-<a href="https://ellbur.github.io/adhocdocs/#chronology-dates"><img src="https://ellbur.github.io/adhocdocs/chronology-dates.gif" alt="Claude Code beside the viewer: asked to show a chronology it wrote as a timeline, Claude opens it; clicking an event opens the email it rests on, and hovering a date there shows the chronology's events around it"></a>
-
-*Chronological linking between documents.*
-
-<a href="https://ellbur.github.io/adhocdocs/#explore-map"><img src="https://ellbur.github.io/adhocdocs/explore-map.gif" alt="Claude Code beside the viewer: asked for a map of the missing pallet dispute, Claude opens an explore map with three places to start; the user steps into the proof of delivery and its attached receipt, signed TK, and asks Claude to explore it; Claude adds the receiving report and the Dock 4 camera notes, which show who really signed"></a>
-
-*Exploring a matter room by room: Claude adds rooms where you stand.*
 
 <table>
 <tr>
@@ -50,13 +42,21 @@ The result is maximum **flexibility and power** while ensuring that final work p
 </tr>
 </table>
 
+<a href="https://ellbur.github.io/adhocdocs/#chronology-dates"><img src="https://ellbur.github.io/adhocdocs/chronology-dates.gif" alt="Claude Code beside the viewer: asked to show a chronology it wrote as a timeline, Claude opens it; clicking an event opens the email it rests on, and hovering a date there shows the chronology's events around it"></a>
+
+*Chronological linking between documents.*
+
+<a href="https://ellbur.github.io/adhocdocs/#explore-map"><img src="https://ellbur.github.io/adhocdocs/explore-map.gif" alt="Claude Code beside the viewer: asked for a map of the missing pallet dispute, Claude opens an explore map with three places to start; the user steps into the proof of delivery and its attached receipt, signed TK, and asks Claude to explore it; Claude adds the receiving report and the Dock 4 camera notes, which show who really signed"></a>
+
+*Exploring a matter room by room: Claude adds rooms where you stand.*
+
 ## Under the Hood: Building Verifiable Outputs
 
-The trick to building verifiable outputs is giving Claude the tools to make results that are correct by construction.
+The trick to building verifiable outputs is giving the LLM tools to make results that are correct by construction.
 
-This is the often-missed area where legal tech needs to develop. The underlying AI tools are already vastly more powerful than we've learned to use effectively. The part that's missing is a trusted interface to the data.
+Existing legal-AI tools often miss this aspect. The underlying models are already vastly more powerful than we've learned to use effectively. The part that's missing is a trusted interface between the model and the data.
 
-Take pages: memos, chronologies and draft briefs that quote documents. Claude writes the prose, but there is no syntax for typing a quotation. A quote is a reference to a range of document text, which `adhoc page ref add` records from the store:
+For example, take adhocdoc's "pages". These may be memos or chronologies that embed quotations from referenced documents. The LLM writes in a syntax that references rather than hand-types quotations, ensuring they are correct and checkable:
 
 ````markdown
 **Mar 2, 2026.** Kettering asks the carrier to take the pallet back: :q{#cage}
@@ -66,7 +66,7 @@ Take pages: memos, chronologies and draft briefs that quote documents. Claude wr
 ```
 ````
 
-The renderer fills in the words from the document, adds the citation, and links the quote to its source. If the text at that range ever changes, the reference renders as a red placeholder and export refuses, rather than showing different words. See [docs/PAGES.md](docs/PAGES.md).
+When the page is displayed to the user, the quotations are filled in with appropriate citations and hyperlinks.
 
 <img src="docs/screenshots/pages.png" alt="A rendered chronology page: each quotation is shaded, cited, and links to its source" width="640">
 
