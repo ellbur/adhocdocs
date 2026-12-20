@@ -151,8 +151,11 @@ class Screen:
         return subprocess.run(["import", "-display", self.display, "-window", "root", "-depth", "8", "rgb:-"],
                               check=True, capture_output=True).stdout
 
-    def save(self, rgb: bytes, path: Path):
-        subprocess.run(["convert", "-size", f"{self.w}x{self.h}", "-depth", "8", "rgb:-",
+    def save(self, rgb: bytes, path: Path, crop=None):
+        """Save the pixels as a PNG; ``crop`` ([x, y, width, height] on the
+        screen) keeps just that part of it."""
+        cut = ["-crop", "{2}x{3}+{0}+{1}".format(*(int(v) for v in crop)), "+repage"] if crop else []
+        subprocess.run(["convert", "-size", f"{self.w}x{self.h}", "-depth", "8", "rgb:-", *cut,
                         "-define", "png:exclude-chunks=date,time", "-strip", str(path)],
                        input=rgb, check=True)
 

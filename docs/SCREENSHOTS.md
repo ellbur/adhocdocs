@@ -41,8 +41,8 @@ scenario:
 - **once a week** (Monday morning, UTC), if `main` has changed since the
   last successful run;
 - on merges to `main` and pull requests that add or change a scenario
-  (`tools/screenshots/scenarios/`) or the workflow, so a new one is checked
-  before it's merged;
+  (`tools/screenshots/scenarios/`), a still shot (`shots.toml`) or the
+  workflow, so a new one is checked before it's merged;
 - and on demand (*Run workflow*).
 
 Other changes don't start it, so a change that makes a recording stale is
@@ -98,7 +98,8 @@ with `--test-hooks`), so a step keeps working when the layout moves.
 `{doc:COLLECTION/FILE}` is a document's locator, by its path under
 `corpus/` (`{doc:public/scotus-coinbase-v-suski-2024.pdf}`); the file name
 alone will do when only one document has it. `theme = "dark"` takes the
-shot in the dark theme.
+shot in the dark theme, and `crop = [x, y, width, height]` keeps just that
+part of the screen, for a picture shown small (in the README).
 
 ## The same pixels every time
 

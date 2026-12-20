@@ -69,6 +69,23 @@ When the page is displayed to the user, the quotations are filled in with approp
 
 <img src="docs/screenshots/pages.png" alt="A rendered chronology page: each quotation is shaded, cited, and links to its source" width="640">
 
+Quotations aren't limited to words. Where the text can't be trusted, as with a scanned delivery receipt whose OCR reads the signature line as "Consignee signature: : ae ai", a quotation can be a picture of the page. And a quotation from a spreadsheet can be a block of cells:
+
+````markdown
+::q{#signed as=image highlight=yes}
+
+::q{#log}
+
+```refs
+{"id": "signed", "doc": "sha256:a9da…", "layer": "sha256:8ce1…", "select": {"char": [551, 657]}, "quote": {"exact": "‘Delivery date: 2/24/26 3 Time: 2:47 pm\nConsignee signature: : ae ai…", …}}
+{"id": "log", "doc": "sha256:d90b…", "layer": "sha256:4ca4…", "select": {"cells": "B33:N33"}, "quote": {"exact": "2026-02-24\t14:52\t4\tTri-County Freight Lines\t…"}}
+```
+````
+
+The picture is cropped from the page itself, with the quoted words highlighted, and the words behind it are still checked against the text layer. The cells' text is the reference's fingerprint, so a changed cell breaks the reference rather than silently changing the quotation.
+
+<img src="https://ellbur.github.io/adhocdocs/page-image-cells.png" alt="A rendered page: a highlighted picture of the carrier's receipt showing the signature and the printed name TK, then a row of the dock receiving log as a table, each captioned with its source" width="640">
+
 ## Setup
 
 Using [uv](https://docs.astral.sh/uv/):
