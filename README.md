@@ -69,7 +69,7 @@ When the page is displayed to the user, the quotations are filled in with approp
 
 <img src="docs/screenshots/pages.png" alt="A rendered chronology page: each quotation is shaded, cited, and links to its source" width="640">
 
-Quotations aren't limited to words. Where the text can't be trusted, as with a scanned delivery receipt whose OCR reads the signature line as "Consignee signature: : ae ai", a quotation can be a picture of the page. And a quotation from a spreadsheet can be a block of cells:
+Quotations aren't limited to words. You can quote a picture of the page. And a quotation from a spreadsheet can be a block of cells:
 
 ````markdown
 ::q{#signed as=image highlight=yes}
@@ -82,9 +82,9 @@ Quotations aren't limited to words. Where the text can't be trusted, as with a s
 ```
 ````
 
-The picture is cropped from the page itself, with the quoted words highlighted, and the words behind it are still checked against the text layer. The cells' text is the reference's fingerprint, so a changed cell breaks the reference rather than silently changing the quotation.
-
 <img src="https://ellbur.github.io/adhocdocs/page-image-cells.png" alt="A rendered page: a highlighted picture of the carrier's receipt showing the signature and the printed name TK, then a row of the dock receiving log as a table, each captioned with its source" width="640">
+
+The picture is cropped from the page itself, with the quoted words highlighted.
 
 ## Setup
 
