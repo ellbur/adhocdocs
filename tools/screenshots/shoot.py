@@ -107,7 +107,7 @@ def main():
                 if not settled:
                     log("  the screen was still changing; taken anyway")
                 f = out / f"{name}.png"
-                screen.save(rgb, f)
+                screen.save(rgb, f, crop=shot.get("crop"))
                 done.append({"name": name, "caption": shot.get("caption", ""), "file": f.name, "settled": settled,
                              "sha256": hashlib.sha256(rgb).hexdigest()})
             except Failed as e:

@@ -10,6 +10,8 @@
 # of the path is enough when only one document has it.
 #
 # theme = "dark" draws the shot with GTK's dark theme (the viewer follows the system's).
+# crop = [x, y, width, height] keeps just that part of the screen (for a README, where a
+# whole screen would be shown too small to read).
 
 [screen]
 size = [1600, 1000]
@@ -122,4 +124,27 @@ steps = [
   { view = ["explore", "add", "pallet", "{doc:dock4-camera-review-notes.txt}", "--from", "doc-db291fffcc74",
             "--rel", "shows the signing", "--title", "Dock 4 camera review",
             "--note", "14:46: José Ibáñez signs the driver's handheld. Kettering, whose initials those are, was at a forklift course in Chesapeake all afternoon."] },
+]
+
+# A page quoting more than words (docs/PAGES.md): a picture of a scanned page,
+# where the OCR can't be trusted, and spreadsheet cells as a table.
+[[shot]]
+name = "page-image-cells"
+crop = [0, 0, 800, 690]
+caption = "A page quoting a picture of the carrier's receipt, where its OCR can't say who signed, and a row of the receiving log as cells."
+steps = [
+  { sh = '''cat > receipt.md <<'PAGE'
+# Who signed for the pallet
+
+Harrowgate's proof of delivery is the carrier's receipt. Its OCR can't say who signed, so the page quotes a picture of the lines themselves:
+
+::q{#signed as=image highlight=yes}
+
+Bellwether's receiving log has the pallet arriving at Dock 4 that afternoon, unlabeled, and going into quarantine:
+
+::q{#log}
+PAGE''' },
+  { sh = "page ref add receipt.md signed --in '{doc:okafor-d/pod-TCF-889104.pdf}' --from 'Delivery date: 2/24/26' --to 'Exceptions: none' > /dev/null" },
+  { sh = "page ref add receipt.md log '{doc:kettering-t/dock-receiving-log-2026-02.csv}#cells=B33:N33' > /dev/null" },
+  { sh = "page check receipt.md > /dev/null && page view receipt.md" },
 ]

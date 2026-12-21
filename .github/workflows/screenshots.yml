@@ -9,7 +9,7 @@
 name: Screenshots
 
 # When: once a week, if main has changed since the last successful run;
-# on merges and pull requests that add or change a scenario or this workflow
+# on merges and pull requests that add or change a scenario, a still shot or this workflow
 # (so a new one is checked before it's merged); and by hand (Run workflow).
 on:
   schedule:
@@ -18,6 +18,7 @@ on:
     branches: [main]
     paths: &scenarios
       - "tools/screenshots/scenarios/**"
+      - "tools/screenshots/shots.toml"
       - ".github/workflows/screenshots.yml"
   pull_request:
     paths: *scenarios
