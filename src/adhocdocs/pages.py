@@ -1,7 +1,7 @@
 """Literate pages: render, check and export (see literate.py for the format).
 
 A page is a Markdown file with optional YAML front matter (``title``,
-``cite-style``, ``cite-exhibits``), directives for quotations, and a ``refs`` block at the
+``cite-style``, ``cite-exhibits``, ``wide: true`` for a page of tables), directives for quotations, and a ``refs`` block at the
 end. The renderer fills in every quotation from the document; the source
 has no way to supply quotation text.
 
@@ -571,7 +571,8 @@ def render(page: Page, standalone=True, images="data", review=True) -> tuple[str
     results = page.check()
     if standalone:
         from .interp import STYLE
-        body = STANDALONE.format(title=html.escape(str(title or page.path.stem)), body=body, interp_style=STYLE)
+        body = STANDALONE.format(width="72em" if page.meta.get("wide") else "42em",
+                                 title=html.escape(str(title or page.path.stem)), body=body, interp_style=STYLE)
     return body, results
 
 
@@ -579,7 +580,10 @@ STANDALONE = """<!doctype html>
 <html><head><meta charset="utf-8"><title>{title}</title>
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:">
 <style>
-body {{ font: 16px/1.5 Georgia, serif; max-width: 42em; margin: 2em auto; padding: 0 1em; color: #222; }}
+body {{ font: 16px/1.5 Georgia, serif; max-width: {width}; margin: 2em auto; padding: 0 1em; color: #222; }}
+table {{ border-collapse: collapse; width: 100%; font-size: .92em; margin: 1em 0; }}
+th {{ text-align: left; border-bottom: 2px solid #bbb; padding: .35em .6em; }}
+td {{ border-bottom: 1px solid #ddd; padding: .5em .6em; vertical-align: top; }}
 .adhoc-quote span[data-text] {{ background: #eef4ff; }}
 .adhoc-quote a {{ color: inherit; text-decoration: none; }}
 blockquote.adhoc-quote {{ margin: 1em 2em; }}
@@ -954,6 +958,22 @@ def range_ref(m: Matter, where: str, start: int, end: int, layer_id: str | None 
     return locators.char_locator(doc, layer.id, text, start, end)
 
 
+def locate(m: Matter, row: dict) -> tuple[list | None, dict]:
+    """The passage a row names (add_passages has the ways to name one): its
+    locators, or None when it isn't clear which passage is meant, and the
+    answer, with the candidates then."""
+    if "loc" in row or "locs" in row:
+        return row.get("locs") or [row["loc"]], {"status": "found"}
+    if "start" in row and "end" in row:
+        return [range_ref(m, row.get("doc") or row["in"], int(row["start"]), int(row["end"]), row.get("layer"))], {"status": "found"}
+    if "words" in row:
+        ws = row["words"] if isinstance(row["words"], list) else [row["words"]]
+        return find_words(m, row.get("in"), ws), {"status": "found"}
+    res = find_passage(m, row.get("in"), row["from"], row.get("to"), row.get("paras"),
+                       bool(row.get("item")), row.get("pick"), section=bool(row.get("section")))
+    return ([res["loc"]] if res.get("status") == "found" else None), res
+
+
 def add_passages(m: Matter, path: Path, rows: list[dict], replace=False, dry_run=False) -> list[dict]:
     """``page ref add --batch``: one reference per row, each one of
 
@@ -975,20 +995,7 @@ def add_passages(m: Matter, path: Path, rows: list[dict], replace=False, dry_run
             if not isinstance(rid, str) or not literate.ID.match(rid):
                 # caught in a dry run too, not first when the rows are added
                 raise PageError(f"bad id {rid!r}: use lowercase letters, digits and hyphens")
-            if "loc" in row or "locs" in row:
-                locs = row.get("locs") or [row["loc"]]
-                res = {"status": "found"}
-            elif "start" in row and "end" in row:
-                locs = [range_ref(m, row.get("doc") or row["in"], int(row["start"]), int(row["end"]), row.get("layer"))]
-                res = {"status": "found"}
-            elif "words" in row:
-                ws = row["words"] if isinstance(row["words"], list) else [row["words"]]
-                locs = find_words(m, row.get("in"), ws)
-                res = {"status": "found"}
-            else:
-                res = find_passage(m, row.get("in"), row["from"], row.get("to"), row.get("paras"),
-                                   bool(row.get("item")), row.get("pick"), section=bool(row.get("section")))
-                locs = [res["loc"]] if res.get("status") == "found" else None
+            locs, res = locate(m, row)
             if locs and not dry_run:
                 add_ref(m, path, rid, locs, replace or bool(row.get("replace")))
             if locs and len(locs) == 1 and isinstance(locs[0], dict) and "char" in (locs[0].get("select") or {}):

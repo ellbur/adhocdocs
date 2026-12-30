@@ -57,8 +57,8 @@ MODEL = "claude-opus-5-5"
 KEY = "sk-ant-api-on-host-00000000000000000000"
 HOST_SIGNIN = "/home/claude/.claude/remote"
 TOOLS = ["Bash", "Read", "Write", "Edit", "Glob", "Grep", "Agent", "Task", "TodoWrite"]
-# the session's tools (container/CLAUDE.md's table); `page` only with the page tool
-SESSION_TOOLS = ["search", "idx", "text", "layers", "list", "view", "ann", "graph", "page", "analyze", "meta",
+# the session's tools (container/CLAUDE.md's table); `page` and `gallery` only with the page tool
+SESSION_TOOLS = ["search", "idx", "text", "layers", "list", "view", "ann", "graph", "page", "gallery", "analyze", "meta",
                  "raw", "interp", "produce", "work", "adhoc"]
 
 DELEGATE = {
@@ -90,7 +90,7 @@ DELEGATE_FTC = {
 NO_TOOL_EDITS = [
     ("(yours alone): pages, lists,", "(yours alone): memos, lists,"),
     # the page tool's row in the table of tools
-    ("| `page` | literate pages: memos and chronologies whose quotations are references |\n", ""),
+    ("| `page`, `gallery` | literate pages: memos and chronologies whose quotations are references; `gallery`: kinds of report, each with code that builds it from the passages you point at |\n", ""),
     # rule 1, and the others renumbered
     ("""1. **Never type a quotation into durable work.** In pages and notes it's a
    reference: `page ref add --from "<roughly its first words>"` (`--to …`)
@@ -189,7 +189,7 @@ def tool_bin(d: Path, tool: bool) -> Path:
     """The session's tools, and only those: without the page tool, no `page`."""
     d.mkdir(parents=True)
     for t in SESSION_TOOLS:
-        if t == "page" and not tool:
+        if t in ("page", "gallery") and not tool:
             continue
         (d / t).symlink_to(BIN / t)
     # Python itself, for scripts Claude writes (the venv's, which has adhocdocs)

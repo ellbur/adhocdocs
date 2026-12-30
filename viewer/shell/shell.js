@@ -319,6 +319,7 @@ function thisLabel(t) {
     case "room": return `${t.title || t.room}${t.kind && t.kind !== "lobby" ? ` (${t.kind})` : ""}, on the map`;
     case "cell": return `the “…” of ${t.room}`;
     case "date": return `${t.date}, on the map`;
+    case "recipe": return `the kind of report “${t.title}”`;
     default: return null;
   }
 }
@@ -2548,10 +2549,15 @@ function orientFor(cell, side) {
   return best ? best.o : { ...CELL_HOME };
 }
 
+const markRecipe = (d, card) => {
+  for (const x of d.querySelectorAll("[data-recipe]")) x.setAttribute("aria-pressed", String(x === card));
+};
+
 class WebPane {
   constructor(id, kind, content, title) {
     this.id = id; this.kind = kind; this.content = content; this._title = title; this.link = null;
     this.selected = []; this.form = {}; this.sequence = null; this.cursor = -1;
+    this.recipe = null;               // a gallery's card the user clicked (docs/GALLERY.md)
     // an explore map (data-rooms, docs/EXPLORE.md): the room shown, the way back, every step taken,
     // the rooms seen, and the rooms that came with the last update and haven't been visited
     this.rooms = null; this.room = null; this.roomBack = []; this.roomPath = []; this.roomsSeen = new Set();
@@ -2569,7 +2575,7 @@ class WebPane {
     return { id: this.id, kind: this.kind, title: this._title, link: this.link,
       selection: this.selected.map((s) => parseLoc(s)), position: this.cursor >= 0 ? this.cursor + 1 : null,
       length: this.items().length, form: this.form, sequence: this.sequence ? { length: this.sequence.length } : null,
-      ...(this.rooms ? { explore: this.exploreState() } : {}) };
+      ...(this.recipe ? { recipe: this.recipe } : {}), ...(this.rooms ? { explore: this.exploreState() } : {}) };
   }
   // "this" (#114): selected text (or a quotation) in a page, a list's rows, or a map's room
   thisLayers() {
@@ -2589,6 +2595,7 @@ class WebPane {
         : { what: "text", text: clip(text, 4000), before: before.toString().slice(-80), after: after.toString().slice(0, 80) };
       return [sel, { what: "block", text: clip(block.textContent.trim().replace(/\s+/g, " "), 600), ...(under ? { under } : {}) }, pane];
     }
+    if (this.recipe) return [{ what: "recipe", ...this.recipe }, pane];
     const rows = this.items();
     const rowText = (r) => clip((r?.children.length ? [...r.children].map((c) => c.textContent.trim()).filter(Boolean).join(" · ")
                                                   : r?.textContent || "").trim().replace(/\s+/g, " "), 300);
@@ -3322,7 +3329,12 @@ class WebPane {
       if (orient) { prefSet("adhoc.timelineOrient", orient.dataset.tlOrient); for (const p of adhoc.panes) if (p.doc?.()) timelineOrient(p.doc()); return; }
       // a suggestion to copy for Claude (the viewer never prompts Claude itself)
       const ask = ev.target.closest("[data-ask]");
-      if (ask) { ev.preventDefault(); askClaude(ask.dataset.ask); return; }
+      if (ask) {
+        ev.preventDefault();
+        if (ask.dataset.recipe) this.pickRecipe(ask);
+        askClaude(ask.dataset.ask);
+        return;
+      }
       // a worker: start or stop one (the status line's buttons), or go to where one is at work
       const act = this.rooms && ev.target.closest("[data-work-act]");
       if (act) {
@@ -3440,6 +3452,9 @@ class WebPane {
     d.addEventListener("input", record);
     const seq = d.querySelector("[data-sequence]");
     if (seq && !this.sequence) this.sequence = [...seq.querySelectorAll("[data-locator]")].map((x) => x.dataset.locator);
+    // shown again (other suggestions, a moved pane): the card chosen stays so, if it's still there
+    const chosen = this.recipe && d.querySelector(`[data-recipe="${CSS.escape(this.recipe.recipe)}"]`);
+    if (chosen) markRecipe(d, chosen); else this.recipe = null;
     this.wireRooms(d);
     fillAttributes(d);
     this.markVisited();
@@ -3450,6 +3465,12 @@ class WebPane {
     for (const it of this.items()) {
       try { it.classList.toggle("adhoc-visited", seen.has(parseLoc(it.dataset.locator).doc)); } catch {}
     }
+  }
+  // a card in the gallery: the one chosen, and "this" until another is
+  pickRecipe(card) {
+    markRecipe(this.doc(), card);
+    this.recipe = { recipe: card.dataset.recipe, title: card.dataset.title, ask: card.dataset.ask };
+    changed(); statusSoon();
   }
   select(item, extend = false, toggle = false) {
     const items = this.items();
@@ -3495,7 +3516,7 @@ class WebPane {
   targets() { return this.selected.map((s) => parseLoc(s)); }
   renderAnnotations() { fillTags(this.doc()); }
   spec() {
-    return { kind: this.kind, id: this.id, content: this.content, title: this._title, link: this.link, sequence: this.sequence, form: this.form };
+    return { kind: this.kind, id: this.id, content: this.content, title: this._title, link: this.link, sequence: this.sequence, form: this.form, recipe: this.recipe };
   }
 }
 
@@ -3594,7 +3615,9 @@ class HomePane {
       d.total ? el("div", { class: "asks" }, el("span", { class: "label" }, "Try asking:"),
         this.ask("What is this matter about?"),
         this.ask("What are the key events, in order?"),
-        this.ask("Which documents matter most, and why?")) : "");
+        this.ask("Which documents matter most, and why?"),
+        el("button", { class: "ask opens", title: "The kinds of report your agent can build, to choose from",
+                       onclick: () => openPane("gallery", "all", this) }, "Browse the report gallery")) : "");
 
     const all = [this.documents(d), this.entities(o.entities, d), this.people(o.people, d), this.pages(o.pages), this.lists(o.lists), this.maps(o.maps || []), this.published(o.published),
                  this.tags(ann), this.productions(o.productions, o.exhibits)].filter(Boolean);
@@ -4068,7 +4091,7 @@ function openFromPane(p, loc, newIfUnlinked, forceNew = false, mode = undefined)
 // for the content and puts what this draws in the conversation, where the command ran. A click on a
 // row or a reference opens the document in a pane (one pane for the chat's, reused); "Open as a pane"
 // puts the whole thing among the panes, for more room or to keep it.
-const INLINE_KIND = { list: "List", timeline: "Timeline", graph: "Diagram", page: "Page", custom: "Page" };
+const INLINE_KIND = { list: "List", timeline: "Timeline", graph: "Diagram", page: "Page", gallery: "Gallery", custom: "Page" };
 let chatDocPane = null;
 function openFromChat(loc) {
   let p = pane(chatDocPane);
@@ -4108,6 +4131,8 @@ adhoc.inlineElement = (spec) => {
       if (a?.getAttribute("href").startsWith("loc:")) { ev.preventDefault(); return openFromChat(a.getAttribute("href").slice(4)); }
       const orient = ev.target.closest("[data-tl-orient]");
       if (orient) { prefSet("adhoc.timelineOrient", orient.dataset.tlOrient); timelineOrient(d); return setTimeout(fit, 50); }
+      const card = ev.target.closest("[data-recipe]");         // the gallery: into the draft, to send
+      if (card) { markRecipe(d, card); return askClaude(card.dataset.ask); }
       if (a && /^[a-z]+:/i.test(a.getAttribute("href"))) { ev.preventDefault(); return; }
       const item = ev.target.closest("[data-locator]");
       if (item && !ev.target.closest("input,select,textarea,button,label")) {
@@ -5256,7 +5281,7 @@ const commands = {
       p = addPane(new SuggestPane(s.id, s.facet), true);
     } else {
       p = addPane(new WebPane(s.id, s.kind, s.content, s.title), true);
-      Object.assign(p, { link: s.link, sequence: s.sequence, form: s.form || {} });
+      Object.assign(p, { link: s.link, sequence: s.sequence, form: s.form || {}, recipe: s.recipe || null });
     }
     renderTabs();
     return { window: adhoc.window, pane: p.id };

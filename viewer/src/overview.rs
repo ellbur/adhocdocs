@@ -165,7 +165,8 @@ fn workspace_files(ws: &Path) -> (Value, Value) {
                               "modified": modified}));
         } else if name.ends_with(".md") {
             let text = fs::read_to_string(&path).unwrap_or_default();
-            let title = text.lines().find_map(|l| l.strip_prefix("# ")).map(|t| t.trim().to_string());
+            let title = front_title(&text)
+                .or_else(|| text.lines().find_map(|l| l.strip_prefix("# ")).map(|t| t.trim().to_string()));
             let (mut refs, mut inside) = (0, false);
             for l in text.lines() {
                 let t = l.trim();
@@ -301,9 +302,30 @@ fn entities(root: &Path) -> Value {
            "top_suggested": sugg.into_iter().take(6).map(|(n, k, d)| json!({"name": n, "kind": k, "docs": d})).collect::<Vec<_>>()})
 }
 
+/// A page's `title` from its front matter, which the page itself is headed with.
+fn front_title(text: &str) -> Option<String> {
+    let front = text.strip_prefix("---\n")?.split("\n---\n").next()?;
+    let t = front.lines().find_map(|l| l.strip_prefix("title:"))?.trim();
+    let quoted = |q: char| t.len() > 1 && t.starts_with(q) && t.ends_with(q);
+    let t = if quoted('\'') { t[1..t.len() - 1].replace("''", "'") }
+            else if quoted('"') { serde_json::from_str(t).ok()? }
+            else { t.to_string() };
+    (!t.is_empty()).then_some(t)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_page_is_named_by_its_front_matter() {
+        let t = |s: &str| super::front_title(s);
+        assert_eq!(t("---\ntitle: Who's who\nwide: true\n---\n\n# Other\n").as_deref(), Some("Who's who"));
+        assert_eq!(t("---\ntitle: 'It''s: late'\n---\n").as_deref(), Some("It's: late"));
+        assert_eq!(t("---\ntitle: \"A \\\"b\\\"\"\n---\n").as_deref(), Some("A \"b\""));
+        assert_eq!(t("---\nwide: true\n---\ntitle: no\n"), None);
+        assert_eq!(t("# Chronology\ntitle: no\n"), None);
+    }
 
     #[test]
     fn pages_and_lists_in_the_workspace() {

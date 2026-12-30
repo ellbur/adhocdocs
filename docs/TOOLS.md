@@ -52,6 +52,9 @@ them.
 - **Timeline / chronology display.** *Built*, as a pane (`view timeline`):
   a list's items by date, in lanes ([LISTS.md](LISTS.md#the-timeline-display)),
   or an entity's dated links (`--entity`; [GRAPH.md](GRAPH.md#an-entitys-timeline)).
+- **Report gallery.** *Built*, as a pane (`view gallery`) and a tool
+  (`gallery`): kinds of report to pick from, each a recipe with code that
+  builds it from references ([GALLERY.md](GALLERY.md)).
 - **Relationship diagrams.** *Built*, as a pane (`view graph`): entities,
   their links and the documents they rest on, laid out in columns
   ([GRAPH.md](GRAPH.md#diagrams)).

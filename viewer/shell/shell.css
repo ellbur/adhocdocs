@@ -430,6 +430,7 @@ body.adhoc-presentation { max-width: 52em; padding: 4px 0 24px; }
 :root[data-theme="dark"] body.adhoc-pane .adhoc-read { color: var(--ent); }
 :root[data-theme="dark"] body.adhoc-pane .adhoc-list-badge { color: var(--accent); border-color: rgba(122, 162, 255, .4); }
 :root[data-theme="dark"] body.adhoc-pane .adhoc-cluster { border-color: var(--line); }
+:root[data-theme="dark"] body.adhoc-pane :is(th, td) { border-color: var(--line); }
 :root[data-theme="dark"] body.adhoc-pane details.adhoc-cluster-docs { color: var(--muted); }
 :root[data-theme="dark"] body.adhoc-pane details.adhoc-cluster-docs summary { color: var(--accent); }
 :root[data-theme="dark"] body.adhoc-pane figure.adhoc-interp, :root[data-theme="dark"] body.adhoc-pane span.adhoc-interp { background: var(--warn-bg); border-color: var(--warn-line); }
@@ -501,6 +502,8 @@ p.adhoc-interp-label { font-size: 12px; color: var(--warn-ink); background: var(
 button.ask { font: inherit; color: var(--accent); background: none; border: 1px dashed var(--accent); border-radius: 14px;
   padding: 3px 11px; cursor: pointer; text-align: left; }
 button.ask::before { content: "Ask: "; color: var(--muted); }
+button.ask.opens { border-style: solid; }
+button.ask.opens::before { content: none; }
 button.ask:hover, button.ask:focus-visible { background: var(--sel); }
 button.ask.small { font-size: 12px; padding: 1px 9px; margin-top: 6px; }
 .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 12px; align-items: start; }
@@ -951,3 +954,26 @@ a.gn.busy::after, a.gsc.busy::after { content: ""; position: absolute; top: 3px;
 #web-lost .msg { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; max-width: 28em; padding: 16px 20px;
   background: var(--bg); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 24px rgb(0 0 0 / 0.18); }
 #web-lost button { padding: 4px 14px; }
+
+/* the report gallery (docs/GALLERY.md): a card for each recipe, its icon drawn with these classes,
+   so it takes the theme's colors */
+.adhoc-gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 12px; margin: 10px 0 18px; }
+.adhoc-recipe { display: flex; flex-direction: column; align-items: stretch; gap: 4px; padding: 10px 12px 12px; font: inherit; font-size: 13px;
+  line-height: 1.4; text-align: left; color: var(--ink); background: var(--pane); border: 1px solid var(--line); border-radius: 8px; cursor: pointer; }
+.adhoc-recipe:hover { border-color: var(--accent); background: var(--accent-soft); }
+.adhoc-recipe:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.adhoc-recipe[aria-pressed="true"] { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); background: var(--accent-soft); }
+.adhoc-recipe .ar-icon { display: block; background: var(--bg); border-radius: 5px; padding: 8px; margin-bottom: 4px; }
+.adhoc-recipe .ar-icon svg { display: block; width: 100%; max-height: 96px; }
+.adhoc-recipe .ar-title { font-weight: 600; font-size: 14px; }
+.adhoc-recipe .ar-blurb, .adhoc-recipe .ar-own { color: var(--muted); font-size: 12.5px; }
+.adhoc-recipe .ar-why { font-size: 12.5px; border-top: 1px solid var(--line); margin-top: 4px; padding-top: 6px; }
+.ar-icon .n { fill: var(--muted); opacity: .45; }
+.ar-icon .k { fill: var(--ink); opacity: .7; }
+.ar-icon .a { fill: var(--accent); }
+.ar-icon .g { fill: var(--hl-edge); }
+.ar-icon .q { fill: var(--accent); opacity: .3; }
+.ar-icon .w { fill: var(--hl-edge); opacity: .4; }
+.ar-icon .h { fill: var(--hl-cur); }
+.ar-icon .e { fill: var(--pane); stroke: var(--muted); stroke-width: 1.2; }
+.ar-icon .l { stroke: var(--muted); stroke-width: 1.2; opacity: .7; }

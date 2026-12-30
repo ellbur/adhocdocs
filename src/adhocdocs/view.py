@@ -416,6 +416,7 @@ def pane_for(m: Matter, what: str, ref: str, by: str = "user") -> dict:
     map NAME                  an explore map (workspace/explore/NAME.map.jsonl), at its lobby
     about REF                 an entity or person (entity:ID, person:ADDRESS) in a map: see about()
     from REF                  a map that starts from a document: see explore_from()
+    gallery all               the kinds of report the agent can build, to choose from (gallery/)
     branch MAP/ROOM           a new map from a room of another, in a tab of its own (explore.branch)
     """
     if what == "page":
@@ -450,6 +451,9 @@ def pane_for(m: Matter, what: str, ref: str, by: str = "user") -> dict:
         header, rooms = explore.load(m, name)
         return {"kind": "explore", "files": explore.render(header, rooms), "preview": True,
                 "title": header.get("title") or name, "map": name, "room": room}
+    if what == "gallery":
+        from . import gallery
+        return {"kind": "gallery", "files": gallery.pane_html(m), "title": "Report gallery"}
     if what == "tagged":
         return _search_list(m, f"Tagged {ref}", tags=[ref])
     if what == "docs" and ref == "all":

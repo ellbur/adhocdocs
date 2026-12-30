@@ -48,6 +48,7 @@ to try on the sample matter:
 
 **Writing**
 
+- *"I need a report on the missing pallet. What are my options?"* Claude shows the report gallery: click the kind you want ([GALLERY.md](GALLERY.md)).
 - *"Write a chronology of the dispute as a page, quoting the documents for each entry."* Its entries then appear on the date cards.
 - *"Add the turning points of the dispute to the entities as dated events."*
 - *"Show me a timeline of the emails, one lane per thread."* Or: *"…of the chronology entries."*

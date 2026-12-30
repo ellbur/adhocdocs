@@ -164,6 +164,7 @@ live with the code: module docstrings and `--help`.
 - [RECEIVED.md](RECEIVED.md): productions served on us: load files in, Bates and control numbers as names
 - [DATES.md](DATES.md): the date strip and date cards
 - [PAGES.md](PAGES.md): literate pages that quote and cite documents
+- [GALLERY.md](GALLERY.md): the report gallery: kinds of report to pick from, each a recipe built on pages and lists
 - [VIEWER.md](VIEWER.md): the document viewer
 - [CONTAINER.md](CONTAINER.md): the container, sign-in, the audit log, and Anthropic's terms
 - [OPENCODE.md](OPENCODE.md): integrated agent harness option using OpenCode inside the container
