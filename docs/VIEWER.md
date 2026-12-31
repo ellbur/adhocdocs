@@ -119,6 +119,7 @@ desktop at all: no WebKit or GTK, for a server with no display.
 | `timeline` | a list file by date, in lanes, rendered by `view timeline`, linked the same way |
 | `graph` | an SVG diagram, linked the same way: entities and their links (`view graph`, [GRAPH.md](GRAPH.md)), or a fact's trace as a time DAG (`view trace`, [TRACE.md](TRACE.md)), or a dispute's (`view dispute`, [DISPUTES.md](DISPUTES.md)) |
 | `custom` | static HTML from Claude, a file or a bundle; literate pages (`page render`) are shown this way |
+| `gallery` | the kinds of report Claude can build, as cards to pick from (`view gallery`, [GALLERY.md](GALLERY.md)); the one clicked is "this" |
 | `home` | the overview: what the matter holds and what state it's in (below) |
 | `files` | loose files: what the user handed Claude and what Claude handed back, which aren't discovery documents ([below](#loose-files)) |
 
@@ -147,10 +148,11 @@ It is a first look, kept short so a new matter isn't intimidating: each
 card shows at most five rows, and Claude gives the rest on asking. A
 section with nothing in it yet gets no card of its own but one line in a
 **Not started yet** card, saying what it would hold; clicking the line
-copies a request to make of Claude ("Write a chronology of the key events,
+selects a request to make of Claude ("Write a chronology of the key events,
 quoting the documents"). Filled sections offer follow-ups, and the top
-invites questions about the documents in general. Clicking a suggestion copies it
-for pasting into Claude's prompt: the viewer still starts nothing.
+invites questions about the documents in general. Clicking a suggestion
+selects it, and the user asks Claude for "this" ([THIS.md](THIS.md)). The
+viewer starts nothing, and never copies or types a prompt for the user.
 
 **A row opens what it names**, without asking Claude (#111): a document,
 a page, a list or key set, published work, a tag's documents, a kind's
@@ -165,7 +167,8 @@ suggested. The viewer runs `adhoc open-pane WHAT REF` on the host
 Claude's `view page` or `view list` would; a page opens beside the
 overview, a list in a tab of its own with its preview. Only work product
 under `workspace/` or `work/` is opened. What still asks Claude is what
-takes Claude: the suggestions, "Not started yet", and productions.
+takes Claude: the suggestions, "Not started yet", and productions (a click
+makes one "this").
 Documents can't be added by Claude, so an empty matter points to `adhoc
 ingest` instead. The data comes from `/api/overview` (built in
 [`overview.rs`](../viewer/src/overview.rs)) and is read again every few
@@ -360,8 +363,8 @@ downloads: only the user writes outside the matter. `view files` opens
 the pane. `view state` lists both folders' names.
 
 **The Files pane** shows both folders, newest first, with each file's
-size, age, Claude's note, and the path Claude sees ("Copy path" puts it on
-the clipboard for the prompt). It has "Save to Downloads", "Remove" (click
+size, age, Claude's note, and the path Claude sees. Clicking a file
+makes it "this", so its path needn't be copied. It has "Save to Downloads", "Remove" (click
 twice), and "Show folder" (the file manager), and a warning that these
 aren't discovery documents and that Claude can change them. It reads the
 folders again every two seconds while it's showing.

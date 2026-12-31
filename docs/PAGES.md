@@ -208,6 +208,9 @@ through to its source.
   each quotation's locators, rendered text, alterations, status and
   citation. It records an `export` event with both hashes in the workspace
   log.
+- **Pages of tables.** `wide: true` in the front matter gives a page more
+  width, for tables with quotations in their cells. The
+  [report gallery](GALLERY.md) makes several kinds.
 - **The documents a page cites** (`page docs`), in the order the prose
   first quotes, cites or links them, as JSON or a list file (`--list`)
   that names the page. A page and a key set ([LISTS.md](LISTS.md#key-sets))

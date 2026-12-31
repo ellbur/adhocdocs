@@ -2796,6 +2796,76 @@ an elided quotation (in order).""")
         sys.exit(1)
 
 
+# -- gallery ---------------------------------------------------------------------------------
+
+GALLERY_HELP = """\
+Kinds of report to offer the user, each a recipe: instructions, and code that
+builds it from verified references (docs/GALLERY.md).
+
+  view gallery chronology two-sides --about "the Q-3 pallet"
+                               show the user the gallery, the kinds that suit first; they click one
+  gallery ls                   the recipes, a line each
+  gallery show NAME            its instructions: when it fits, what to gather, the plan it takes
+  gallery build NAME plan.json -o pages/x.md
+                               the report from your plan, checked; then run the `show` commands it prints
+  gallery copy NAME [NEW]      a copy in gallery/NEW/ in the workspace, to customize: a different
+                               layout, other columns. Yours is in the gallery from then on
+
+A plan has your words, and passages that say where the documents' words are.
+The build finds them and writes references, so you never type a quotation;
+one it can't place stops it, with the candidates. The result is an ordinary
+page or list: edit it as you would any. A recipe of your own is a directory
+with RECIPE.md (front matter: title, blurb), icon.svg and build.py; copy one
+to start from.
+"""
+
+
+@run
+def gallery(argv=None):
+    from . import gallery as gal
+    p = parser("gallery", GALLERY_HELP)
+    sub = p.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("ls", help="the recipes, the matter's own among them")
+    s = sub.add_parser("show", help="a recipe's instructions (--code: its build.py too)")
+    s.add_argument("name")
+    s.add_argument("--code", action="store_true")
+    s = sub.add_parser("build", help="build a report from a plan")
+    s.add_argument("name")
+    s.add_argument("plan", help="a JSON file, or - for stdin")
+    s.add_argument("-o", "--out", required=True, help="the page to write, e.g. pages/delivery.md (its lists go in "
+                                                      "lists/, named after it)")
+    s.add_argument("--replace", action="store_true", help="write over the report's files from an earlier build")
+    s = sub.add_parser("copy", help="copy a recipe into the workspace, to customize")
+    s.add_argument("name")
+    s.add_argument("new", nargs="?", help="the copy's name (default: the same, in place of the original)")
+    matter_everywhere(sub)
+    a = p.parse_args(argv)
+    m = Matter.find(a.matter)
+    if a.cmd == "ls":
+        found, bad = gal.recipes(m)
+        for r in found.values():
+            out({"recipe": r["name"], "title": r["title"], "what": r["blurb"], "from": r["from"]})
+        for b in bad:
+            out(b)
+    elif a.cmd == "show":
+        r = gal.get(m, a.name)
+        print(f"# {r['title']} ({r['name']}, from {r['from']})\n\n{r['blurb']}\n\n{r['text']}")
+        if r["code"]:
+            print(f"Build it: gallery build {r['name']} plan.json -o pages/NAME.md")
+            if a.code:
+                print("\n```python\n" + (r["dir"] / "build.py").read_text(encoding="utf-8") + "```")
+    elif a.cmd == "copy":
+        out(gal.copy(m, a.name, a.new))
+    else:
+        plan = json.loads(sys.stdin.read() if a.plan == "-" else Path(a.plan).read_text(encoding="utf-8"))
+        try:
+            out(gal.build(m, a.name, plan, Path(a.out), a.replace))
+        except gal.Unclear as e:
+            for x in e.problems:
+                out(x)
+            raise
+
+
 # -- view ------------------------------------------------------------------------------------
 
 VIEW_HELP = """\
@@ -2846,13 +2916,20 @@ once in that file, to edit there without searching (exact: false when it
 had to be widened to whole lines to be unique; found: false when the text
 isn't in the source as drawn, as in a quotation). A quotation gives its
 reference ID and the directive that places it; a list's rows their lines
-in the list file; a map its room (as `view explore state`). The status
-line at the bottom of the viewer names "this" for the user.
+in the list file; a map its room (as `view explore state`). A suggestion
+they clicked gives its words ("ask"): do that, asking first for anything it
+leaves open (a memo on what?). A file gives its path. The status line at
+the bottom of the viewer names "this" for the user.
 
 Exploring: for an overview that isn't one long list, `view explore new`
 starts a map with a few anchors that the user walks room by room; when they
 say "explore this", `view explore state` says where they are and `view
 explore add` adds rooms there (`view explore --help`).
+
+Reports: when the user wants a report and hasn't said what kind, `view
+gallery` shows them the kinds as pictures (name the few that suit, and
+--about what). A click only selects: they then ask you for "this one",
+and `view this` names the recipe and what it is about. `gallery --help` builds it.
 
 Timelines: `view timeline FILE` shows a list file's items by date, in
 lanes (--lanes group, custodian, from, kind). For a chronology, give items
@@ -3052,6 +3129,14 @@ def view(argv=None):
     s.add_argument("--until", metavar="DAY", help="date: the last day of a range")
     s.add_argument("--no-show", action="store_true", help="change the map without showing it (show it after)")
     s.add_argument("--pane", help="show it in this pane (default: the pane showing the map, else a new one)")
+    s = sub.add_parser("gallery", help="show the kinds of report you can build, as pictures to choose from "
+                                       "(gallery --help)")
+    s.add_argument("recipes", nargs="*", help="the ones that suit this report, best first (two to four)")
+    s.add_argument("--about", metavar="TOPIC", help="what the report is about: it goes in the request a click makes")
+    s.add_argument("--why", nargs=2, action="append", default=[], metavar=("RECIPE", "TEXT"),
+                   help="a few words on its card: what it would show here")
+    s.add_argument("--pane", help="replace this gallery pane's content")
+    where(s)
     s = sub.add_parser("facet", help="show the user one issue (a facet: ann --help), dimming what isn't filed under it")
     s.add_argument("facet", nargs="?", help="omit, or --clear, for every issue")
     s.add_argument("--clear", action="store_true")
@@ -3093,7 +3178,7 @@ def view(argv=None):
     s.add_argument("name")
     s.add_argument("command", nargs="+", help="after --: gets {form, selection, pane} as JSON on stdin, prints the new HTML")
     # shown in the conversation itself (#129), in the OpenCode chat
-    for name in ("pane", "list", "timeline", "graph"):
+    for name in ("pane", "list", "timeline", "graph", "gallery"):
         sub.choices[name].add_argument(
             "--inline", action="store_true",
             help="show it in the chat, in place of a reply in words, not in a pane (OpenCode's chat; "
@@ -3210,6 +3295,10 @@ def view(argv=None):
         files, sequence, summary = graphmod.diagram_html(m, g, title, layout)
         c = {"cmd": "pane", "kind": "graph", "files": files, "sequence": sequence, "title": title, "update": a.pane,
              "link": a.preview, "preview_new": not a.preview and not a.pane}
+    elif a.cmd == "gallery":
+        from . import gallery as gal
+        c = {"cmd": "pane", "kind": "gallery", "files": gal.pane_html(m, a.recipes, a.about, dict(a.why)),
+             "title": "Report gallery", "update": a.pane}
     elif a.cmd == "facet":
         c["facet"] = None if a.clear else a.facet
     elif a.cmd in ("close",):
@@ -3241,7 +3330,7 @@ def view(argv=None):
         c["limit"] = a.limit
     elif a.cmd in ("clear-highlights", "clear-marks"):
         c["pane"] = a.pane
-    if a.cmd in ("open", "sequence", "pane", "list", "timeline", "graph", "meta"):
+    if a.cmd in ("open", "sequence", "pane", "list", "timeline", "graph", "meta", "gallery"):
         c.update(window=a.window, new_window=a.new_window)
     inline = getattr(a, "inline", False) and c.get("cmd") == "pane"
     if inline and os.environ.get("ADHOC_AGENT") == "opencode":
@@ -4217,7 +4306,7 @@ def work(argv=None):
 
 def main():
     """``python -m adhocdocs.cli <command> …``"""
-    cmds = {"adhoc": adhoc, "idx": idx, "search": search, "layers": layers, "text": text, "list": list_, "ann": ann, "page": page, "view": view, "analyze": analyze, "produce": produce, "work": work, "raw": raw, "interp": interp, "graph": graph, "meta": meta}
+    cmds = {"adhoc": adhoc, "idx": idx, "search": search, "layers": layers, "text": text, "list": list_, "ann": ann, "page": page, "view": view, "analyze": analyze, "produce": produce, "work": work, "raw": raw, "interp": interp, "graph": graph, "meta": meta, "gallery": gallery}
     if len(sys.argv) < 2 or sys.argv[1] not in cmds:
         print(f"usage: python -m adhocdocs.cli {{{','.join(cmds)}}} …", file=sys.stderr)
         sys.exit(2)

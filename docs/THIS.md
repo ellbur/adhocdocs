@@ -31,7 +31,9 @@ every pane, not a command per kind of pane, and it has two properties:
 | document | `selection`, `marks`, or a `quotation` clicked in a page | the `document`, the pane it was `opened from` or `quoted in` |
 | list | `rows` or the `row` at the cursor | the list (`source`, length) |
 | map | the `cell` ("…") or `date` selected, else the `room` | the room, its `exits`, the map (path walked) |
-| overview | `overview` | |
+| gallery | the `recipe` clicked, and what the report is `about` | the gallery's pane, or what was "this" before if it's shown in the chat |
+| overview | the `suggestion` clicked (its words are `ask`), the `production` or `exhibits` clicked, else `overview` | the overview |
+| files | the `file` clicked (its `path`) | the files pane |
 
 The **window** is always the last layer: the other panes, with what each
 shows.
@@ -57,7 +59,10 @@ then the quotation.
 When something is selected, the line at the bottom of the window names it:
 *This: "a receipt signed by the buyer's" · ask Claude about "this"*. That
 makes asking Claude about it the obvious next step, without copying and
-pasting.
+pasting. The viewer has no button that copies a prompt or types one: what
+is clicked is "this", and the user asks for it in their own words. That
+goes for suggestions outside the overview too (a date's card, the issue
+menu). One stays "this" until the user turns to a pane.
 
 ## Not yet
 

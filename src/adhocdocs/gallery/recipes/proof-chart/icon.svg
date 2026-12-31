@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 72">
+<rect x="8" y="10" width="24" height="5" rx="1.5" class="k"/>
+<circle cx="43" cy="15" r="5" class="a"/>
+<rect x="55" y="10" width="28.0" height="10" rx="1.5" class="q"/>
+<line x1="8" y1="25" x2="112" y2="25" class="l"/>
+<rect x="8" y="29" width="24" height="5" rx="1.5" class="k"/>
+<circle cx="43" cy="34" r="5" class="g"/>
+<rect x="55" y="29" width="21.0" height="10" rx="1.5" class="q"/>
+<rect x="89" y="29" width="24" height="10" rx="1.5" class="w"/>
+<line x1="8" y1="44" x2="112" y2="44" class="l"/>
+<rect x="8" y="48" width="24" height="5" rx="1.5" class="k"/>
+<circle cx="43" cy="53" r="5" class="e"/>
+<line x1="8" y1="63" x2="112" y2="63" class="l"/>
+</svg>

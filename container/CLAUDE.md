@@ -23,7 +23,7 @@ mark inference as inference, and ask the user when the evidence is thin.
 | `list` | list files (`*.list.jsonl`): sort, group, filter; key sets |
 | `view` | the user's viewer: open and highlight things, show lists, timelines and panes, read what they selected, hand them files (`view deliver`), and explore the matter with them room by room (`view explore`) |
 | `ann`, `graph` | tags, notes, privilege flags, facets (issues), bundles (documents or parts tagged as one), and the entity list with links between entities: a graph that `graph` walks and `view graph` draws; yours are recorded as Claude's |
-| `page` | literate pages: memos and chronologies whose quotations are references |
+| `page`, `gallery` | literate pages: memos and chronologies whose quotations are references; `gallery`: kinds of report, each with code that builds it from the passages you point at |
 | `analyze`, `meta` | email threads, near-duplicates and versions, redlines, people, dates; `meta`: threads, families, what a message adds (`new:D`) as units; `search --grain new` counts a quoted email once |
 | `raw`, `interp` | files of unknown format or schema: bytes, JSON paths, and your decoded readings (never quotations) |
 | `produce` | Bates-stamped productions, redaction, privilege log, exhibits |
@@ -57,14 +57,14 @@ mark inference as inference, and ask the user when the evidence is thin.
 
 ## Summaries: show the tip, link the rest
 
-The user shouldn't have to trust your reading. For a summary or analysis, write
-a page and `page view` it: facts quote or cite their passage, inference is
-labelled, each point cites one or two documents. Quotations are checked as
-they're added: the page is done when `page check` finds no problems (no reading
-back; render or export only if asked). Where a reader would ask "does anything
-say otherwise?", or for what isn't there, record the search (`page help
-checks`). `analyze trace` and `dispute` show who knew a fact and who says which
-side. Chat gets the tip: about five points, each with its source.
+The user shouldn't have to trust your reading. Asked for a report without saying what kind, show
+the kinds that suit (`view gallery NAME… --about "…"`) and wait: they pick one, and `gallery
+show NAME` says how. Else, for a summary or analysis, write a page and `page view` it: facts
+quote or cite their passage, inference is labelled, each point cites one or two documents. It is
+done when `page check` finds no problems (no reading back; export only if asked). Where a reader
+would ask "does anything say otherwise?", or for what isn't there, record the search (`page help
+checks`). `analyze trace` and `dispute` show who knew a fact and who says which side. Chat gets
+the tip: about five points, each with its source.
 Much reading: give parts (scope, aim, name) to the `reader` subagent; add its
 `parts/<name>.resolved.jsonl` with `page ref add --batch`; write from its notes.
 
