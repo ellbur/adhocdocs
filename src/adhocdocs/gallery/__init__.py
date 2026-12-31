@@ -126,9 +126,9 @@ def card_html(r: dict, about: str | None, why: str | None = None) -> str:
         icon = _read(r["dir"], "icon.svg")
     except (OSError, GalleryError, UnicodeDecodeError):
         icon = ""
-    ask = f"Make the “{r['title']}” report from the gallery ({r['name']})" + (f", about {about}" if about else "")
     e = html.escape
-    return (f'<button type="button" class="adhoc-recipe" data-recipe="{e(r["name"])}" data-title="{e(r["title"])}" data-ask="{e(ask)}">'
+    return (f'<button type="button" class="adhoc-recipe" data-recipe="{e(r["name"])}" data-title="{e(r["title"])}"'
+            + (f' data-about="{e(about)}"' if about else "") + ">"
             f'<span class="ar-icon">{icon}</span><span class="ar-title">{e(r["title"])}</span>'
             f'<span class="ar-blurb">{e(r["blurb"])}</span>'
             + (f'<span class="ar-why">{e(why)}</span>' if why else "")
@@ -144,7 +144,7 @@ def pane_html(m: Matter, picks=(), about: str | None = None, whys: dict | None =
     grid = lambda names: '<div class="adhoc-gallery">' + "".join(
         card_html(found[n], about, (whys or {}).get(n)) for n in names) + "</div>"
     out = [f"<h2>What kind of report{' about ' + html.escape(about) if about else ''}?</h2>",
-           '<p class="adhoc-query">Click one, then send it to your agent, with anything you want done differently. '
+           '<p class="adhoc-query">Click one, then ask your agent for “this one”, with anything you want done differently. '
            "Every quotation in it will be the documents’ own words.</p>"]
     rest = [n for n in found if n not in picks]
     if picks:

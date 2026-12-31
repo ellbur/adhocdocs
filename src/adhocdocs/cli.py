@@ -2926,8 +2926,8 @@ explore add` adds rooms there (`view explore --help`).
 
 Reports: when the user wants a report and hasn't said what kind, `view
 gallery` shows them the kinds as pictures (name the few that suit, and
---about what). They click one and send it to you, or say "this one":
-`view this` names the recipe. `gallery --help` builds it.
+--about what). A click only selects: they then ask you for "this one",
+and `view this` names the recipe and what it is about. `gallery --help` builds it.
 
 Timelines: `view timeline FILE` shows a list file's items by date, in
 lanes (--lanes group, custodian, from, kind). For a chronology, give items

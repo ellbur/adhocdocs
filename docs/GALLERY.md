@@ -15,14 +15,16 @@ build as pictures to pick from. The user points, and Claude does the work.
 1. The user asks for a report on the missing pallet.
 2. Claude shows the gallery, with the kinds that suit first: `view gallery
    two-sides proof-chart --about "the Q-3 pallet"`.
-3. The user clicks a card. That puts a request in OpenCode's chat draft, or on
-   the clipboard for Claude Code's prompt. The card stays chosen, so "this
-   one" works too (`view this` names it).
+3. The user clicks a card and says "this one", with anything they want done
+   differently. The click only selects: nothing is copied or typed for them.
+   `view this` gives Claude the card's recipe and what the report is about
+   ([THIS.md](THIS.md)), and the line at the bottom of the viewer names it.
 4. Claude reads the recipe (`gallery show`), finds the passages, and builds
    the report (`gallery build`).
 
-The user can also open the gallery without asking, from the overview. A click
-never sends anything, for the reasons in [OPENCODE.md](OPENCODE.md).
+The user can also open the gallery without asking, from the overview. In a
+gallery shown in OpenCode's chat, a card clicked is "this" until the user
+turns to a pane.
 
 ## Recipes
 

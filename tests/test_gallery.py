@@ -171,6 +171,8 @@ def test_view_gallery(m, monkeypatch, capsys):
     assert sent[0]["kind"] == "gallery"
     order = re.findall(r'data-recipe="([^"]+)"', page)
     assert order[:3] == ["who-knew", "two-sides", "chronology"] and len(order) == len(set(order)) == len(gallery.recipes(m)[0])
+    # a card is only selected: it carries what "this one" is, and no prompt to copy or send
+    assert page.count('data-about="the &quot;Q-3&quot; pallet"') == len(order) and "data-ask" not in page
     assert "about the &quot;Q-3&quot; pallet" in page and "Kettering was told late" in page
     with pytest.raises(SystemExit):
         run("nonesuch")

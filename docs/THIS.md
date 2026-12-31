@@ -31,6 +31,7 @@ every pane, not a command per kind of pane, and it has two properties:
 | document | `selection`, `marks`, or a `quotation` clicked in a page | the `document`, the pane it was `opened from` or `quoted in` |
 | list | `rows` or the `row` at the cursor | the list (`source`, length) |
 | map | the `cell` ("…") or `date` selected, else the `room` | the room, its `exits`, the map (path walked) |
+| gallery | the `recipe` clicked, and what the report is `about` | the gallery's pane, or what was "this" before if it's shown in the chat |
 | overview | `overview` | |
 
 The **window** is always the last layer: the other panes, with what each

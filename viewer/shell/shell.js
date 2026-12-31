@@ -275,7 +275,9 @@ const paneName = (p) => (p.title?.() || $(".pane-title", p.head)?.textContent ||
 function thisOf() {
   const p = focusedPane();
   const layers = p ? (p.thisLayers?.() || [{ what: p.kind, pane: p.id, title: paneName(p) }]) : [];
-  const all = [...layers, windowLayer(p)];
+  // a kind of report clicked in a gallery shown in the chat, which is no pane
+  const picked = adhoc.chatRecipe ? [{ what: "recipe", ...adhoc.chatRecipe.recipe, in: "chat" }] : [];
+  const all = [...picked, ...layers, windowLayer(p)];
   return { pane: p?.id ?? null, this: all[0], around: all.slice(1) };
 }
 function windowLayer(p) {
@@ -303,7 +305,7 @@ function renderStatus() {
   const label = t && thisLabel(t);
   // a passage selected in a document: an agent can check it against the rest of the matter
   const p = focusedPane(), check = t?.what === "selection" && t.text && p?.kind === "document" && p.selection?.select?.char;
-  bar.replaceChildren(...(label ? [el("span", {}, "This: "), el("b", {}, label), el("span", { class: "hint" }, " · ask your agent about “this”"),
+  bar.replaceChildren(...(label ? [el("span", {}, "This: "), el("b", {}, label), el("span", { class: "hint" }, t.what === "recipe" ? " · ask your agent for “this one”" : " · ask your agent about “this”"),
     ...(check ? [el("span", { class: "hint" }, " · or "), el("a", { class: "status-act", title: "An agent searches the matter for what contradicts it, confirms it, or adds to it (a minute or so)",
       onmousedown: (ev) => ev.preventDefault(), onclick: () => startCheck(p, t.text) }, "does anything say otherwise?")] : [])] : []));
 }
@@ -622,6 +624,7 @@ function reveal(id, render = true) {
 }
 function focus(id) {
   if (!pane(id) || !reveal(id, false)) return;
+  dropChatRecipe();
   statusSoon();
   adhoc.focused = id;
   adhoc.focusStack = [...adhoc.focusStack.filter((x) => x !== id), id];
@@ -2552,6 +2555,15 @@ function orientFor(cell, side) {
 const markRecipe = (d, card) => {
   for (const x of d.querySelectorAll("[data-recipe]")) x.setAttribute("aria-pressed", String(x === card));
 };
+const recipeOf = (card) => ({ recipe: card.dataset.recipe, title: card.dataset.title, ...(card.dataset.about ? { about: card.dataset.about } : {}) });
+// One clicked in the chat is "this" until the user turns to a pane.
+function dropChatRecipe() {
+  const c = adhoc.chatRecipe;
+  if (!c) return;
+  adhoc.chatRecipe = null;
+  if (c.doc.defaultView) markRecipe(c.doc, null);
+  statusSoon();
+}
 
 class WebPane {
   constructor(id, kind, content, title) {
@@ -3331,10 +3343,12 @@ class WebPane {
       const ask = ev.target.closest("[data-ask]");
       if (ask) {
         ev.preventDefault();
-        if (ask.dataset.recipe) this.pickRecipe(ask);
         askClaude(ask.dataset.ask);
         return;
       }
+      // the gallery: a click only selects, and the user asks for "this one"
+      const card = ev.target.closest("[data-recipe]");
+      if (card) { ev.preventDefault(); this.pickRecipe(card); return; }
       // a worker: start or stop one (the status line's buttons), or go to where one is at work
       const act = this.rooms && ev.target.closest("[data-work-act]");
       if (act) {
@@ -3454,7 +3468,7 @@ class WebPane {
     if (seq && !this.sequence) this.sequence = [...seq.querySelectorAll("[data-locator]")].map((x) => x.dataset.locator);
     // shown again (other suggestions, a moved pane): the card chosen stays so, if it's still there
     const chosen = this.recipe && d.querySelector(`[data-recipe="${CSS.escape(this.recipe.recipe)}"]`);
-    if (chosen) markRecipe(d, chosen); else this.recipe = null;
+    if (chosen) { markRecipe(d, chosen); this.recipe = recipeOf(chosen); } else this.recipe = null;
     this.wireRooms(d);
     fillAttributes(d);
     this.markVisited();
@@ -3469,7 +3483,7 @@ class WebPane {
   // a card in the gallery: the one chosen, and "this" until another is
   pickRecipe(card) {
     markRecipe(this.doc(), card);
-    this.recipe = { recipe: card.dataset.recipe, title: card.dataset.title, ask: card.dataset.ask };
+    this.recipe = recipeOf(card);
     changed(); statusSoon();
   }
   select(item, extend = false, toggle = false) {
@@ -4131,8 +4145,13 @@ adhoc.inlineElement = (spec) => {
       if (a?.getAttribute("href").startsWith("loc:")) { ev.preventDefault(); return openFromChat(a.getAttribute("href").slice(4)); }
       const orient = ev.target.closest("[data-tl-orient]");
       if (orient) { prefSet("adhoc.timelineOrient", orient.dataset.tlOrient); timelineOrient(d); return setTimeout(fit, 50); }
-      const card = ev.target.closest("[data-recipe]");         // the gallery: into the draft, to send
-      if (card) { markRecipe(d, card); return askClaude(card.dataset.ask); }
+      const card = ev.target.closest("[data-recipe]");         // the gallery: selected, as in a pane
+      if (card) {
+        dropChatRecipe();                                      // one in an earlier reply
+        markRecipe(d, card);
+        adhoc.chatRecipe = { doc: d, recipe: recipeOf(card) };
+        return statusSoon();
+      }
       if (a && /^[a-z]+:/i.test(a.getAttribute("href"))) { ev.preventDefault(); return; }
       const item = ev.target.closest("[data-locator]");
       if (item && !ev.target.closest("input,select,textarea,button,label")) {
