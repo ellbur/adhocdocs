@@ -55,6 +55,8 @@ class Page:
         self._meta = {}
         self._styles = {}
         self._shown = {}
+        self.sheets = None      # for a PDF: a worksheet's marked pages, put at the end
+        self.worksheets = {}    # what each shows, while rendering
         self.images = {}        # name -> PNG, for pictures of pages in the last render
 
     def resolved(self, rid) -> Resolved:
@@ -156,6 +158,8 @@ class Page:
             if r.listing["point"]:
                 what += f", point “{html.escape(r.listing['point'])}”"
             return f'{html.escape(signal) + " " if signal else ""}<i>{what}</i> ({n} document{"s" * (n != 1)})'
+        if r.kind == "worksheet":
+            return f'{html.escape(signal) + " " if signal else ""}<i>{html.escape(r.worksheet.title)}</i> (worksheet)'
         if r.kind == "search":
             n = len(r.search["docs"])
             return (f'{html.escape(signal) + " " if signal else ""}search [{html.escape(r.search["header"]["query"])}] '
@@ -436,6 +440,28 @@ def broken_html(rid: str, error: str | None) -> str:
         (f" ({html.escape(error)})" if error else "") + "]</span>"
 
 
+BLOCKS = ("block", "interp-block", "cluster", "cluster-end", "worksheet")
+
+
+def worksheet_view(page: Page, r: Resolved, images: str):
+    """A worksheet's pictures and citations, kept while the page is rendered."""
+    from .worksheetview import Viewed
+    if (r.id, images) not in page.worksheets:
+        page.worksheets[r.id, images] = Viewed(page, r.id, r.worksheet, images)
+    return page.worksheets[r.id, images]
+
+
+def worksheet_html(page: Page, d, r: Resolved, images: str) -> str:
+    from . import worksheetview
+    want, err = literate.shown_as(page.m, d, r)
+    if err:
+        return broken_html(d.id, err)
+    v = worksheet_view(page, r, images)
+    if d.kind == "calc":
+        return worksheetview.value_html(v, d.opts["of"])
+    return worksheetview.pages_html(v) if want == "pages" else worksheetview.ledger_html(v)
+
+
 def prepare(page: Page) -> tuple[str, dict]:
     """The prose with each directive replaced by a placeholder token, and
     token -> (kind, directive, resolution)."""
@@ -459,7 +485,7 @@ def prepare(page: Page) -> tuple[str, dict]:
             out.append(f"](ADHOCLINK{i}X)")
             continue
         fills[token] = ("node", d, r)
-        out.append(f"\n\n{token}\n\n" if d.kind in ("block", "interp-block", "cluster", "cluster-end") else token)
+        out.append(f"\n\n{token}\n\n" if d.kind in BLOCKS else token)
     out.append(prose[pos:])
     return "".join(out), fills
 
@@ -488,7 +514,7 @@ def render(page: Page, standalone=True, images="data", review=True) -> tuple[str
     viewer can show, files named in ``page.images`` (``"files"``).
     ``review``: with the markers for checking quotations against their
     pages (an export leaves them out)."""
-    page.images, page.review = {}, review
+    page.images, page.review, page.worksheets = {}, review, {}
     source, fills = prepare(page)
     footnotes = []
     body = markdown().render(source)
@@ -498,6 +524,7 @@ def render(page: Page, standalone=True, images="data", review=True) -> tuple[str
         if kind == "link":
             href = ("#broken" if r.status == "broken" else f"#adhoc-check-{r.id}" if r.kind == "search" else
                     f"#adhoc-list-{r.id}" if r.kind == "list" else
+                    f"#ws-{r.id}-calc-{r.worksheet.calcs[0].name}" if r.kind == "worksheet" and r.worksheet.calcs else
                     f"loc:{_loc(r) if not r.quoted else _loc(r, r.parts[0].start, r.parts[-1].end)}")
             title = f' title="{html.escape(re.sub("<[^>]+>", "", page.cite(r)))}: opens its first document"' if r.kind == "meta" else ""
             body = body.replace(f'href="ADHOCLINK{i}X"', f'href="{html.escape(href)}"{title}')
@@ -509,6 +536,8 @@ def render(page: Page, standalone=True, images="data", review=True) -> tuple[str
             frag = broken_html(d.id, r.error)
         elif d.kind in ("interp", "interp-block"):
             frag = interp_html(page, d, r, images)
+        elif d.kind in ("worksheet", "calc"):
+            frag = worksheet_html(page, d, r, images)
         elif d.kind in ("checked", "listed"):
             err = literate.shown_as(page.m, d, r)[1]
             if err:
@@ -555,7 +584,7 @@ def render(page: Page, standalone=True, images="data", review=True) -> tuple[str
                     elif cite_mode != "none":
                         cite_el = f'<cite data-ref="{d.id}">{citation}</cite>'
                         frag = frag + f'<p class="adhoc-cite">{cite_el}</p>' if d.kind == "block" else f"{frag} ({cite_el})"
-        if d.kind in ("block", "interp-block", "cluster", "cluster-end"):
+        if d.kind in BLOCKS:
             body = body.replace(f"<p>{token}</p>", frag)
         body = body.replace(token, frag)
     # clusters one after another sit side by side
@@ -571,6 +600,9 @@ def render(page: Page, standalone=True, images="data", review=True) -> tuple[str
     results = page.check()
     if standalone:
         from .interp import STYLE
+        if page.worksheets:
+            from .worksheetview import STYLE as WORKSHEET_STYLE
+            STYLE += WORKSHEET_STYLE
         body = STANDALONE.format(width="72em" if page.meta.get("wide") else "42em",
                                  title=html.escape(str(title or page.path.stem)), body=body, interp_style=STYLE)
     return body, results
@@ -706,6 +738,12 @@ def checks(page: Page) -> list[dict]:
     return rows
 
 
+def worksheets(page: Page) -> list[dict]:
+    """Each worksheet the page shows: every number's place and value, every formula and result."""
+    ids = dict.fromkeys(d.id for d in literate.directives(page.prose) if d.kind in ("worksheet", "calc"))
+    return [{"id": i, "file": page.refs[i]["worksheet"], **r.worksheet.record()} for i in ids if (r := page.resolved(i)).kind == "worksheet"]
+
+
 def export(page: Page, fmt: str, out: Path, allow_reanchored=False) -> dict:
     """Write the page with quotations as literal text, plus a provenance
     record. Refuses while any reference is broken, and, unless allowed,
@@ -724,6 +762,7 @@ def export(page: Page, fmt: str, out: Path, allow_reanchored=False) -> dict:
         out.write_text(html_doc, encoding="utf-8", newline="\n")
     elif fmt == "pdf":
         import pymupdf
+        page.sheets = []
         html_doc, _ = render(page, standalone=True, images="files", review=False)
         archive = pymupdf.Archive()
         for name, png in page.images.items():
@@ -737,6 +776,13 @@ def export(page: Page, fmt: str, out: Path, allow_reanchored=False) -> dict:
             story.draw(dev)
             writer.end_page()
         writer.close()
+        if page.sheets:
+            d = pymupdf.open("pdf", out.read_bytes())
+            for s in page.sheets:
+                pg = d.new_page(width=s.width, height=s.height)
+                pg.insert_image(pg.rect, stream=s.png)
+            out.write_bytes(d.tobytes(garbage=3, deflate=True))
+        page.sheets = None
     elif fmt == "docx":
         from .pagedocx import write_docx
         write_docx(page, out)
@@ -745,7 +791,8 @@ def export(page: Page, fmt: str, out: Path, allow_reanchored=False) -> dict:
     prov_path = out.with_name(out.name + ".provenance.json")
     prov = {"page": str(page.path), "page_hash": sha256(page.source.encode()), "output": str(out),
             "output_hash": sha256(out.read_bytes()), "format": fmt, "quotations": provenance(page),
-            "interpretations": interpretations(page), "checks": checks(page)}
+            "interpretations": interpretations(page), "checks": checks(page),
+            **({"worksheets": ws} if (ws := worksheets(page)) else {})}
     prov_path.write_text(json.dumps(prov, indent=2, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
     ev = page.m.logs["workspace"].append(op="export", page=str(page.path), output=str(out), output_hash=prov["output_hash"],
                                          provenance=str(prov_path), provenance_hash=sha256(prov_path.read_bytes()))
@@ -1275,6 +1322,26 @@ def add_list_ref(m: Matter, path: Path, rid: str, list_file: str, point=None, re
     return {"id": rid, "list": rel, "point": point, "documents": len(r.listing["docs"])}
 
 
+def add_worksheet_ref(m: Matter, path: Path, rid: str, file: str, replace=False) -> dict:
+    """A reference to a worksheet file (worksheet.py)."""
+    if not literate.ID.match(rid):
+        raise PageError(f"bad id {rid!r}: use lowercase letters, digits and hyphens")
+    source = Path(path).read_text(encoding="utf-8")
+    _, refs, _, _ = literate.split(source)
+    if any(r["id"] == rid for r in refs) and not replace:
+        raise PageError(f"reference {rid} exists; pass --replace")
+    p = Path(file)
+    if p.exists():
+        p = p.resolve()
+        file = str(p.relative_to(m.workspace.resolve())) if p.is_relative_to(m.workspace.resolve()) else str(p)
+    ref = {"id": rid, "worksheet": file}
+    r = literate.resolve(m, ref)
+    if r.status == "broken":
+        raise PageError(r.error)
+    Path(path).write_text(literate.replace_refs(source, [x for x in refs if x["id"] != rid] + [ref]), encoding="utf-8", newline="\n")
+    return ref
+
+
 def propose(m, query: str) -> list[dict]:
     """Passages that go against the claim a query describes, as the dispute
     tools read them (dispute.py, one side): sentences that make the claim
@@ -1492,6 +1559,9 @@ def cited_docs(page: Page) -> list[tuple[str, list[str]]]:
         elif ref and ref.get("meta"):              # a metadocument: each of its documents
             r = page.resolved(d.id)
             docs = r.meta["docs"] if r.meta else []
+        elif ref and ref.get("worksheet"):         # a worksheet: each document it takes a number from
+            r = page.resolved(d.id)
+            docs = list(dict.fromkeys(x.doc for x in r.worksheet.rows)) if r.worksheet else []
         elif ref and ref.get("doc"):
             docs = [locators.parse({"doc": ref["doc"]}, page.m.objects)["doc"]]
         else:

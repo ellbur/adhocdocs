@@ -55,6 +55,9 @@ them.
 - **Report gallery.** *Built*, as a pane (`view gallery`) and a tool
   (`gallery`): kinds of report to pick from, each a recipe with code that
   builds it from references ([GALLERY.md](GALLERY.md)).
+- **Worksheets.** *Built*, as a tool (`worksheet`) and shown in pages: math on
+  numbers in documents, each boxed on its page with what was done with it
+  in the margin ([WORKSHEETS.md](WORKSHEETS.md)).
 - **Relationship diagrams.** *Built*, as a pane (`view graph`): entities,
   their links and the documents they rest on, laid out in columns
   ([GRAPH.md](GRAPH.md#diagrams)).

@@ -17,6 +17,13 @@ naming entries in a fenced ``refs`` block at the end of the text:
 ``:listed{#id}``       a list reference: a list file, or one point of a
                        key set, as one line that opens to its documents
                        and their whys (``page ref list``)
+``::worksheet{#id}``   (own line) arithmetic on numbers in documents: each
+                       result, how it was worked out, every number with
+                       a picture of its line (worksheet.py). With
+                       ``as=pages``, the documents' pages with a box
+                       around each number and, beside it, what it was
+                       read as and what was done with it
+``:calc{#id of=NAME}`` one of a worksheet's results, in a sentence
 ``:::cluster{#id}``    (own line, closed by a ``:::`` line) a group of
                        documents for an overview: a card with a title
                        (``title="…"``, else the point's or list's), the
@@ -72,7 +79,7 @@ from dataclasses import dataclass, field
 from . import locators
 
 REFS_BLOCK = re.compile(r"^```refs[ \t]*\n(.*?)^```[ \t]*\n?", re.S | re.M)
-DIRECTIVE = re.compile(r"(?P<colons>:{1,2})(?P<name>q|cite|interp|checked|listed)\{#(?P<id>[a-z0-9-]+)(?P<opts>[^}]*)\}")
+DIRECTIVE = re.compile(r"(?P<colons>:{1,2})(?P<name>q|cite|interp|checked|listed|worksheet|calc)\{#(?P<id>[a-z0-9-]+)(?P<opts>[^}]*)\}")
 REF_LINK = re.compile(r"\]\(ref:(?P<id>[a-z0-9-]+)\)")
 OPTION = re.compile(r'([a-z]+)=(?:"([^"]*)"|(\S+))')
 QUOTED = re.compile(r"“[^”]*”|\"[^\"\n]*\"")
@@ -104,7 +111,7 @@ def directives(prose: str) -> list[Directive]:
             block = False
         opts = {k: a if a else b for k, a, b in OPTION.findall(m.group("opts"))}
         name = m.group("name")
-        kind = {"cite": "cite", "checked": "checked", "listed": "listed", "interp": "interp-block" if block else "interp"}.get(name) or (
+        kind = {"cite": "cite", "checked": "checked", "listed": "listed", "calc": "calc", "worksheet": "worksheet", "interp": "interp-block" if block else "interp"}.get(name) or (
             "block" if block else "q")
         out.append(Directive(kind, m.group("id"), opts, m.start(), m.end()))
     for m in REF_LINK.finditer(prose):
@@ -206,6 +213,7 @@ class Resolved:
     meta: dict | None = None        # a metadocument reference: what it names (metadocs.describe) and its docs
     search: dict | None = None      # a search reference: the search's header and its documents, run now
     listing: dict | None = None     # a list reference: the list file's header and items (a point's, if it names one)
+    worksheet: object = None        # a worksheet reference: the Worksheet, worked out now
     unjudged: int = 0               # a search reference: passages proposed as against the claim that no one judged
 
     @property
@@ -220,6 +228,8 @@ class Resolved:
             return "search"
         if self.listing is not None:
             return "list"
+        if self.worksheet is not None:
+            return "worksheet"
         if self.interp is not None:
             return "interp"
         if self.data is not None:
@@ -236,6 +246,8 @@ class Resolved:
             r["low_confidence"] = True
         if self.unjudged:
             r["unjudged"] = self.unjudged
+        if self.worksheet is not None and self.worksheet.issues:
+            r["issues"] = self.worksheet.issues
         return r
 
 
@@ -430,9 +442,28 @@ def _resolve_list(m, ref: dict) -> Resolved:
                     listing={"header": header, "items": items, "docs": docs, "point": point})
 
 
+def _resolve_worksheet(m, ref: dict) -> Resolved:
+    """A worksheet reference: its numbers are read, and the math done, now."""
+    from . import worksheet
+    rid = ref.get("id", "?")
+    try:
+        ws = worksheet.Worksheet(m, worksheet.load(list_path(m, {"list": ref["worksheet"]})))
+    except (worksheet.WorksheetError, locators.LocatorError, KeyError, TypeError, ValueError) as e:
+        return Resolved(rid, "broken", error=f"worksheet {ref['worksheet']}: {e}")
+    if ws.errors:
+        return Resolved(rid, "broken", error=f"worksheet {ref['worksheet']}: " + "; ".join(ws.errors))
+    res = Resolved(rid, "exact", doc=ws.rows[0].doc if ws.rows else None, worksheet=ws)
+    if ws.moved:
+        res.status = "re-anchored"
+        res.error = f"{', '.join(ws.moved)}: found again in a new text or copy; look, then worksheet build it again"
+    return res
+
+
 def resolve(m, ref: dict) -> Resolved:
     rid = ref.get("id", "?")
     sel = ref.get("select") or {}
+    if "worksheet" in ref:
+        return _resolve_worksheet(m, ref)
     if "list" in ref:
         return _resolve_list(m, ref)
     if "search" in ref:
@@ -632,7 +663,7 @@ def check(m, text: str) -> list[dict]:
         res = r.result()
         if r.status != "broken":
             # every use of the reference must be one it can be shown as
-            err = next((e for d in used.get(ref["id"], []) if d.kind in ("q", "block", "interp", "interp-block", "checked", "listed", "cluster")
+            err = next((e for d in used.get(ref["id"], []) if d.kind in ("q", "block", "interp", "interp-block", "checked", "listed", "cluster", "worksheet", "calc")
                         for e in [shown_as(m, d, r)[1]] if e), None)
             if err:
                 res.update(status="broken", error=err)
@@ -666,6 +697,15 @@ def shown_as(m, d: Directive, r: Resolved) -> tuple[str, str | None]:
         return "", None if r.kind == "list" else "not a list: :listed shows a list reference (page ref list)"
     if d.kind in ("cluster", "cluster-end"):
         return "", None if r.kind == "list" else "not a list: :::cluster groups a list reference's documents (page ref list)"
+    if d.kind in ("worksheet", "calc"):
+        if r.kind != "worksheet":
+            return "", "not a worksheet (page ref worksheet)"
+        want = d.opts.get("as") or ""
+        if d.kind == "calc" and d.opts.get("of") not in [c.name for c in r.worksheet.calcs]:
+            return want, f"of={d.opts.get('of')}: it has " + ", ".join(c.name for c in r.worksheet.calcs)
+        return want, None if want in ("", "pages") else f"as={want}: a worksheet is shown as it is, or as=pages"
+    if r.kind == "worksheet":
+        return "", "a worksheet: show it with ::worksheet, or a result with :calc{#id of=name}"
     if r.kind == "list":
         return "", "a list: show its documents with :listed, or cite it"
     if r.kind == "search":
@@ -723,6 +763,8 @@ def problems(results: list[dict]) -> list[dict]:
         elif r.get("low_confidence"):
             out.append({**r, "check": "low-confidence OCR: compare the quotation with the page image "
                                       "(its [check page N] marker opens it)"})
+        elif r.get("issues"):
+            out.append({**r, "check": "the reader is shown these; fix them, or tell the user why they stand"})
         elif r.get("unjudged"):
             out.append({**r, "check": f"{r['unjudged']} passage(s) proposed as against the claim, not judged: "
                                       "read each, then page ref judge FILE ID LOC against|not --why \"…\""})
@@ -735,4 +777,5 @@ def summary(results: list[dict]) -> dict:
     ocr = [r for r in results if not ("lint" in r or r.get("status") != "exact") and r.get("low_confidence")]
     open_ = [r for r in results if r.get("unjudged")]
     return {"problems": len(wrong), **({"check_ocr": [r["id"] for r in ocr]} if ocr else {}),
-            **({"unjudged": {r["id"]: r["unjudged"] for r in open_}} if open_ else {})}
+            **({"unjudged": {r["id"]: r["unjudged"] for r in open_}} if open_ else {}),
+            **({"issues": {r["id"]: r["issues"] for r in results if r.get("issues")}} if any(r.get("issues") for r in results) else {})}
