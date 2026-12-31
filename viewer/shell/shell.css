@@ -505,6 +505,7 @@ button.ask::before { content: "Ask: "; color: var(--muted); }
 button.ask.opens { border-style: solid; }
 button.ask.opens::before { content: none; }
 button.ask:hover, button.ask:focus-visible { background: var(--sel); }
+[data-pick][aria-current="true"] { background: var(--accent-soft); box-shadow: 0 0 0 1px var(--accent); }
 button.ask.small { font-size: 12px; padding: 1px 9px; margin-top: 6px; }
 .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 12px; align-items: start; }
 .card { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px 12px; background: var(--pane); }

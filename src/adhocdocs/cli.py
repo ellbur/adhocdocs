@@ -2916,8 +2916,10 @@ once in that file, to edit there without searching (exact: false when it
 had to be widened to whole lines to be unique; found: false when the text
 isn't in the source as drawn, as in a quotation). A quotation gives its
 reference ID and the directive that places it; a list's rows their lines
-in the list file; a map its room (as `view explore state`). The status
-line at the bottom of the viewer names "this" for the user.
+in the list file; a map its room (as `view explore state`). A suggestion
+they clicked gives its words ("ask"): do that, asking first for anything it
+leaves open (a memo on what?). A file gives its path. The status line at
+the bottom of the viewer names "this" for the user.
 
 Exploring: for an overview that isn't one long list, `view explore new`
 starts a map with a few anchors that the user walks room by room; when they

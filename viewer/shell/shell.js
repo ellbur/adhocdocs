@@ -275,8 +275,8 @@ const paneName = (p) => (p.title?.() || $(".pane-title", p.head)?.textContent ||
 function thisOf() {
   const p = focusedPane();
   const layers = p ? (p.thisLayers?.() || [{ what: p.kind, pane: p.id, title: paneName(p) }]) : [];
-  // a kind of report clicked in a gallery shown in the chat, which is no pane
-  const picked = adhoc.chatRecipe ? [{ what: "recipe", ...adhoc.chatRecipe.recipe, in: "chat" }] : [];
+  // something picked that isn't a pane's own selection: a suggestion, a card in the chat (pickThis)
+  const picked = adhoc.picked ? [adhoc.picked.layer] : [];
   const all = [...picked, ...layers, windowLayer(p)];
   return { pane: p?.id ?? null, this: all[0], around: all.slice(1) };
 }
@@ -305,7 +305,7 @@ function renderStatus() {
   const label = t && thisLabel(t);
   // a passage selected in a document: an agent can check it against the rest of the matter
   const p = focusedPane(), check = t?.what === "selection" && t.text && p?.kind === "document" && p.selection?.select?.char;
-  bar.replaceChildren(...(label ? [el("span", {}, "This: "), el("b", {}, label), el("span", { class: "hint" }, t.what === "recipe" ? " · ask your agent for “this one”" : " · ask your agent about “this”"),
+  bar.replaceChildren(...(label ? [el("span", {}, "This: "), el("b", {}, label), el("span", { class: "hint" }, t.what === "recipe" ? " · ask your agent for “this one”" : t.what === "suggestion" ? " · ask your agent for “this”" : " · ask your agent about “this”"),
     ...(check ? [el("span", { class: "hint" }, " · or "), el("a", { class: "status-act", title: "An agent searches the matter for what contradicts it, confirms it, or adds to it (a minute or so)",
       onmousedown: (ev) => ev.preventDefault(), onclick: () => startCheck(p, t.text) }, "does anything say otherwise?")] : [])] : []));
 }
@@ -321,6 +321,10 @@ function thisLabel(t) {
     case "room": return `${t.title || t.room}${t.kind && t.kind !== "lobby" ? ` (${t.kind})` : ""}, on the map`;
     case "cell": return `the “…” of ${t.room}`;
     case "date": return `${t.date}, on the map`;
+    case "suggestion": return `“${clip(t.ask, 90)}”`;
+    case "production": return `the production ${t.name}`;
+    case "exhibits": return `the exhibit list ${t.name}`;
+    case "file": return `the file ${t.name}`;
     case "recipe": return `the kind of report “${t.title}”`;
     default: return null;
   }
@@ -624,7 +628,7 @@ function reveal(id, render = true) {
 }
 function focus(id) {
   if (!pane(id) || !reveal(id, false)) return;
-  dropChatRecipe();
+  dropPicked();
   statusSoon();
   adhoc.focused = id;
   adhoc.focusStack = [...adhoc.focusStack.filter((x) => x !== id), id];
@@ -2556,14 +2560,6 @@ const markRecipe = (d, card) => {
   for (const x of d.querySelectorAll("[data-recipe]")) x.setAttribute("aria-pressed", String(x === card));
 };
 const recipeOf = (card) => ({ recipe: card.dataset.recipe, title: card.dataset.title, ...(card.dataset.about ? { about: card.dataset.about } : {}) });
-// One clicked in the chat is "this" until the user turns to a pane.
-function dropChatRecipe() {
-  const c = adhoc.chatRecipe;
-  if (!c) return;
-  adhoc.chatRecipe = null;
-  if (c.doc.defaultView) markRecipe(c.doc, null);
-  statusSoon();
-}
 
 class WebPane {
   constructor(id, kind, content, title) {
@@ -3339,13 +3335,6 @@ class WebPane {
       // a timeline's layout (#128): vertical or horizontal, for every timeline from now on
       const orient = ev.target.closest("[data-tl-orient]");
       if (orient) { prefSet("adhoc.timelineOrient", orient.dataset.tlOrient); for (const p of adhoc.panes) if (p.doc?.()) timelineOrient(p.doc()); return; }
-      // a suggestion to copy for Claude (the viewer never prompts Claude itself)
-      const ask = ev.target.closest("[data-ask]");
-      if (ask) {
-        ev.preventDefault();
-        askClaude(ask.dataset.ask);
-        return;
-      }
       // the gallery: a click only selects, and the user asks for "this one"
       const card = ev.target.closest("[data-recipe]");
       if (card) { ev.preventDefault(); this.pickRecipe(card); return; }
@@ -3536,22 +3525,35 @@ class WebPane {
 
 // -- the landing page ----------------------------------------------------------------------
 // What this matter holds and what state it's in, so the user sees what they
-// can ask for. Work isn't started here: suggestions are copied for the user
-// to paste into Claude, and the only thing that opens is a document.
+// can ask for. Work isn't started here: a suggestion clicked is "this", for
+// the user to ask their agent for, and the only thing that opens is a document.
 
-async function copyText(t) {
-  try { await navigator.clipboard.writeText(t); return true; } catch {}
-  const ta = el("textarea", { style: "position:fixed;opacity:0" });
-  ta.value = t; document.body.append(ta); ta.select();
-  let ok = false;
-  try { ok = document.execCommand("copy"); } catch {}
-  ta.remove();
-  return ok;
+// Picking a suggestion (or a production, a file) makes it "this": nothing is copied or typed for
+// the user, who asks their agent for "this" in their own words. It is so until they turn to a pane.
+function pickThis(layer, mark = markPicked) {
+  dropPicked();
+  adhoc.picked = { layer, clear: () => mark(false) };
+  mark(true);
+  statusSoon();
 }
-async function askClaude(t) {
-  // OpenCode's chat pane: into its draft, to send with Enter
-  if (window.adhocChat?.draft?.(t)) return toast("In the chat: press Enter to send it.");
-  toast((await copyText(t)) ? `Copied. Paste it into your agent's prompt: “${t}”` : `Ask your agent: “${t}”`);
+function dropPicked() {
+  const p = adhoc.picked;
+  if (!p) return;
+  adhoc.picked = null;
+  p.clear();
+  statusSoon();
+}
+const pickKey = (l) => [l.what, l.ask || l.path || l.name].join(" ");
+const isPicked = (l) => !!adhoc.picked && pickKey(adhoc.picked.layer) === pickKey(l);
+function markPicked() {
+  for (const e of document.querySelectorAll("[data-pick]")) e.setAttribute("aria-current", String(!!adhoc.picked && e.dataset.pick === pickKey(adhoc.picked.layer)));
+}
+// what an element that picks something needs: drawn again, it is still marked
+const picks = (layer) => ({ "data-pick": pickKey(layer), "aria-current": String(isPicked(layer)) });
+const suggestion = (ask) => ({ what: "suggestion", ask });
+function suggest(ask) {
+  pickThis(suggestion(ask));
+  toast("Selected. Ask your agent for “this”.");
 }
 const plural = (n, one, many = one + "s") => `${n.toLocaleString()} ${n === 1 ? one : many}`;
 function fmtDate(d) {
@@ -3598,11 +3600,11 @@ class HomePane {
     this.body.scrollTop = top;
   }
 
-  // a suggestion the user can paste into Claude
-  ask(text, cls = "") { return el("button", { class: "ask " + cls, title: "Copy, to paste into your agent's prompt", onclick: () => askClaude(text) }, text); }
-  // a row: opens a document, or copies a request about it
-  row(main, side, action, title) {
-    return el("li", { class: "row", tabindex: "0", title, onclick: action, onkeydown: (ev) => { if (ev.key === "Enter") { ev.stopPropagation(); action(); } } },
+  // a suggestion the user can pick, and ask their agent for "this"
+  ask(text, cls = "") { return el("button", { class: "ask " + cls, title: "Select it, then ask your agent for “this”", ...picks(suggestion(text)), onclick: () => suggest(text) }, text); }
+  // a row: opens a document, or is picked (what)
+  row(main, side, action, title, what = null) {
+    return el("li", { class: "row", tabindex: "0", title, ...(what ? picks(what) : {}), onclick: action, onkeydown: (ev) => { if (ev.key === "Enter") { ev.stopPropagation(); action(); } } },
       el("span", { class: "main" }, main), el("span", { class: "side" }, side));
   }
   section(name, count, ...kids) {
@@ -3613,7 +3615,7 @@ class HomePane {
   // new matter's overview isn't a wall of explanations (#96)
   later(name, what, ask) { return { later: true, name, what, ask }; }
   more(n, shown, what, ask, whats = what + "s") {
-    return n > shown ? el("p", { class: "more" }, `${plural(n - shown, "more " + what, "more " + whats)} · `, el("a", { onclick: () => askClaude(ask) }, "ask your agent for them")) : "";
+    return n > shown ? el("p", { class: "more" }, `${plural(n - shown, "more " + what, "more " + whats)} · `, el("a", { ...picks(suggestion(ask)), onclick: () => suggest(ask) }, "ask your agent for them")) : "";
   }
 
   render() {
@@ -3626,7 +3628,7 @@ class HomePane {
     const intro = el("header", { class: "home-intro" },
       el("h1", {}, o.matter || "This matter"),
       el("p", { class: "lede" }, lede),
-      d.total ? el("div", { class: "asks" }, el("span", { class: "label" }, "Try asking:"),
+      d.total ? el("div", { class: "asks" }, el("span", { class: "label" }, "Pick one, then ask your agent for “this”:"),
         this.ask("What is this matter about?"),
         this.ask("What are the key events, in order?"),
         this.ask("Which documents matter most, and why?"),
@@ -3637,7 +3639,7 @@ class HomePane {
                  this.tags(ann), this.productions(o.productions, o.exhibits)].filter(Boolean);
     const later = all.filter((c) => c.later), cards = all.filter((c) => !c.later);
     if (later.length) cards.push(el("section", { class: "card later" }, el("h2", {}, "Not started yet"),
-      el("ul", { class: "rows" }, ...later.map((x) => this.row(x.name, x.what, () => askClaude(x.ask), "Copy: " + x.ask)))));
+      el("ul", { class: "rows" }, ...later.map((x) => this.row(x.name, x.what, () => suggest(x.ask), "Select: " + x.ask, suggestion(x.ask))))));
     this.body.replaceChildren(intro, el("div", { class: "cards" }, ...cards));
   }
 
@@ -3702,7 +3704,7 @@ class HomePane {
         [x.refs ? plural(x.refs, "quotation") : "", fmtAgo(x.modified)].filter(Boolean).join(" · "),
         () => openPane("page", "workspace/" + x.file, this), x.file))),
       this.more(pages.length, RECENT_ROWS, "page", "List the pages in the workspace"),
-      this.ask("Draft a memo on …", "small"));
+      this.ask("Draft a memo", "small"));
   }
 
   lists(lists) {
@@ -3718,7 +3720,7 @@ class HomePane {
   // explore maps (docs/EXPLORE.md): a click opens one at its lobby
   maps(maps) {
     if (!maps.length) return this.later("Maps", "a map to explore the documents from, room by room",
-      "Make me an explore map, starting from …");
+      "Make me an explore map");
     return this.section("Maps", maps.length,
       el("ul", { class: "rows" }, ...maps.slice(0, RECENT_ROWS).map((x) => this.row(x.title || x.name,
         [plural(x.rooms, "room"), fmtAgo(x.modified)].filter(Boolean).join(" · "),
@@ -3739,7 +3741,7 @@ class HomePane {
           .filter(Boolean).join(" · "),
         () => openPane(x.what, "work/" + x.file, this), "work/" + x.file))),
       p.forks ? el("p", { class: "muted" }, `${plural(p.forks, "item")} revised on two installations at once. `,
-        el("a", { onclick: () => askClaude("Which published work has forks? Show me the differences.") }, "Ask your agent to compare them")) : "",
+        el("a", { ...picks(suggestion(FORKS_ASK)), onclick: () => suggest(FORKS_ASK) }, "Ask your agent to compare them")) : "",
       this.more(items.length, RECENT_ROWS, "item", "List the published work"));
   }
 
@@ -3766,13 +3768,19 @@ class HomePane {
     const n = prods.length + exhibits.length;
     if (!n) return this.later("Productions", "Bates-stamped productions and deposition exhibits",
       "Prepare a production of the documents tagged responsive");
-    const rows = [...prods.map((x) => this.row(x.name, `production · ${plural(x.documents, "document")}`, () => askClaude(`Summarize the production ${x.name}`))),
-                  ...exhibits.map((x) => this.row(x.name, `exhibits · ${plural(x.documents, "exhibit")}`, () => askClaude(`Show me the exhibit list ${x.name}`)))];
+    // clicked, one is "this": summarize this, show me this
+    const row = (what, x, side) => {
+      const layer = { what, name: x.name, documents: x.documents };
+      return this.row(x.name, side, () => pickThis(layer), "Select it, then ask your agent about “this”", layer);
+    };
+    const rows = [...prods.map((x) => row("production", x, `production · ${plural(x.documents, "document")}`)),
+                  ...exhibits.map((x) => row("exhibits", x, `exhibits · ${plural(x.documents, "exhibit")}`))];
     return this.section("Productions and exhibits", n, el("ul", { class: "rows" }, ...rows));
   }
 }
 // few rows and tallies per card: the overview is a first look, and Claude gives the rest on asking
 const RECENT_ROWS = 5, HOME_TALLIES = 5;
+const FORKS_ASK = "Which published work has forks? Show me the differences.";
 function openHome() {
   const h = adhoc.panes.find((p) => p.kind === "home") || addPane(new HomePane(newPaneId()), true);
   focus(h.id);
@@ -3869,14 +3877,17 @@ class FilesPane {
       if (!rows.length) return el("section", { class: "card" }, head, el("p", { class: "empty" }, k.empty));
       return el("section", { class: "card" }, head, el("ul", { class: "rows files-rows" }, ...rows.map((x) => {
         const meta = [x.files != null ? plural(x.files, "file") + " · " : "", fmtSize(x.size), " · ", fmtAgo(x.modified)].join("");
-        return el("li", { class: "row" + (this.fresh.has(x.name) ? " fresh" : "") },
+        // clicked, it is "this" (unless its text is being selected)
+        const file = { what: "file", name: x.name, path: x.path };
+        const pick = (ev) => { if (!ev.target.closest("button") && getSelection().isCollapsed) pickThis(file); };
+        return el("li", { class: "row" + (this.fresh.has(x.name) ? " fresh" : ""), tabindex: "0", title: "Select it, then ask your agent about “this”", ...picks(file),
+                          onclick: pick, onkeydown: (ev) => { if (ev.key === "Enter" && ev.target === ev.currentTarget) { ev.stopPropagation(); pickThis(file); } } },
           el("span", { class: "main" },
             el("span", { class: "fname" }, (x.files != null ? "📁 " : "") + x.name),
             x.note ? el("span", { class: "fnote" }, x.note) : "",
             el("code", { class: "fpath", title: "Where your agent finds it" }, x.path)),
           el("span", { class: "side" }, meta),
           el("span", { class: "acts" },
-            el("button", { title: "Copy the path, to paste into your agent's prompt", onclick: async () => toast((await copyText(x.path)) ? "Copied " + x.path : x.path) }, "Copy path"),
             el("button", { title: "Save a copy to your Downloads folder", onclick: () => this.act("save", kind, x.name) }, "Save to Downloads"),
             el("button", { class: "danger", title: "Delete it from the workspace (click twice)", onclick: (ev) => {
               // a second click within a few seconds deletes: no dialog to get in the way
@@ -4147,10 +4158,7 @@ adhoc.inlineElement = (spec) => {
       if (orient) { prefSet("adhoc.timelineOrient", orient.dataset.tlOrient); timelineOrient(d); return setTimeout(fit, 50); }
       const card = ev.target.closest("[data-recipe]");         // the gallery: selected, as in a pane
       if (card) {
-        dropChatRecipe();                                      // one in an earlier reply
-        markRecipe(d, card);
-        adhoc.chatRecipe = { doc: d, recipe: recipeOf(card) };
-        return statusSoon();
+        return pickThis({ what: "recipe", ...recipeOf(card), in: "chat" }, (on) => { if (d.defaultView) markRecipe(d, on ? card : null); });
       }
       if (a && /^[a-z]+:/i.test(a.getAttribute("href"))) { ev.preventDefault(); return; }
       const item = ev.target.closest("[data-locator]");
@@ -4724,7 +4732,7 @@ function facetMenu(anchor) {
                         onclick: () => setFacet(f.facet) })),
     ...(fs.length ? [] : [{ label: "No issues yet: ask your agent to define some", disabled: true }]),
     ...(adhoc.facet ? ["-", { label: `Suggest what to file under “${adhoc.facet}”…`, title: "An agent suggests; you take or leave each", onclick: () => openSuggest(adhoc.facet) }] : []),
-    "-", { label: "Ask your agent to file things under an issue…", onclick: () => askClaude(adhoc.facet
+    "-", { label: "Ask your agent to file things under an issue…", onclick: () => suggest(adhoc.facet
       ? `File the entities, links and notes that bear on “${adhoc.facet}” under that facet.`
       : "Define facets for the main issues in this matter, and file the key entities, links and notes under them.") }]);
 }
@@ -5013,7 +5021,7 @@ const dateCard = {
       out.push(el("div", { class: "dc-line" }, ...rows));
     } else {
       out.push(el("div", { class: "ec-why" }, "No events marked yet. They come from chronologies, pages' citations, key sets, dated events in the entity list, and documents tagged hot or key. ",
-        el("a", { onclick: () => askClaude("Write a chronology of the key events, quoting the documents, and add the turning points to the entity list as dated events.") }, "Ask your agent for a chronology")));
+        el("a", { onclick: () => suggest("Write a chronology of the key events, quoting the documents, and add the turning points to the entity list as dated events.") }, "Ask your agent for a chronology")));
     }
     // documents near it
     const n = r.near;
