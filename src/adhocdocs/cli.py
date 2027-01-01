@@ -2815,8 +2815,10 @@ code reads the numbers from the documents and does the math. Never add up
 numbers yourself for the user to rely on.
 
   worksheet find DOC [--pages 1-3]     every amount in a document, a line each: its loc, its line,
-                                       and which on the line (n). --whole: whole numbers too, for
-                                       tax forms in whole dollars
+                                       which on the line (n), what is printed beside it (row) and
+                                       over it (above). On a scan, also print OCR got nothing from
+                                       (unread). --whole: whole numbers too, for tax forms in whole
+                                       dollars
   worksheet build plan.json -o worksheets/x.worksheet.json
                                        find the plan's numbers and work it out; says what it came to,
                                        and what is unaccounted for

@@ -11,14 +11,18 @@ and the formula. Don't do arithmetic yourself, here or in the chat.
 
 1. **List the amounts**: `worksheet find DOC --pages 1-3`, for each document.
    (`--whole` for a tax form in whole dollars.) Each has a `loc` to put in the
-   plan. Write the plan with a script when there are many.
+   plan, and, when its line of text has only the number, what is printed beside
+   it (`row`) or over it (`above`). Write the plan with a script when there are
+   many.
 2. **Say what each is.** Every amount gets a row with a `category`, or goes in
    `left_out` with why (running balances, subtotals, the other side of a
    transfer). When the category is a judgment call, say so in `label`, and ask
    the user about ones that could change the answer.
 3. **Look at the page** for anything marked `unreadable` or `ocr_unsure`
    (`view open LOC`). Give `read_as` only for what you can see is misread: the
-   reader is shown it as your correction.
+   reader is shown it as your correction. One marked `unread` is print OCR got
+   nothing from: look at each, and if it is an amount, its `loc` with a `read_as`
+   is a row. One that isn't can go in `left_out`.
 4. **Check against the document.** Use its own totals: subtotal and freight make
    the total due, opening balance and deposits less withdrawals make the closing
    balance. A misread digit or a missed line shows up here. Say if there is no

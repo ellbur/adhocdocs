@@ -71,7 +71,7 @@ def test_amounts_are_found_and_other_numbers_are_not():
     t = "02/19/2026 PO-26-0112 M10×1.25×40, 316 v5.3.4 12,000 2.85 $7 (18.00) 1.5% 555-0142 1,2O4.50 1, 204.50 40.00"
     assert [(t[x["start"]:x["end"]], x["value"] and str(x["value"])) for x in wk.find(t)] == [
         ("12,000", "12000"), ("2.85", "2.85"), ("$7", "7"), ("(18.00)", "-18.00"), ("1,2O4.50", None), ("1, 204.50", None), ("40.00", "40.00")]
-    assert [x["value"] for x in wk.find("Box 1 85000", whole=True)] == [1, 85000]
+    assert [x["value"] for x in wk.find("Box 1 85000", whole=True)] == [85000]
 
 
 def test_the_math_and_its_trail(m):
@@ -227,3 +227,91 @@ def test_digits_ocr_was_unsure_of_are_pointed_out(tmp_path, monkeypatch):
     assert [x["text"] for x in ws.cover[0]["unsure"]] == ["29:55", "1:57"] and ws.to_check == ["n1", "n2"]
     sheets, _ = worksheetview.overlay(ws, worksheetview.Pictures(m))
     assert any("29:55" in s for s in sheets[0].says)
+
+
+# -- what trying it on W-2s, a 1040, months of statements and a photographed invoice turned up ------------------
+
+def scanned(text_pages, lost=()):
+    """A PDF whose pages are pictures; ``lost`` pages are ones a test's OCR says nothing of."""
+    src, d = pymupdf.open("pdf", pdf(*text_pages)), pymupdf.open()
+    for p in src:
+        n = d.new_page(width=p.rect.width, height=p.rect.height)
+        n.insert_image(n.rect, stream=p.get_pixmap(dpi=150).tobytes("png"))
+    return src, d
+
+
+def geometry_of(src, skip=()):
+    """What OCR would give for it, each word sure, but for the pages and words it loses."""
+    return [{"start": 0, "end": 1, "page": i + 1, "box": [w[0] / p.rect.width, w[1] / p.rect.height, w[2] / p.rect.width, w[3] / p.rect.height], "conf": .95}
+            for i, p in enumerate(src) for w in p.get_text("words") if i + 1 not in skip and w[4] not in skip]
+
+
+def test_print_ocr_made_nothing_of_is_found():
+    src, d = scanned((LINES, [("Monthly service charge", "12.00", "")]))
+    boxes = lambda skip, n: [g["box"] for g in geometry_of(src, skip) if g["page"] == n]
+    assert wk.unread(d[0], boxes((), 1)) == []                      # every word read
+    lost = wk.unread(d[0], boxes(("200.50",), 1))
+    assert len(lost) == 1 and abs(lost[0][0] * 595 - 300) < 4       # one amount lost
+    assert len(wk.unread(d[1], [])) == 2                            # a page OCR gave nothing for: its words, and its amount
+    assert wk.unread(pymupdf.open("pdf", pymupdf.open().new_page().parent.tobytes())[0], []) == []      # a blank page
+
+
+def test_a_number_ocr_lost_is_taken_from_its_place_on_the_page(m):
+    spot = {"in": "bank.pdf", "page": 1, "xywh": [.48, .5, .1, .02]}
+    rows = plan()["rows"]
+    with pytest.raises(wk.Unclear) as e:
+        wk.build(m, plan(rows=rows + [{"amount": spot, "category": "Fees"}]))
+    assert "give read_as" in e.value.problems[0]["error"]
+    ws = sheet(m, rows=rows + [{"id": "lost", "amount": spot, "read_as": "12.00", "category": "Fees"}], checks=[])
+    assert ws.calcs[0].value.amount == 82 and ws.by_id["lost"].typed and ws.by_id["lost"].page == 1
+    assert ws.ordered(ws.rows)[-1].id == "lost"                     # below everything printed: last
+    assert "xywh=0.48,0.5,0.1,0.02" in ws.source(ws.by_id["lost"])
+    assert next(x for x in ws.record()["numbers"] if x["id"] == "lost")["from_picture"]
+    sheets, _ = worksheetview.overlay(ws, worksheetview.Pictures(m))
+    assert any("from the picture" in s for s in sheets[0].says)
+    with pytest.raises(wk.WorksheetError, match="same number"):
+        wk.build(m, plan(rows=rows + [{"amount": spot, "read_as": "12.00"}, {"amount": {**spot, "page": 1}, "read_as": "12.00"}]))
+
+
+def test_a_listing_says_what_is_printed_beside_and_above(tmp_path):
+    d = pymupdf.open()
+    p = d.new_page()
+    for x, col in ((60, ("Wire fee", "Deposit")), (300, ("35.00", "200.50"))):       # the text has a column at a time
+        for i, t in enumerate(col):
+            p.insert_text((x, 80 + 24 * i), t)
+    p.insert_text((300, 200), "1 Wages, tips", fontsize=7)
+    p.insert_text((310, 213), "61,240.55")
+    m = add(Matter.create(tmp_path / "m"), "w2.pdf", d.tobytes())[1]
+    a, b, c = wk.listing(m, next(iter(m.state.documents)))
+    assert (a.get("row", a["line"]).split(), b.get("row", b["line"]).split()) == (["Wire", "fee", "35.00"], ["Deposit", "200.50"])
+    assert c["above"] == "1 Wages, tips" and "above" not in b       # a label, not the number in the row before
+
+
+def test_a_form_in_whole_dollars():
+    found = lambda t: [t[x["start"]:x["end"]] for x in wk.find(t, whole=True)]
+    assert found("e Benefits from Form 2441, line 126 in 2022 . . 1e 418") == ["418"]
+    assert found("Add lines 1z, 2b, 7, and 8 . . 9 99926") == ["99926"]
+    boxes, text = [], "25 Form(s) 1099 25b 92 . 13"
+    for i, w in enumerate(text.split(" ")):
+        s = sum(len(v) + 1 for v in text.split(" ")[:i])
+        boxes.append({"start": s, "end": s + len(w), "page": 1, "box": [.1 * i, .1, .1 * i + .05, .11]})
+    assert [text[x["start"]:x["end"]] for x in wk.Layout(boxes, text).small(0, len(text))] == ["92"]
+
+
+def test_other_ways_amounts_are_printed():
+    found = lambda t, d=".": [(t[x["start"]:x["end"]], x["value"] and str(x["value"])) for x in wk.find(t, decimal=d)]
+    assert found("Total Rs 1939 and ₹ 319.00") == [("Rs 1939", "1939"), ("₹ 319.00", "319.00")]
+    assert [v for _, v in found("3,50 € 0,75 €", ",")] == ["3.50", "0.75"]
+    assert wk.parse("45,93 €", ",") == (Decimal("45.93"), "€") and wk.parse("$5 €") is None
+    assert found("1 234,56", ",") == [("1 234,56", None)]           # a thousand, or one at 234,56: not for code to say
+    assert found("414 38-\n1,204 50") == [("414 38-", None), ("1,204 50", None)]      # OCR lost the point
+    assert found("am 21.05.14") == []
+
+
+def test_a_crowded_page_has_its_notes_beside_the_numbers(tmp_path):
+    lines = [(f"01/{i + 1:02} Fee {i}", f"{i + 1}.25") for i in range(28)]
+    m = add(Matter.create(tmp_path / "m"), "bank.pdf", pdf(lines))[1]
+    ws = wk.Worksheet(m, wk.build(m, {"rows": [{"amount": {"loc": x["loc"]}, "category": "Fees"} for x in wk.listing(m, next(iter(m.state.documents)))],
+                                      "calcs": [{"name": "fees", "formula": "sum(all)"}, {"name": "again", "formula": "sum(category == 'Fees')"}]}))
+    s = worksheetview.overlay(ws, worksheetview.Pictures(m))[0][0]
+    assert s.height <= 612 * 842 / 595 + 1 and "; + Again" in s.says[0]

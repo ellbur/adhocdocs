@@ -863,7 +863,9 @@ class DocumentPane {
     this.updateStatus();                      // where it is now, even if the scroll hasn't been reported yet
     const top = this.visible?.page?.[0];
     await this.render();
-    if (top && this.pageEls?.[top - 1]) this.body.scrollTop = this.pageTop(this.pageEls[top - 1]) - 8;
+    // just opened beside something, the pane is laid out again while it opens: keep to the place it was opened at
+    if (this.aim && performance.now() < this.aimUntil) await this.scrollTo(this.aim);
+    else if (top && this.pageEls?.[top - 1]) this.body.scrollTop = this.pageTop(this.pageEls[top - 1]) - 8;
   }
   // a chat day is known by its conversation and day ("#shipping, 2024-01-15"), not its file name
   title() { return this.info ? ((this.info.meta.kind === "chat" && this.info.meta.title) || this.info.meta.name || short(this.info.doc)) : "(empty)"; }
@@ -935,6 +937,8 @@ class DocumentPane {
     this.layer = (layer || info.layers.find((l) => l.primary) || info.layers[0] || {}).id || null;
     const paged = !!info.pages && this.currentLayer()?.geometry !== false;
     const sel = loc.select || {};
+    this.aim = loc.select ? loc : null;
+    this.aimUntil = Infinity;
     const mode = opts.mode || (sel.bytes && "hex") || (fresh ? null : this.mode) || this.modes()[0];
     this.mode = this.modes().includes(mode) ? mode : (this.modes()[0] || "text");
     if (fresh) { this.grid = null; this.hex = null; }
@@ -944,6 +948,7 @@ class DocumentPane {
       this.flash(loc);
       await this.scrollTo(loc);
     }
+    this.aimUntil = performance.now() + 2000;
     if (!opts.quiet) addHistory(loc, opts.source || "user");
     renderTabs();
     // a limited copy without this original: the text shows now, and the original once it's fetched
@@ -1940,7 +1945,7 @@ class DocumentPane {
   }
   flash(loc) {
     const sel = parseLoc(loc).select || {};
-    const h = { loc: locString(loc), label: "opened", range: sel.char, bytes: sel.bytes, cells: sel.cells && { sheet: sel.sheet, cells: sel.cells }, temp: true };
+    const h = { loc: locString(loc), label: "opened", range: sel.char, bytes: sel.bytes, region: sel.xywh && { page: sel.page, xywh: sel.xywh }, cells: sel.cells && { sheet: sel.sheet, cells: sel.cells }, temp: true };
     this.highlights.push(h);
     this.drawBoxes();
     setTimeout(() => { this.highlights = this.highlights.filter((x) => x !== h); this.drawBoxes(); }, 1800);

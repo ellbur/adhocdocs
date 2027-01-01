@@ -30,7 +30,10 @@ the documents and does the math each time it is shown, in decimal arithmetic.
 A PASSAGE is a row as ``page ref add --batch`` takes it (``{"loc"}``,
 ``{"doc", "start", "end"}``, ``{"in", "words"}``), or ``{"in": DOC, "line":
 "some words on its line", "n": 2}``, the second number on the one line with
-those words. It must cover one number and nothing else.
+those words. It must cover one number and nothing else. A number OCR lost has no text to
+name: ``{"in": DOC, "page": 2, "xywh": [x, y, w, h]}`` (fractions of the page,
+as ``worksheet find`` lists them) with a ``read_as``, which the reader sees was
+read from the picture by the agent.
 
 **Formulas** have ``+ - * /``, parentheses, names (rows, given values,
 earlier calcs), and ``sum count avg min max round abs``. ``sum``, ``count``,
@@ -43,7 +46,9 @@ worksheet either comes from a document or is marked as typed in.
 **cover** says which parts of the documents the worksheet accounts for. The
 code looks there for everything that looks like an amount, and reports each
 one that is neither a row nor left out with a reason. ``"whole": true`` counts
-whole numbers without a comma too (tax forms in whole dollars).
+whole numbers without a comma too (tax forms in whole dollars), but not years
+or the numbers of forms and lines; one under 100 only right after its line's. On a scan it also looks for
+print OCR made nothing of: a lost amount leaves no text to find.
 """
 
 import ast
@@ -78,19 +83,20 @@ class Unclear(WorksheetError):
 
 # -- numbers in text ---------------------------------------------------------------------------------
 
-_CUR = r"[$€£¥]"
+_CUR = r"(?:[$€£¥₹]|\bRs\.?(?=\s?\d))"
 _DIGITS = r"(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?|\.\d+"
-_NUMBER = re.compile(rf"(?P<open>\()?\s*(?P<m1>[-−–])?\s*(?P<c>{_CUR})?\s*(?P<m2>[-−–])?\s*(?P<n>{_DIGITS})\.?\s*(?P<pct>%)?\s*(?P<close>\))?(?P<m3>[-−–])?")
+_NUMBER = re.compile(rf"(?P<open>\()?\s*(?P<m1>[-−–])?\s*(?P<c>{_CUR})?\s*(?P<m2>[-−–])?\s*(?P<n>{_DIGITS})\.?\s*(?P<pct>%)?\s*(?P<close>\))?(?P<m3>[-−–])?\s*(?P<c2>[$€£¥₹])?")
 _SWAP = str.maketrans(",.", ".,")
 # an amount in running text: a currency sign, a thousands comma or two decimals, and not a piece of
 # something else (a date, a part number, 5.3.4, 10×1.25)
-_FIND = re.compile(rf"(?<![\w.,/×:#-])(?:\(\s?)?(?:[-−–]\s?)?(?:{_CUR}\s?)?[-−–]?(?:{_DIGITS})(?:\s?\))?-?(?![\w%/×:]|[.,-]\d|\s?%)")
+_FIND = re.compile(rf"(?<![\w.,/×:#-])(?:\(\s?)?(?:[-−–]\s?)?(?:{_CUR}\s?)?[-−–]?(?:{_DIGITS})(?:\s?\))?-?(?![\w%/×:]|[.,-]\d|\s?%)(?:\s?[€₹](?!\s?\d))?")
 _CENTS = re.compile(r"\.\d\d\D*$")
 # what OCR makes of an amount: digits with letters or separators where digits should be
 _GARBLED = re.compile(rf"(?<!\S)[(\-−–]?{_CUR}?[\dOoIlSBZ|]{{1,3}}(?:[.,][\dOoIlSBZ|]{{2,3}})+[)\-]?(?!\S)")
-_SPLIT = re.compile(rf"(?<![\w.,/]){_CUR}?\s?\d{{1,3}}(?:,\d{{3}})*(?:(?:,\s+|\s+,\s*)\d{{3}}\.\d\d|(?:\.\s+|\s+\.\s*)\d\d)(?![\w/]|[.,]\d)")
+_SPLIT = re.compile(rf"(?<![\w.,/]){_CUR}?\s?\d{{1,3}}(?:,\d{{3}})*(?:(?:,\s+|\s+,\s*)\d{{3}}\.\d\d|(?:\.\s+|\s+\.)\d\d)(?![\w/]|[.,]\d)")
 
 
+_REFERS = re.compile(r"(?:\b(?:forms?|lines?|sch(?:edule|\.)?|pub(?:lication|\.)?|section|sec\.|page|box|part|step|no\.)(?:\(s\))?[\s:]*|[-#])$", re.I)
 _DATE = re.compile(r"[\dOoIl]{1,4}[/-][\dOoIl]{1,2}(?:[/-][\dOoIl]{2,4})?")
 
 
@@ -107,7 +113,21 @@ def parse(text: str, decimal: str = ".") -> tuple[Decimal, str | None] | None:
     v = Decimal(m["n"].replace(",", ""))
     if m["pct"]:
         v = v.scaleb(-2)
-    return (-v if minus else v), m["c"]
+    if m["c"] and m["c2"]:
+        return None
+    unit = m["c"] or m["c2"]
+    return (-v if minus else v), "₹" if unit and unit.startswith("Rs") else unit
+
+
+# 414 38- or 1,204 50, or 414 38 alone on its line: an amount whose point OCR lost
+_LOST_POINT = re.compile(rf"(?<![\w.,/])((?:{_CUR} ?)?(?:\d{{1,3}}(?:,\d{{3}})+ \d\d|\d{{1,3}} \d\d-|(?<=\n)\d{{1,3}} \d\d(?=\n)))(?![\w/]|[.,]\d)")
+_SPACED = re.compile(r"(?<![\w.,])\d{1,3}(?:[ \u00a0\u202f]\d{3})+\.\d\d(?!\d)")
+_DOTTED = re.compile(r"\d\d?[.,]\d\d?[.,](?:\d\d){1,2}")           # 21.05.14, a date
+
+
+def _whole(t: str, m, v: Decimal) -> bool:
+    """Whether a whole number without a comma may be an amount: on a form most are line and form numbers."""
+    return abs(v) >= 100 and not (v == v.to_integral_value() and 1900 <= abs(v) < 2100) and not _REFERS.search(t[max(0, m.start() - 24):m.start()])
 
 
 def find(text: str, start: int = 0, end: int | None = None, decimal: str = ".", whole=False) -> list[dict]:
@@ -119,16 +139,24 @@ def find(text: str, start: int = 0, end: int | None = None, decimal: str = ".", 
         t = t.translate(_SWAP)
     out = []
     for m in _FIND.finditer(t):
-        s = m.group()
+        s, skip = m.group(), 0
+        if s[0] in "€₹" and s[-1] in "€₹" and len(s) > 1:       # 3.50 € 0.75 €: the first sign is the number before's
+            skip = len(s) - len(s[1:].lstrip())
+            s = s[skip:]
         v = parse(s)
-        if v and (whole or re.search(_CUR, s) or re.search(r"\d,\d", s) or _CENTS.search(s)):
-            a, b = m.span()
+        if v and ((whole and _whole(t, m, v[0])) or re.search(_CUR, s) or re.search(r"\d,\d", s) or _CENTS.search(s)):
+            a, b = m.start() + skip, m.end()
+            if re.match(r"\D*00", s) and re.search(r"\d\s$", t[max(0, a - 2):a]):       # 10 000: the end of a number
+                continue
             if s.startswith("(") != s.endswith(")"):
                 continue
             out.append({"start": start + a, "end": start + b, "value": v[0]})
     odd = [m.span() for m in _SPLIT.finditer(t) if "\n" not in m.group() and "\f" not in m.group()]
     odd += [m.span() for m in _GARBLED.finditer(t)
-            if parse(m.group()) is None and sum(c.isdigit() for c in m.group()) >= 2]
+            if parse(m.group()) is None and not _DOTTED.fullmatch(m.group()) and sum(c.isdigit() for c in m.group()) >= 2]
+    if decimal == ",":              # 1 234,56: one number, or a quantity and a price
+        odd += [m.span() for m in _SPACED.finditer(t)]
+    odd += [m.span(1) for m in _LOST_POINT.finditer(t)]
     for a, b in odd:
         a, b = start + a, start + b
         if any(x["value"] is None and x["start"] < b and a < x["end"] for x in out):
@@ -160,6 +188,181 @@ def line_of(text: str, start: int, end: int) -> tuple[int, int]:
     a = max(text.rfind("\n", 0, start), text.rfind("\f", 0, start)) + 1
     ends = [i for i in (text.find("\n", end), text.find("\f", end)) if i >= 0]
     return a, min(ends) if ends else len(text)
+
+
+@dataclass(frozen=True)
+class Spot:
+    """A place on a page, for a number OCR made no text of (where others have a range of characters)."""
+    page: int
+    box: tuple          # x0, y0, x1, y1, as fractions of the page
+
+    @property
+    def select(self) -> dict:
+        x0, y0, x1, y1 = self.box
+        return {"page": self.page, "xywh": [round(v, 4) for v in (x0, y0, x1 - x0, y1 - y0)]}
+
+
+def _spot(sel: dict) -> Spot:
+    x, y, w, h = sel["xywh"]
+    return Spot(sel["page"] if isinstance(sel["page"], int) else sel["page"][0], (x, y, x + w, y + h))
+
+
+def overlap(a, b) -> bool:
+    """Whether two places in one document (ranges of text, or spots on a page) share anything."""
+    if not a or not b or isinstance(a, Spot) != isinstance(b, Spot):
+        return False
+    if isinstance(a, Spot):
+        return a.page == b.page and a.box[0] < b.box[2] and b.box[0] < a.box[2] and a.box[1] < b.box[3] and b.box[1] < a.box[3]
+    return a[0] < b[1] and b[0] < a[1]
+
+
+def select(span) -> dict:
+    return span.select if isinstance(span, Spot) else {"char": list(span)}
+
+
+class Layout:
+    """Where a layer's words are on its pages: what is printed beside a number, whatever order the text
+    has it in (a statement's columns often come one after another)."""
+
+    def __init__(self, geo: list[dict], text: str):
+        self.text, self.pages, self.tilt = text, {}, {}
+        for g in geo:
+            self.pages.setdefault(g["page"], []).append(g)
+        for n, gs in self.pages.items():
+            self.tilt[n] = self._tilt(gs)
+
+    def _tilt(self, gs) -> float:
+        """How far a scanned page's lines drop across its width: the middle of what its long lines say."""
+        out, first = [], gs[0]
+        for g, after in zip(gs, gs[1:] + [None]):
+            if after is None or "\n" in self.text[g["end"]:after["start"]]:
+                a, b = first["box"], g["box"]
+                if b[0] - a[2] > .25:
+                    out.append(((b[1] + b[3]) - (a[1] + a[3])) / 2 / ((b[0] + b[2] - a[0] - a[2]) / 2))
+                first = after
+        return sorted(out)[len(out) // 2] if len(out) > 4 else 0.0
+
+    def beside(self, words: list[dict]) -> tuple[list[dict], list[dict]]:
+        """The words on the same printed line, and those right above, if they are words (a form's label, a
+        column's heading) and not another number."""
+        if not words:
+            return [], []
+        n = words[0]["page"]
+        bs, k = [w["box"] for w in words if w["page"] == n], self.tilt.get(n, 0.0)
+        x0, y0, x1, y1 = min(b[0] for b in bs), min(b[1] for b in bs), max(b[2] for b in bs), max(b[3] for b in bs)
+        tall, row, over = y1 - y0, [], []
+        for g in self.pages.get(n, []):
+            a, b, c, d = g["box"]
+            drop = k * ((a + c) / 2 - (x0 + x1) / 2)
+            mid = (b + d) / 2 - drop
+            if y0 <= mid <= y1:
+                row.append(g)
+            elif b - drop < y0 and y0 - (d - drop) < 1.6 * tall and a < x1 + .02 and x0 - .1 < c:
+                over.append((g, mid))
+        row.sort(key=lambda g: g["box"][0])
+        if over:
+            low = max(y for _, y in over)
+            over = sorted((g for g, y in over if low - y < .6 * tall), key=lambda g: g["box"][0])
+            said = " ".join(self.text[g["start"]:g["end"]] for g in over)
+            if sum(ch.isalpha() for ch in said) < 3 or sum(ch.isdigit() for ch in said) > sum(ch.isalpha() for ch in said) / 2:
+                over = []
+        return row, over
+
+    def small(self, a: int, b: int, decimal=".") -> list[dict]:
+        """Whole numbers under 100 in ``text[a:b]`` in a form's boxes: right after the line's number (``25b 92``).
+        Anywhere else on a form they are nearly always the numbers of lines."""
+        out = []
+        for gs in self.pages.values():
+            for g in gs:
+                s = self.text[g["start"]:g["end"]]
+                if a <= g["start"] and g["end"] <= b and re.fullmatch(r"\(?\d\d?\)?", s):
+                    row = self.beside([g])[0]
+                    i = next((i for i, w in enumerate(row) if w is g), 0)
+                    before = self.text[row[i - 1]["start"]:row[i - 1]["end"]] if i else ""
+                    v = parse(s, decimal)
+                    if v and re.fullmatch(r"\d{1,2}[a-z]?", before) and before != s:
+                        out.append({"start": g["start"], "end": g["end"], "value": v[0]})
+        return out
+
+    def find(self, a: int, b: int, decimal=".", whole=False) -> list[dict]:
+        """:func:`find`, with what only the look of the page shows."""
+        out = find(self.text, a, b, decimal, whole)
+        if whole:
+            out += [x for x in self.small(a, b, decimal) if not any(overlap((x["start"], x["end"]), (y["start"], y["end"])) for y in out)]
+        return sorted(out, key=lambda x: x["start"])
+
+    def say(self, words) -> str:
+        return " ".join(self.text[g["start"]:g["end"]] for g in words)
+
+
+def unread(page, boxes, tall=.009, dpi=110):
+    """Where a page has what looks like a printed word and OCR has none: boxes, as fractions of the page.
+    OCR can lose a whole column of a photographed page, or all of a page with two lines on it, and say
+    nothing of it. ``tall``: how high words are, for a page with none."""
+    import numpy as np
+    import pymupdf
+    pix = page.get_pixmap(dpi=dpi, colorspace=pymupdf.csGRAY, alpha=False)
+    a = np.frombuffer(pix.samples, np.uint8).reshape(pix.height, pix.stride)[:, :pix.width].astype(np.int32)
+    h, w = a.shape
+    k = 20
+    s = np.pad(np.pad(a, k, mode="edge").cumsum(0).cumsum(1), ((1, 0), (1, 0)))
+    n = 2 * k
+    mean = (s[n:n + h, n:n + w] - s[:h, n:n + w] - s[n:n + h, :w] + s[:h, :w]) / n ** 2
+    ink = a < mean - 38
+    tall = float(np.median([b[3] - b[1] for b in boxes]) if boxes else tall) * h
+    for x0, y0, x1, y1 in boxes:
+        ink[max(0, int(y0 * h) - 3):int(y1 * h) + 4, max(0, int(x0 * w) - 4):int(x1 * w) + 5] = False
+    # runs of ink along each row, joined over the gaps between letters, then joined down the page
+    gap, comps, above = max(2, int(tall * .45)), [], []
+    for y in range(h):
+        xs = np.flatnonzero(ink[y])
+        now = []
+        if len(xs):
+            cut = np.flatnonzero(np.diff(xs) > gap)
+            for i, j in zip(np.r_[0, cut + 1], np.r_[cut, len(xs) - 1]):
+                x0, x1, c = int(xs[i]), int(xs[j]), None
+                for p0, p1, pc in above:
+                    if p0 <= x1 and x0 <= p1:
+                        while "to" in pc:
+                            pc = pc["to"]
+                        if c is None:
+                            c = pc
+                        elif pc is not c:
+                            c["b"] = [min(c["b"][0], pc["b"][0]), min(c["b"][1], pc["b"][1]), max(c["b"][2], pc["b"][2]), max(c["b"][3], pc["b"][3])]
+                            c["ink"] += pc["ink"]
+                            pc["to"] = c
+                if c is None:
+                    c = {"b": [x0, y, x1, y], "ink": 0}
+                    comps.append(c)
+                c["b"] = [min(c["b"][0], x0), c["b"][1], max(c["b"][2], x1), y]
+                c["ink"] += int(j - i + 1)
+                now.append((x0, x1, c))
+        above = now
+    bits = []
+    for c in sorted((c for c in comps if "to" not in c), key=lambda c: c["b"][0]):
+        x0, y0, x1, y1 = c["b"]
+        if not (.5 * tall <= y1 - y0 + 1 <= 1.6 * tall and .12 <= c["ink"] / ((x1 - x0 + 1) * (y1 - y0 + 1)) <= .75):
+            continue
+        last = next((b for b in reversed(bits) if 0 <= x0 - b[2] <= .8 * tall and min(y1, b[3]) - max(y0, b[1]) > .6 * (y1 - y0)), None)
+        if last:                    # pieces of one word
+            last[1:] = [min(last[1], y0), x1, max(last[3], y1)]
+        else:
+            bits.append([x0, y0, x1, y1])
+    return sorted(([x0 / w, y0 / h, (x1 + 1) / w, (y1 + 1) / h] for x0, y0, x1, y1 in bits
+                   if 1.2 * (y1 - y0 + 1) <= x1 - x0 + 1 <= 25 * tall), key=lambda b: (b[1], b[0]))
+
+
+def unread_spots(m: Matter, doc: str, geo: list[dict], first=1, last=None) -> list[Spot]:
+    """:func:`unread` over a document's OCR'd pages, or some of them."""
+    from .produce import pages_for
+    if not any(g.get("conf") is not None for g in geo):
+        return []
+    pdf, on = pages_for(m, doc)[0], {}
+    tall = sorted(g["box"][3] - g["box"][1] for g in geo)[len(geo) // 2]
+    for g in geo:
+        on.setdefault(g["page"], []).append(g["box"])
+    return [Spot(n, tuple(b)) for n in range(max(1, first), min(len(pdf), last or len(pdf)) + 1)
+            for b in unread(pdf[n - 1], on.get(n, []), tall)]
 
 
 def _layer(m: Matter, doc: str, layer_id: str | None = None):
@@ -204,7 +407,12 @@ def _place(m: Matter, p, decimal: str) -> dict:
     from . import pages
     if isinstance(p, dict) and "line" in p:
         return _on_line(m, p, decimal)
-    if isinstance(p, dict) and "doc" in p and "select" in p:
+    if isinstance(p, dict) and "xywh" in p:
+        docs = pages._docs_for(m, p.get("in") or p.get("doc"))
+        if len({m.state.documents[d] for d in docs}) != 1:
+            raise WorksheetError(f"{p.get('in')!r} names {len(docs)} documents")
+        locs = [{"doc": docs[0], "select": {"page": p.get("page"), "xywh": p["xywh"]}}]
+    elif isinstance(p, dict) and "doc" in p and "select" in p:
         locs = [p]
     else:
         row = {"loc": p} if isinstance(p, str) else dict(p)
@@ -221,6 +429,8 @@ def _place(m: Matter, p, decimal: str) -> dict:
         raise WorksheetError(r.get("error") or "broken locator")
     loc = r["loc"]
     sel = loc.get("select") or {}
+    if "xywh" in sel:
+        return {"doc": loc["doc"], "select": {"page": sel["page"], "xywh": sel["xywh"]}}
     if "char" in sel:
         text = m.objects.get_text(m.state.layer(loc["layer"]).text)
         a, b = sel["char"]
@@ -293,7 +503,10 @@ def build(m: Matter, plan: dict) -> dict:
                                  "(other labels go in fields; the number itself is never typed)")
         rid = r.get("id") or next(fresh)
         loc = place(r["amount"], row=rid)
-        if loc and parse(loc["quote"]["exact"], decimal) is None and not r.get("read_as"):
+        if loc and "xywh" in loc["select"]:
+            if not r.get("read_as"):
+                problems.append({"row": rid, "error": "a place on a page has no text: look at it (view open), and give read_as"})
+        elif loc and parse(loc["quote"]["exact"], decimal) is None and not r.get("read_as"):
             problems.append({"row": rid, "text": loc["quote"]["exact"],
                              "error": "isn't exactly one number: name only the number, or, if the text is misread, look at "
                                       "the page and give read_as"})
@@ -358,12 +571,17 @@ class Row:
     fields: dict = field(default_factory=dict)
     label: str = ""
     corrected: bool = False         # read_as differs from what the text says
-    span: tuple | None = None       # its characters in the layer
+    span: tuple | Spot | None = None       # its characters in the layer, or its place on a page without text
     line: tuple | None = None       # … and its line's
     page: int | None = None
     conf: float | None = None       # OCR's confidence in its least certain word
     status: str = "exact"
     uses: list = field(default_factory=list)        # (calc name, how: "+", "−", "avg", …)
+
+    @property
+    def typed(self) -> bool:
+        """Read from the picture by the agent: OCR has no text there."""
+        return isinstance(self.span, Spot)
 
     @property
     def unsure(self) -> bool:
@@ -417,7 +635,7 @@ class Worksheet:
         self.cover: list[dict] = []
         self.left_out: list[dict] = []
         self.uncovered, self.corrected, self.to_check = [], [], []
-        self._geo, self._texts = {}, {}
+        self._geo, self._texts, self._layouts = {}, {}, {}
         for r in data["rows"]:
             row = self._row(r)
             if row:
@@ -445,8 +663,24 @@ class Worksheet:
             self._geo[layer.id] = geometry(self.m, layer.id)
         return self._geo[layer.id]
 
+    def layout(self, layer) -> Layout:
+        if layer.id not in self._layouts:
+            self._layouts[layer.id] = Layout(self.geometry(layer), self.text(layer))
+        return self._layouts[layer.id]
+
+    def printed_line(self, r: Row) -> str:
+        """What is printed on a number's line, and the label above it if there is one: for a reader of text."""
+        if r.span:
+            row, over = self.layout(r.layer).beside(self.words(r.layer, r.span))
+            if row or over:
+                lay = self.layout(r.layer)
+                return (f"[{lay.say(over)}] " if over else "") + lay.say(row)
+        return self.text(r.layer)[r.line[0]:r.line[1]] if r.line else ""
+
     def words(self, layer, span) -> list[dict]:
-        """The word boxes a range of text covers."""
+        """The word boxes a range of text covers; a spot is its own."""
+        if isinstance(span, Spot):
+            return [{"page": span.page, "box": list(span.box)}]
         return [g for g in self.geometry(layer) if g["start"] < span[1] and span[0] < g["end"]]
 
     def _read(self, loc: dict, what: str):
@@ -454,7 +688,7 @@ class Worksheet:
             r = locators.resolve(self.m, loc)
         except (ValueError, KeyError) as e:
             r = {"status": "broken", "error": str(e)}
-        if r["status"] == "broken" or not (loc.get("quote") or {}).get("exact"):
+        if r["status"] == "broken" or not ("xywh" in (loc.get("select") or {}) or (loc.get("quote") or {}).get("exact")):
             self.errors.append(f"{what}: {r.get('error') or 'no quote fingerprint'} (build it again)")
             return None
         if r["status"] != "exact":
@@ -469,19 +703,23 @@ class Worksheet:
                 self.errors.append(f"{rid}: no locator (build it)")
             return None
         loc, sel = r["loc"], r["loc"]["select"]
-        layer = self.m.state.layer(loc["layer"])
-        read = parse(r["text"], self.decimal)
+        spot = _spot(sel) if "xywh" in sel else None
+        layer = _layer(self.m, loc["doc"]) if spot else self.m.state.layer(loc["layer"])
+        read = None if spot else parse(r["text"], self.decimal)
         fix = parse(str(d["read_as"]), self.decimal) if d.get("read_as") else None
         if d.get("read_as") and fix is None:
             self.errors.append(f"{rid}: read_as {d['read_as']!r} isn't a number")
             return None
         use = fix or read
         if use is None:
-            self.errors.append(f"{rid}: {r['text']!r} isn't exactly one number")
+            self.errors.append(f"{rid}: {r.get('text', 'a place on a page')!r} isn't exactly one number")
             return None
-        row = Row(rid, loc["doc"], layer, loc, r["text"].strip(), use[0], use[1] or (read and read[1]) or self.data.get("currency"),
+        row = Row(rid, loc["doc"], layer, loc, r.get("text", "").strip(), use[0], use[1] or (read and read[1]) or self.data.get("currency"),
                   str(d.get("category") or ""), {str(k): str(v) for k, v in (d.get("fields") or {}).items()},
                   str(d.get("label") or ""), corrected=bool(fix) and (read is None or fix[0] != read[0]), status=r["status"])
+        if spot:
+            row.span, row.page = spot, spot.page
+            return row
         row.span = tuple(sel["char"]) if "char" in sel else tuple(r["span"]) if r.get("span") else None
         if row.span:
             text = self.text(layer)
@@ -518,7 +756,7 @@ class Worksheet:
         for r in self.rows:
             key = (self.m.state.documents[r.doc], r.layer.text)
             for other in seen.get(key, []):
-                same = r.loc["select"] == other.loc["select"] or (r.span and other.span and r.span[0] < other.span[1] and other.span[0] < r.span[1])
+                same = r.loc["select"] == other.loc["select"] or overlap(r.span, other.span)
                 if same:
                     self.errors.append(f"{other.id} and {r.id} are the same number in the same document"
                                        + ("" if r.doc == other.doc else " (two copies of it)"))
@@ -529,7 +767,14 @@ class Worksheet:
     def ordered(self, rows) -> list[Row]:
         """Rows as a reader meets them: documents in the order first listed, then down the page."""
         docs = list(dict.fromkeys(r.doc for r in self.rows))
-        return sorted(rows, key=lambda r: (docs.index(r.doc), r.span or (0, 0), self.rows.index(r)))
+        return sorted(rows, key=lambda r: (docs.index(r.doc), self._at(r), self.rows.index(r)))
+
+    def _at(self, r: Row) -> tuple:
+        if not r.typed:
+            return r.span or (0, 0)
+        y = (r.span.box[1] + r.span.box[3]) / 2             # after the last word printed above it or on its line
+        before = [g["end"] for g in self.geometry(r.layer) if (g["page"], g["box"][1]) < (r.span.page, y)]
+        return (max(before, default=0), int(y * 1e4))
 
     def _work(self):
         self.scope = {r.id: ("row", r) for r in self.rows} | {n: ("given", g) for n, g in self.given.items()}
@@ -597,15 +842,15 @@ class Worksheet:
                 r = self._read(loc, f"left out ({g['why']})")
                 if r is None:
                     return
-                layer = self.m.state.layer(r["loc"]["layer"])
-                span = tuple(r["loc"]["select"]["char"]) if "char" in r["loc"]["select"] else tuple(r["span"] or (0, 0))
-                spans.append({"doc": r["loc"]["doc"], "layer": layer, "span": span, "text": r["text"], "why": g["why"]})
+                sel = r["loc"]["select"]
+                layer = _layer(self.m, r["loc"]["doc"]) if "xywh" in sel else self.m.state.layer(r["loc"]["layer"])
+                span = _spot(sel) if "xywh" in sel else tuple(r["loc"]["select"]["char"]) if "char" in r["loc"]["select"] else tuple(r["span"] or (0, 0))
+                spans.append({"doc": r["loc"]["doc"], "layer": layer, "span": span, "text": r.get("text") or f"(page {span.page}, not text)", "why": g["why"]})
                 placed.append((layer.text, span, "left", g["why"]))
             self.left_out.append({"why": g["why"], "numbers": spans})
         for g in self.left_out:
             for x in g["numbers"]:
-                hit = next((r for r in self.rows if r.span and r.layer.text == x["layer"].text
-                            and r.span[0] < x["span"][1] and x["span"][0] < r.span[1]), None)
+                hit = next((r for r in self.rows if r.layer.text == x["layer"].text and overlap(r.span, x["span"])), None)
                 if hit and any(how != "check" for _, how in hit.uses):
                     self.errors.append(f"{hit.id} is used in a calculation and also left out ({g['why']})")
         for c in self.data.get("cover") or []:
@@ -616,10 +861,10 @@ class Worksheet:
                 continue
             text = self.text(layer)
             a, b = loc["select"]["char"]
-            found = find(text, a, b, self.decimal, c.get("whole", False))
+            found = self.layout(layer).find(a, b, self.decimal, c.get("whole", False))
             tally, loose = Counter(), []
             for x in found:
-                hit = next((p for p in placed if p[0] == layer.text and p[1][0] < x["end"] and x["start"] < p[1][1]), None)
+                hit = next((p for p in placed if p[0] == layer.text and overlap(p[1], (x["start"], x["end"]))), None)
                 if hit is None:
                     ln = line_of(text, x["start"], x["end"])
                     loose.append({"doc": loc["doc"], "layer": layer, "span": (x["start"], x["end"]), "value": x["value"],
@@ -637,17 +882,25 @@ class Worksheet:
             for g in self.geometry(layer):
                 w = text[g["start"]:g["end"]]
                 if a <= g["start"] and g["end"] <= b and g.get("conf") is not None and g["conf"] < LOW_CONFIDENCE \
-                        and sum(ch.isdigit() for ch in w) >= 3 and not _DATE.fullmatch(w) \
+                        and sum(ch.isdigit() for ch in w) >= max(3, sum(ch.isalpha() for ch in w)) \
+                        and not _DATE.fullmatch(w) and not re.fullmatch(r"(?:19|20)\d\d\W?|\W?\d\d-\d{3,7}", w) \
                         and not any(x["start"] < g["end"] and g["start"] < x["end"] for x in found) \
-                        and not any(p[0] == layer.text and p[1][0] < g["end"] and g["start"] < p[1][1] for p in placed):
+                        and not any(p[0] == layer.text and overlap(p[1], (g["start"], g["end"])) for p in placed):
                     unsure.append({"doc": loc["doc"], "layer": layer, "span": (g["start"], g["end"]), "text": w})
             pages = [locators.page_of(text, a), locators.page_of(text, max(a, b - 1))] if "\f" in text else [1, 1]
+            unread = [{"doc": loc["doc"], "layer": layer, "span": s, "text": f"page {s.page}"}
+                      for s in unread_spots(self.m, loc["doc"], self.geometry(layer), pages[0], None if b >= len(text) else pages[1])
+                      if not any(p[0] == layer.text and overlap(p[1], s) for p in placed)] if _whole_range(text, a, b) else []
             self.cover.append({"doc": loc["doc"], "layer": layer, "span": (a, b), "pages": pages, "whole": bool(c.get("whole")),
-                               "all": a == 0 and b == len(text), "found": len(found), "tally": tally, "loose": loose, "unsure": unsure})
+                               "all": a == 0 and b == len(text), "found": len(found), "tally": tally, "loose": loose, "unsure": unsure, "unread": unread})
             if loose:
                 self.issues.append({"cover": loc["doc"][:19], "error": f"{len(loose)} amount{'s' * (len(loose) != 1)} neither used nor "
                                     "left out: " + ", ".join(text[x["span"][0]:x["span"][1]] for x in loose[:8])
                                     + (" …" if len(loose) > 8 else "")})
+            if unread:
+                on = Counter(x["span"].page for x in unread)
+                self.issues.append({"cover": loc["doc"][:19], "error": f"print that OCR read nothing from, in {len(unread)} place{'s' * (len(unread) != 1)} ("
+                                    + ", ".join(f"page {n}: {k}" for n, k in on.items()) + "): look at the page; worksheet find lists them"})
         covered = {(c["doc"]) for c in self.cover}
         self.uncovered = [d for d in dict.fromkeys(r.doc for r in self.rows) if self.cover and d not in covered]
         fixed = [r.id for r in self.rows if r.corrected]
@@ -657,7 +910,7 @@ class Worksheet:
     # reporting
 
     def source(self, r: Row) -> str:
-        return locators.format({k: r.loc[k] for k in ("doc", "layer", "select")})
+        return locators.format({k: r.loc[k] for k in ("doc", "layer", "select") if k in r.loc})
 
     def summary(self) -> dict:
         """For the agent: what it came to, and what needs attention."""
@@ -678,7 +931,7 @@ class Worksheet:
         num = lambda v: {"exact": format(v.amount, "f"), "shown": show(v.amount, v.unit)}
         return {"title": self.title,
                 "numbers": [{"id": r.id, "locator": r.loc, "printed": r.printed, "value": format(r.value, "f"),
-                             **({"read_as": True} if r.corrected else {}), **({"ocr_confidence": r.conf} if r.conf is not None else {}),
+                             **({"read_as": True} if r.corrected else {}), **({"from_picture": True} if r.typed else {}), **({"ocr_confidence": r.conf} if r.conf is not None else {}),
                              "category": r.category, "fields": r.fields, "used_in": [n or "a check" for n, _ in r.uses]} for r in self.rows],
                 "given": [{k: g[k] for k in ("name", "value", "why")} for g in self.given.values()],
                 "calculations": [{"name": c.name, "title": c.title, "formula": c.formula, "arithmetic": c.value.shown,
@@ -686,11 +939,17 @@ class Worksheet:
                 "checks": [{"formula": c["formula"], "why": c["why"], "holds": c["ok"], "left": num(c["left"]), "right": num(c["right"])}
                            for c in self.checks],
                 "covered": [{"doc": c["doc"], "layer": c["layer"].id, "char": list(c["span"]), "amounts": c["found"],
+                             **({"unread_print": [x["span"].select for x in c["unread"]]} if c["unread"] else {}),
                              "unaccounted": [{"char": list(x["span"]), "text": x["text"]} for x in c["loose"]],
                              "ocr_unsure": [{"char": list(x["span"]), "text": x["text"]} for x in c["unsure"]]} for c in self.cover],
-                "left_out": [{"why": g["why"], "numbers": [{"doc": x["doc"], "char": list(x["span"]), "text": x["text"]} for x in g["numbers"]]}
+                "left_out": [{"why": g["why"], "numbers": [{"doc": x["doc"], **select(x["span"]), "text": x["text"]} for x in g["numbers"]]}
                              for g in self.left_out],
                 "issues": self.issues}
+
+
+def _whole_range(text: str, a: int, b: int) -> bool:
+    """Whether a range is whole pages (the looks of a page can't be matched to part of its text)."""
+    return (a == 0 or text[a - 1] == "\f") and (b >= len(text) or text[b] == "\f" or text[b - 1] == "\f")
 
 
 def _why(e: Exception) -> str:
@@ -967,19 +1226,36 @@ def _compare(op, a, b) -> bool:
 
 
 def listing(m: Matter, doc: str, pages=None, decimal=".", whole=False) -> list[dict]:
-    """Every amount in a document, for a plan: its locator, its line, and which on the line it is."""
+    """Every amount in a document, for a plan: its locator, its line, and which on the line it is. ``row``
+    is what is printed beside it, where the text has the line in pieces; ``above`` the label over it."""
     layer = _layer(m, doc)
     text = m.objects.get_text(layer.text)
     a, b = locators.page_range(text, pages) if pages else (0, len(text))
     from .produce import geometry
-    unsure = [g for g in geometry(m, layer.id) if g.get("conf") is not None and g["conf"] < LOW_CONFIDENCE]
-    out, on = [], {}
-    for x in find(text, a, b, decimal, whole):
+    geo = geometry(m, layer.id)
+    layout = Layout(geo, text)
+    out, on, flat = [], {}, lambda s: " ".join(s.split())
+    for x in layout.find(a, b, decimal, whole):
         ln = line_of(text, x["start"], x["end"])
         on.setdefault(ln, []).append(x)
+        mine = [g for g in geo if g["start"] < x["end"] and x["start"] < g["end"]]
+        row, over = layout.beside(mine)
+        line, row = text[ln[0]:ln[1]], layout.say(row)
+        odd = any(g.get("conf") is not None and g["conf"] < LOW_CONFIDENCE for g in mine)
         out.append({"loc": f"doc:{doc[7:23]}@{layer.id[7:23]}#char={x['start']},{x['end']}", "text": text[x["start"]:x["end"]],
                     "value": None if x["value"] is None else format(x["value"], "f"), "page": locators.page_of(text, x["start"]),
-                    "n": len(on[ln]), "line": text[ln[0]:ln[1]],
+                    "n": len(on[ln]), "line": line,
+                    **({"row": row} if row and flat(row) != flat(line) else {}), **({"above": layout.say(over)} if over else {}),
                     **({"unreadable": "looks like an amount OCR garbled: look at the page (view open), then give read_as"} if x["value"] is None else {}),
-                    **({"ocr_unsure": True} if any(g["start"] < x["end"] and x["start"] < g["end"] for g in unsure) else {})})
+                    **({"ocr_unsure": True} if odd else {})})
+    odd = [x for x in out if x["value"] is None]
+    if decimal == "." and len(odd) > 1 and all(re.fullmatch(r"(?:\d{1,3}\.)*\d+,\d\d", x["text"]) for x in odd):
+        for x in odd:
+            x["unreadable"] = "a comma for the decimals? find again with --decimal ,"
+    span = (pages, pages) if isinstance(pages, int) else pages or (1, None)
+    for s in unread_spots(m, doc, geo, *span):
+        row, over = layout.beside([{"page": s.page, "box": list(s.box)}])
+        x, y, w, h = s.select["xywh"]
+        out.append({"loc": f"doc:{doc[7:23]}#page={s.page}&xywh={x},{y},{w},{h}", "page": s.page, "value": None, "row": layout.say(row),
+                    "unread": "print OCR made nothing of: look at it (view open). If it's an amount, use this loc, with read_as"})
     return out

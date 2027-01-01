@@ -16,7 +16,7 @@ import html
 from dataclasses import dataclass, field
 
 from . import locators
-from .worksheet import Calc, Row, Worksheet, exact, show, show_read
+from .worksheet import Calc, Row, Spot, Worksheet, exact, overlap, select, show, show_read
 
 DPI = 130
 MARGIN = 236                    # points beside a page drawn 612 wide
@@ -78,10 +78,13 @@ class Pictures:
         a = self.page(r.doc, r.page)
         h, w = a.shape[:2]
         mine = [g["box"] for g in ws.words(r.layer, r.span) if g["page"] == r.page]
-        top, bottom = min(b[1] for b in mine), max(b[3] for b in mine)
-        mid = [(g["box"], (g["box"][1] + g["box"][3]) / 2) for g in ws.geometry(r.layer) if g["page"] == r.page]
-        line = [b for b, y in mid if top <= y <= bottom]
-        pad = 0.35 * (bottom - top)
+        row, over = ws.layout(r.layer).beside(ws.words(r.layer, r.span))
+        line = [g["box"] for g in row] + mine
+        # a tilted line needs all its words' height; a form's box is known by the label printed over it
+        top, bottom = min(b[1] for b in line), max(b[3] for b in line)
+        pad = 0.35 * (max(b[3] for b in mine) - min(b[1] for b in mine))
+        if over:
+            top = min(top, *(g["box"][1] for g in over))
         x0, x1 = min(b[0] for b in line) - .01, max(b[2] for b in line) + .01
         # room for the picture's own words: a lone number still shows what's around it
         x0, x1 = max(0, min(x0, mine[0][0] - .25)), min(1, max(x1, mine[-1][2] + .05))
@@ -121,10 +124,12 @@ def _use_lines(ws: Worksheet, r: Row) -> list[str]:
 
 def _notes(ws: Worksheet, r: Row) -> list[tuple[str, str, bool]]:
     """A number's margin note: (text, color, bold) lines."""
-    ink, ocr = "#222222", r.conf is not None
+    ink, ocr = "#222222", r.conf is not None or r.typed
     titles = {c.name: c.title for c in ws.calcs}
     lines = [(f"{r.id}   {'read as ' if ocr or r.corrected else ''}{show_read(r.value, r.unit)}", ink, True)]
-    if r.corrected:
+    if r.typed:
+        lines.append(("by your agent, from the picture: OCR lost it", AMBER, False))
+    elif r.corrected:
         lines.append((f"corrected: the text says {r.printed}", AMBER, False))
     elif r.unsure:
         lines.append(("OCR unsure: compare with the page", AMBER, False))
@@ -132,6 +137,21 @@ def _notes(ws: Worksheet, r: Row) -> list[tuple[str, str, bool]]:
     if what and [what.lower()] != [titles.get(n, "").lower() for n, _ in r.uses]:
         lines.append((what, GREY, False))
     return lines + [(s, ink if r.uses else GREY, False) for s in _use_lines(ws, r)]
+
+
+def _short_note(ws: Worksheet, r: Row) -> list[tuple[str, str, bool]]:
+    """The same in as few lines as it takes, for a page with too many numbers to say it all beside each:
+    what the number is, is printed on its line, and in the table."""
+    titles, done = {c.name: c for c in ws.calcs}, []
+    for name, how in r.uses:
+        if how != "check":
+            c = titles[name]
+            done.append(f"{how} {c.title}" + (f" {show(c.running[r.id], c.value.unit)}" if r.id in c.running and len(c.rows) > 1 else ""))
+    if not done:
+        done = ["in a check" if r.uses else "not used"]
+    odd = "from the picture: OCR lost it" if r.typed else f"corrected from {r.printed}" if r.corrected else "OCR unsure: compare" if r.unsure else ""
+    return [(f"{r.id}  {show_read(r.value, r.unit)}  " + "; ".join(done), AMBER if odd else "#222222" if r.uses else GREY, False)] \
+        + ([(odd, AMBER, False)] if odd else [])
 
 
 def _wrap(font, text: str, size: float, width: float) -> list[str]:
@@ -167,13 +187,15 @@ def places(ws: Worksheet) -> list[tuple[str, int, list]]:
             put("row", r, r.doc, r.layer, r.span)
     for g in ws.left_out:
         for x in g["numbers"]:
-            if not any(r.span and r.layer.text == x["layer"].text and r.span[0] < x["span"][1] and x["span"][0] < r.span[1] for r in ws.rows):
+            if not any(r.layer.text == x["layer"].text and overlap(r.span, x["span"]) for r in ws.rows):
                 put("left", x, x["doc"], x["layer"], x["span"])
     for c in ws.cover:
         for x in c["loose"]:
             put("loose", x, x["doc"], x["layer"], x["span"])
         for x in c["unsure"]:
             put("unsure", x, x["doc"], x["layer"], x["span"])
+        for x in c["unread"]:
+            put("unread", x, x["doc"], x["layer"], x["span"])
     docs = list(dict.fromkeys([r.doc for r in ws.rows] + [d for d, _ in at]))
     return [(d, n, at[d, n]) for d, n in sorted(at, key=lambda k: (docs.index(k[0]), k[1]))]
 
@@ -199,24 +221,34 @@ def _draw(ws, pics, place, index, last_page, final) -> Sheet:
     font, bold = pymupdf.Font("helv"), pymupdf.Font("hebo")
     fallback = pymupdf.Font("cjk")
     tint, inner = colors(ws), MARGIN - 34
-    lead = NOTE_SIZE * 1.25
 
     def box(layer, span):
         bs = [g["box"] for g in ws.words(layer, span) if g["page"] == n]
         return pymupdf.Rect(min(b[0] for b in bs) * W - 2, min(b[1] for b in bs) * H - 1.5,
                             max(b[2] for b in bs) * W + 2, max(b[3] for b in bs) * H + 1.5)
 
+    def height(ls, size):
+        return sum(len(_wrap(bold if h else font, t, size, inner)) for t, _, h in ls) * size * 1.25 + 5
+    numbers = [x for kind, x, _, _ in items if kind == "row"]
+    crowded = len(numbers) > 12 and sum(height(_notes(ws, x), NOTE_SIZE) for x in numbers) > H * .86
+    size = NOTE_SIZE - 1.4 if crowded else NOTE_SIZE
+    lead = size * 1.25
+
     notes = []                  # [y wanted, box or None, color, lines]
-    boxes, links, says = [], [], []
+    boxes, links, says, lost = [], [], [], 0
     for kind, x, layer, span in items:
         b = box(layer, span)
-        color = {"left": GREY, "loose": RED, "unsure": AMBER}.get(kind) or (tint[x.category] if x.uses else GREY)
+        color = {"left": GREY, "loose": RED, "unsure": AMBER, "unread": AMBER}.get(kind) or (tint[x.category] if x.uses else GREY)
         boxes.append((kind, b, color))
-        loc = locators.format({"doc": doc, "layer": layer.id, "select": {"char": list(span)}})
+        loc = _at({"doc": doc, "layer": layer, "span": span})
         if kind == "row":
-            lines = _notes(ws, x)
+            lines = _short_note(ws, x) if crowded else _notes(ws, x)
         elif kind == "loose":
             lines = [(f"{x['text'].strip()}: not accounted for", RED, True), ("neither used nor left out", RED, False)]
+        elif kind == "unread":
+            links.append((b, loc, "OCR read nothing here: is it an amount?"))
+            lost += 1
+            continue
         elif kind == "unsure":
             lines = [(f"OCR read “{x['text']}”, and wasn’t sure", AMBER, False), ("not on the worksheet: is it an amount?", AMBER, False)]
         else:
@@ -224,7 +256,7 @@ def _draw(ws, pics, place, index, last_page, final) -> Sheet:
             continue
         links.append((b, loc, "; ".join(t for t, _, _ in lines)))
         says.append("; ".join(t for t, _, _ in lines))
-        wrapped = [(s, c, h) for t, c, h in lines for s in _wrap(bold if h else font, t, NOTE_SIZE, inner)]
+        wrapped = [(s, c, h) for t, c, h in lines for s in _wrap(bold if h else font, t, size, inner)]
         notes.append([(b.y0 + b.y1) / 2 - lead * .7, b, color, wrapped])
     notes.sort(key=lambda t: (round(t[0]), -t[1].x1))
 
@@ -245,12 +277,14 @@ def _draw(ws, pics, place, index, last_page, final) -> Sheet:
             foot.append((f"= {c.value.shown}", False))
     if final:
         foot += [(f"{'Holds' if c['ok'] else 'DOES NOT HOLD'}: {c['said']}", not c["ok"]) for c in ws.checks]
-    foot = [(s, h) for t, h in foot for s in _wrap(bold if h else font, t, NOTE_SIZE, inner)]
+    if lost:
+        foot.insert(0, (f"OCR read nothing from {lost} place{'s' * (lost != 1)} on this page (amber, dashed): look for amounts there", True))
+    foot = [(s, h) for t, h in foot for s in _wrap(bold if h else font, t, size, inner)]
     says += [t for t, _ in foot]
     foot_h = len(foot) * lead + 12 if foot else 0
 
     # notes go beside their numbers, pushed apart where they'd overlap; a page with more than fit gets longer
-    gap, y = 5, 8.0
+    gap, y = 2.2 if crowded else 5, 8.0
     for t in notes:
         t.append(max(y, t[0]))
         y = t[4] + len(t[3]) * lead + gap
@@ -276,7 +310,7 @@ def _draw(ws, pics, place, index, last_page, final) -> Sheet:
     pg.draw_line((W, 0), (W, full), color=(.8, .82, .86), width=.7)
     for kind, b, color in boxes:
         c = _rgb(color)
-        if kind in ("left", "unsure"):
+        if kind in ("left", "unsure", "unread"):
             pg.draw_rect(b, color=c, width=.6, dashes="[2 2] 0")
         else:
             pg.draw_rect(b, color=c, width=1.3, fill=c, fill_opacity=.13)
@@ -286,7 +320,7 @@ def _draw(ws, pics, place, index, last_page, final) -> Sheet:
         f = bold if heavy else font
         for ch_font, run in _runs(text, f, fallback):
             tw = pymupdf.TextWriter(pg.rect, color=_rgb(color))
-            _, end = tw.append((x, y), run, font=ch_font, fontsize=NOTE_SIZE)
+            _, end = tw.append((x, y), run, font=ch_font, fontsize=size)
             draw = tw.write_text            # MuPDF's, not a file's
             draw(pg)
             x = end.x
@@ -344,6 +378,9 @@ class Viewed:
         at = None
         if layer is not None and span is not None and not cells:
             text = self.ws.text(layer)
+            if isinstance(span, Spot):
+                a, b = locators.page_range(text, span.page)
+                span = (a, max(a + 1, b))
             at = locators.page_of(text, span[0]) if "\f" in text else 1
         if (doc, at) not in self._cites:
             r = Resolved("", "exact", doc=doc)
@@ -433,11 +470,20 @@ def _cover_html(v: Viewed) -> str:
     if odd:
         out.append('<p class="adhoc-ws-warn">OCR was unsure of these digits, and they don’t read as amounts. Compare them with the page: '
                    + ", ".join(f'<a href="loc:{_at(x)}" data-mode="page">{e(x["text"])}</a>' for x in odd) + "</p>")
+    lost = {}
+    for c in ws.cover:
+        for x in c["unread"]:
+            lost.setdefault((x["doc"], x["span"].page), []).append(x)
+    for (doc, n), xs in lost.items():
+        out.append(f'<p class="adhoc-ws-warn"><b>{v.cite(doc)}, page {n}</b>: there is print in {len(xs)} place{"s" * (len(xs) != 1)} that OCR read '
+                   'nothing from, so an amount there is not on this worksheet or in these counts. Look at the page: '
+                   + ", ".join(f'<a href="loc:{_at(x)}" data-mode="page">{i}</a>' for i, x in enumerate(xs[:20], 1)) + (" …" if len(xs) > 20 else "") + "</p>")
     if not ws.cover:
         out.append('<p class="adhoc-ws-cover adhoc-ws-bad">Nothing here says whether other amounts in the documents were missed.</p>')
     elif any(c["found"] for c in ws.cover):
         out.append('<p class="adhoc-ws-fine">Found by code, not by the agent: anything printed with cents, a thousands comma or a currency '
-                   "sign. An amount OCR lost or garbled past recognizing isn’t found this way; a check against the document’s own totals catches that.</p>")
+                   "sign" + (", and whole numbers that aren’t years or the numbers of forms and lines (under 100, only one right after its line’s number)" if any(c["whole"] for c in ws.cover) else "")
+                   + ". An amount OCR garbled past recognizing isn’t found this way; a check against the document’s own totals catches that.</p>")
     if ws.left_out:
         out.append("<details><summary>The amounts left out</summary>" + "".join(
             f'<p>{e(g["why"])}: ' + ", ".join(f'<a href="loc:{_at(x)}">{e(x["text"].strip())}</a>' for x in g["numbers"]) + "</p>"
@@ -451,7 +497,8 @@ def _whole_pages(ws, c) -> bool:
 
 
 def _at(x) -> str:
-    return locators.format({"doc": x["doc"], "layer": x["layer"].id, "select": {"char": list(x["span"])}})
+    spot = isinstance(x["span"], Spot)
+    return locators.format({"doc": x["doc"], **({} if spot else {"layer": x["layer"].id}), "select": select(x["span"])})
 
 
 def _numbers_html(v: Viewed) -> str:
@@ -465,15 +512,16 @@ def _numbers_html(v: Viewed) -> str:
             head = cite
         loc = ws.source(r)
         png = v.pics.strip(ws, r)
-        mode = ' data-mode="page"' if r.conf is not None else ""
-        printed = f'<span data-text="{loc}">{e(r.printed)}</span>'
+        mode = ' data-mode="page"' if r.conf is not None or r.typed else ""
+        printed = "" if r.typed else f'<span data-text="{loc}">{e(r.printed)}</span>'
         if png:
-            see = f'<a href="loc:{loc}"{mode}>{v.img(png, r.printed, "adhoc-ws-strip")}</a>'
+            see = f'<a href="loc:{loc}"{mode}>{v.img(png, r.printed or show_read(r.value, r.unit), "adhoc-ws-strip")}</a>'
         else:
             a, b = r.line or r.span or (0, 0)
             line = locators.format({"doc": r.doc, "layer": r.layer.id, "select": {"char": [a, b]}})
             see = f'<a href="loc:{loc}"><span data-text="{line}">{e(ws.text(r.layer)[a:b])}</span></a>' if b else ""
-        note = f'<br><span class="adhoc-ws-warn">corrected by your agent: the text says “{printed}”</span>' if r.corrected else \
+        note = '<br><span class="adhoc-ws-warn">read from the picture by your agent: OCR has nothing here</span>' if r.typed else \
+            f'<br><span class="adhoc-ws-warn">corrected by your agent: the text says “{printed}”</span>' if r.corrected else \
             '<br><span class="adhoc-ws-warn">OCR was unsure: compare with the picture</span>' if r.unsure else ""
         what = " · ".join([e(x) for x in (r.category, r.label) if x] + [f"{e(k)}: {e(r.fields[k])}" for k in fields if k in r.fields])
         uses = "<br>".join(e(s) for s in _use_lines(ws, r))
@@ -593,7 +641,8 @@ def write_docx(w, v: Viewed, pages: bool):
     for r in ws.ordered(ws.rows):
         cells = t.add_row().cells
         cells[0].text = r.id
-        cells[1].text = show_read(r.value, r.unit) + (f"\ncorrected: the text says “{r.printed}”" if r.corrected else
+        cells[1].text = show_read(r.value, r.unit) + ("\nread from the picture: OCR has nothing here" if r.typed else
+                                                     f"\ncorrected: the text says “{r.printed}”" if r.corrected else
                                                      "\nOCR was unsure" if r.unsure else "")
         cells[2].text = "\n".join([" · ".join(x for x in (r.category, r.label, *r.fields.values()) if x), *_use_lines(ws, r)])
         cells[3].text = plain(v.row_cite(r))
@@ -638,8 +687,8 @@ def write_xlsx(ws: Worksheet, out, names: dict | None = None) -> dict:
     at = {}
     for i, r in enumerate(ws.ordered(ws.rows), 2):
         at["row", r.id] = ("Numbers", i)
-        note = f"corrected: the text says {r.printed}" if r.corrected else "OCR unsure: compare with the page" if r.unsure else ""
-        line = ws.text(r.layer)[r.line[0]:r.line[1]] if r.line else ""
+        note = "read from the picture by the agent: OCR has nothing here" if r.typed else f"corrected: the text says {r.printed}" if r.corrected else "OCR unsure: compare with the page" if r.unsure else ""
+        line = ws.printed_line(r)
         put(nums, i, [r.id, float(r.value), safe(r.printed), r.category, *[r.fields.get(k, "") for k in fields], r.label,
                       names.get(r.doc, r.doc), r.page, safe(line), note, ws.source(r)])
         nums.cell(i, 2).number_format = "#,##0.00##"
