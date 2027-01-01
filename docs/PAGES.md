@@ -104,6 +104,10 @@ through to its source.
   broken reference, and export lists them apart from quotations
   (`interpretations` in the provenance). See [DATA.md](DATA.md).
 
+  A **worksheet** (`::worksheet{#id}`, `:calc{#id of=name}`) is arithmetic
+  on numbers in documents, worked out each time the page is shown
+  ([WORKSHEETS.md](WORKSHEETS.md)).
+
   Formatting and pictures aren't stored with the text layers. They're
   recomputed from the original, so documents ingested before this existed
   get them too.

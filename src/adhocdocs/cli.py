@@ -2546,11 +2546,13 @@ def page(argv=None):
         argv[i:i + 2] = ["ref-search"]
     elif argv[i:i + 2] == ["ref", "list"]:
         argv[i:i + 2] = ["ref-list"]
+    elif argv[i:i + 2] == ["ref", "worksheet"]:
+        argv[i:i + 2] = ["ref-worksheet"]
     elif argv[i:i + 2] == ["ref", "judge"]:
         argv[i:i + 2] = ["ref-judge"]
     elif argv[i:i + 1] == ["ref"]:
-        print(json.dumps({"error": "page ref what? page ref add | ref search | ref judge | ref list "
-                                   "(or ref-add, ref-search, ref-judge, ref-list); each has --help"}), file=sys.stderr)
+        print(json.dumps({"error": "page ref what? page ref add | ref search | ref judge | ref list | ref worksheet "
+                                   "(or ref-add, ref-search, ref-judge, ref-list, ref-worksheet); each has --help"}), file=sys.stderr)
         sys.exit(2)
     if argv[i:i + 1] == ["help"]:
         topic = argv[i + 1] if len(argv) > i + 1 else None
@@ -2667,6 +2669,12 @@ an elided quotation (in order).""")
     s.add_argument("list_file")
     s.add_argument("--point", help="only the items supporting this key-set point")
     s.add_argument("--replace", action="store_true")
+    s = sub.add_parser("ref-worksheet", help="page ref worksheet <file> <id> <worksheet file>: arithmetic to show "
+                                             "with ::worksheet and :calc (worksheet --help)")
+    s.add_argument("file")
+    s.add_argument("id")
+    s.add_argument("worksheet_file")
+    s.add_argument("--replace", action="store_true")
     s = sub.add_parser("refs-update", help="page refs update <file>")
     s.add_argument("file")
     s = sub.add_parser("docs", help="the documents a page cites, in order (--list to write them as a list file)")
@@ -2768,6 +2776,8 @@ an elided quotation (in order).""")
             out(pages.judge_ref(m, a.file, a.id, a.loc, a.verdict, a.why))
         elif a.cmd == "ref-list":
             out(pages.add_list_ref(m, a.file, a.id, a.list_file, a.point, a.replace))
+        elif a.cmd == "ref-worksheet":
+            out(pages.add_worksheet_ref(m, a.file, a.id, a.worksheet_file, a.replace))
         elif a.cmd == "ref-search":
             if len(a.why) > len(a.against):
                 raise pages.PageError("each --why goes with the --against before it")
@@ -2794,6 +2804,98 @@ an elided quotation (in order).""")
     except pages.PageError as e:
         print(json.dumps({"error": str(e)}), file=sys.stderr)
         sys.exit(1)
+
+
+# -- worksheet -------------------------------------------------------------------------------
+
+WORKSHEET_HELP = """\
+Arithmetic on numbers in documents (invoices, statements, tax forms) that the
+reader can check: you say which numbers, what each is, and the formula; the
+code reads the numbers from the documents and does the math. Never add up
+numbers yourself for the user to rely on.
+
+  worksheet find DOC [--pages 1-3]     every amount in a document, a line each: its loc, its line,
+                                       which on the line (n), what is printed beside it (row) and
+                                       over it (above). On a scan, also print OCR got nothing from
+                                       (unread). --whole: whole numbers too, for tax forms in whole
+                                       dollars
+  worksheet build plan.json -o worksheets/x.worksheet.json
+                                       find the plan's numbers and work it out; says what it came to,
+                                       and what is unaccounted for
+  worksheet check FILE                 the same for a worksheet already built
+  worksheet xlsx FILE -o files/x.xlsx  an Excel file with live formulas, to hand over (view deliver)
+  gallery build worksheet plan.json -o pages/x.md
+                                       the worksheet and a page that shows it, the usual way: each
+                                       result with its arithmetic, every number with a picture of its
+                                       line, and the documents' pages with the numbers boxed and what
+                                       was done with each in the margin (gallery show worksheet)
+  page ref worksheet page.md w FILE    show one in a page of yours: ::worksheet{#w},
+                                       ::worksheet{#w as=pages}, and :calc{#w of=NAME} for a result
+                                       in a sentence, so you never type it
+
+A worksheet file is itself a plan: edit it and build it again (--replace).
+""" + "The plan:\n" + __import__("adhocdocs.worksheet", fromlist=["x"]).__doc__.split("::\n", 1)[1]
+
+
+@run
+def worksheet(argv=None):
+    from . import pages, worksheet as wk
+    p = parser("worksheet", WORKSHEET_HELP)
+    sub = p.add_subparsers(dest="cmd", required=True)
+    s = sub.add_parser("find", help="every amount in a document")
+    s.add_argument("doc", help="a doc locator, a hash prefix, or part of its file name")
+    s.add_argument("--pages", help="3, or 1-3")
+    s.add_argument("--whole", action="store_true", help="whole numbers without a comma too")
+    s.add_argument("--decimal", choices=[".", ","], default=".", help="',' for 1.234,56")
+    s.add_argument("--past-screen", metavar="WHY", help="as for text: only when the user said to")
+    s = sub.add_parser("build", help="find a plan's numbers, do the math, write the worksheet")
+    s.add_argument("plan", help="a JSON file, or - for stdin")
+    s.add_argument("-o", "--out", required=True)
+    s.add_argument("--replace", action="store_true")
+    s = sub.add_parser("check", help="read the numbers and do the math again")
+    s.add_argument("file")
+    s = sub.add_parser("xlsx", help="write an Excel file with live formulas")
+    s.add_argument("file")
+    s.add_argument("-o", "--out", required=True)
+    matter_everywhere(sub)
+    a = p.parse_args(argv)
+    m = Matter.find(a.matter)
+    if a.cmd == "find":
+        try:
+            docs = pages._docs_for(m, a.doc)
+        except pages.PageError as e:
+            raise ValueError(str(e))
+        if len({m.state.documents.get(d) for d in docs}) != 1:
+            raise ValueError(f"{a.doc!r} names {len(docs)} documents: " + "; ".join(pages._describe(m, d) for d in docs[:10]))
+        _screened(m, docs[0], a.past_screen)
+        span = [int(x) for x in a.pages.split("-")] if a.pages else None
+        for x in wk.listing(m, docs[0], span and (span if len(span) == 2 else span[0]), a.decimal, a.whole):
+            out(x)
+    elif a.cmd == "build":
+        plan = json.loads(sys.stdin.read() if a.plan == "-" else Path(a.plan).read_text(encoding="utf-8"))
+        if Path(a.out).exists() and not a.replace:
+            raise ValueError(f"{a.out} exists: pass --replace")
+        try:
+            data = wk.build(m, plan)
+        except wk.Unclear as e:
+            for x in e.problems:
+                out(x)
+            raise
+        wk.save(a.out, data)
+        out({"written": a.out, **wk.Worksheet(m, data).summary()})
+    elif a.cmd == "check":
+        r = wk.Worksheet(m, wk.load(a.file)).summary()
+        out(r)
+        if "errors" in r:
+            sys.exit(1)
+    else:
+        from .worksheetview import write_xlsx
+        ws = wk.Worksheet(m, wk.load(a.file))
+        if ws.errors:
+            raise wk.WorksheetError("; ".join(ws.errors))
+        Path(a.out).parent.mkdir(parents=True, exist_ok=True)
+        out({**write_xlsx(ws, a.out, {r.doc: pages._doc_name(m, r.doc) for r in ws.rows} | {c["doc"]: pages._doc_name(m, c["doc"]) for c in ws.cover}),
+             "issues": ws.issues})
 
 
 # -- gallery ---------------------------------------------------------------------------------
@@ -4306,7 +4408,7 @@ def work(argv=None):
 
 def main():
     """``python -m adhocdocs.cli <command> …``"""
-    cmds = {"adhoc": adhoc, "idx": idx, "search": search, "layers": layers, "text": text, "list": list_, "ann": ann, "page": page, "view": view, "analyze": analyze, "produce": produce, "work": work, "raw": raw, "interp": interp, "graph": graph, "meta": meta, "gallery": gallery}
+    cmds = {"adhoc": adhoc, "idx": idx, "search": search, "layers": layers, "text": text, "list": list_, "ann": ann, "page": page, "view": view, "analyze": analyze, "produce": produce, "work": work, "raw": raw, "interp": interp, "graph": graph, "meta": meta, "gallery": gallery, "worksheet": worksheet}
     if len(sys.argv) < 2 or sys.argv[1] not in cmds:
         print(f"usage: python -m adhocdocs.cli {{{','.join(cmds)}}} …", file=sys.stderr)
         sys.exit(2)

@@ -49,6 +49,7 @@ to try on the sample matter:
 **Writing**
 
 - *"I need a report on the missing pallet. What are my options?"* Claude shows the report gallery: click the kind you want and say *"this one"* ([GALLERY.md](GALLERY.md)).
+- *"Add up the bank fees in these statements, and show me exactly which numbers you used."* Each number is boxed on its page, with how it was read and what was done with it beside it ([WORKSHEETS.md](WORKSHEETS.md)).
 - *"Write a chronology of the dispute as a page, quoting the documents for each entry."* Its entries then appear on the date cards.
 - *"Add the turning points of the dispute to the entities as dated events."*
 - *"Show me a timeline of the emails, one lane per thread."* Or: *"…of the chronology entries."*

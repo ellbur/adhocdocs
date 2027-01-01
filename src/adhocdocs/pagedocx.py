@@ -165,6 +165,13 @@ class Writer:
             run = para.add_run(" [" + text + "]")
             run.font.size = Pt(8)
             return
+        if d.kind == "calc":
+            _, err = literate.shown_as(self.page.m, d, r)
+            if err:
+                raise ValueError(f"reference {d.id}: {err}")
+            from .worksheetview import value_html
+            para.add_run(html.unescape(re.sub(r"<[^>]+>", "", value_html(self.worksheet_view(r), d.opts["of"]))))
+            return
         citation = self.page.cite(r, d.opts.get("signal"))
         if d.kind == "cite":
             self.cite_runs(para, citation)
@@ -207,6 +214,19 @@ class Writer:
                 para.add_run(" (")
                 self.cite_runs(para, citation)
                 para.add_run(")")
+
+    def worksheet_view(self, r):
+        from .pages import worksheet_view
+        return worksheet_view(self.page, r, "files")
+
+    def worksheet(self, token):
+        from .worksheetview import write_docx
+        self.written.add(token)
+        _, d, r = self.fills[token]
+        want, err = literate.shown_as(self.page.m, d, r)
+        if r.status == "broken" or err:
+            raise ValueError(f"reference {d.id}: {err or r.error}")
+        write_docx(self, self.worksheet_view(r), want == "pages")
 
     def cluster(self, token):
         """A cluster: its title and count as a heading, then its description as
@@ -274,6 +294,8 @@ class Writer:
                 content = inl.content.strip()
                 if TOKEN.fullmatch(content) and self.fills[content][1].kind in ("cluster", "cluster-end"):
                     self.cluster(content)
+                elif TOKEN.fullmatch(content) and self.fills[content][1].kind == "worksheet":
+                    self.worksheet(content)
                 elif TOKEN.fullmatch(content) and self.fills[content][1].kind in ("block", "interp-block"):
                     self.fill(self.doc.add_paragraph(), content, None)
                 else:

@@ -34,7 +34,7 @@ from pathlib import Path
 
 import yaml
 
-from .. import lists, literate, locators, pages
+from .. import lists, literate, locators, pages, worksheet
 from ..matter import Matter
 
 SHIPPED = Path(__file__).parent / "recipes"
@@ -165,7 +165,7 @@ class Builder:
         self.m, self.out = m, Path(out)
         self.stem = self.out.name.removesuffix(".md").removesuffix(".list.jsonl")
         self.meta, self.parts, self.refs, self.later = {}, [], [], []
-        self.lists, self.problems, self.show, self.found = {}, [], [], {}
+        self.lists, self.sheets, self.problems, self.show, self.found = {}, {}, [], [], {}
 
     # passages
 
@@ -248,6 +248,24 @@ class Builder:
         self.later.append(lambda path: pages.add_list_ref(self.m, path, rid, self.list_path(name)))
         self.parts.append(f':::cluster{{#{rid} title="{" ".join(title.split()).replace(chr(34), chr(39)).replace("}", ")")}"}}\n{text.strip()}\n:::')
 
+    # a worksheet
+
+    def worksheet(self, plan: dict) -> str:
+        """Arithmetic on numbers in documents (worksheet.py): its reference's id, for
+        ``::worksheet{#id}``, ``::worksheet{#id as=pages}`` and ``:calc{#id of=NAME}``."""
+        rid = f"w{len(self.later) + 1}"
+        base = self.m.workspace / "worksheets"
+        if Path.cwd().resolve() == self.m.workspace.resolve():
+            base = Path("worksheets")
+        path = base / f"{self.stem}{'-' + rid if self.sheets else ''}.worksheet.json"
+        try:
+            self.sheets[path] = worksheet.build(self.m, plan)
+        except worksheet.Unclear as e:
+            self.sheets[path] = None
+            self.problems += e.problems
+        self.later.append(lambda page: pages.add_worksheet_ref(self.m, page, rid, str(path.resolve())))
+        return rid
+
     # lists
 
     def list_path(self, name: str = "") -> Path:
@@ -275,13 +293,15 @@ class Builder:
             raise Unclear(self.problems)
         if not self.parts and not self.lists:
             raise GalleryError("the plan has nothing to show")
-        targets = [*([self.out] if self.parts else []), *self.lists]
+        targets = [*([self.out] if self.parts else []), *self.lists, *self.sheets]
         there = [str(p) for p in targets if p.exists()]
         if there and not replace:
             raise GalleryError(f"{', '.join(there)} exists: pass --replace, or give another -o")
         for p, (header, items) in self.lists.items():
             p.parent.mkdir(parents=True, exist_ok=True)
             lists.write(p, header, items)
+        for p, data in self.sheets.items():
+            worksheet.save(p, data)
         result = {"lists": [str(p) for p in self.lists]} if self.lists else {}
         if self.parts:
             self.out.parent.mkdir(parents=True, exist_ok=True)
@@ -297,7 +317,8 @@ class Builder:
                 draft.replace(self.out)
             finally:
                 draft.unlink(missing_ok=True)
-            result = {"page": str(self.out), **literate.summary(results), "problems": literate.problems(results), **result}
+            result = {"page": str(self.out), **literate.summary(results), "problems": literate.problems(results), **result,
+                      **({"worksheets": [str(p) for p in self.sheets]} if self.sheets else {})}
             self.show.insert(0, f"page view {self.out}")
         return {**result, "show": self.show}
 

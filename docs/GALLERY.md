@@ -36,6 +36,7 @@ A recipe is like an agent skill: a directory with instructions in Markdown
 | `chronology` | what happened, in order | a page, and a timeline of the same entries |
 | `two-sides` | each side's words on each issue, next to each other | a page |
 | `proof-chart` | what has to be shown, for and against, and the gaps | a page |
+| `worksheet` | numbers from the documents, added up, with the math in the margins | a page, and a [worksheet](WORKSHEETS.md) |
 | `who-knew` | people across, facts down, the first document for each | a page |
 | `cast` | who everyone is | a page |
 | `themes` | an overview in cards | a page of clusters, and lists |

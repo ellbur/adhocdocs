@@ -164,6 +164,7 @@ live with the code: module docstrings and `--help`.
 - [RECEIVED.md](RECEIVED.md): productions served on us: load files in, Bates and control numbers as names
 - [DATES.md](DATES.md): the date strip and date cards
 - [PAGES.md](PAGES.md): literate pages that quote and cite documents
+- [WORKSHEETS.md](WORKSHEETS.md): math on numbers in documents that a reader can check
 - [GALLERY.md](GALLERY.md): the report gallery: kinds of report to pick from, each a recipe built on pages and lists
 - [VIEWER.md](VIEWER.md): the document viewer
 - [CONTAINER.md](CONTAINER.md): the container, sign-in, the audit log, and Anthropic's terms

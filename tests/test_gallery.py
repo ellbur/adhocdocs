@@ -41,6 +41,7 @@ PLANS = {
         {"title": "D", "why": "W", "passage": MEMO_SAYS}, {"title": "E", "why": "W", "as": "text", "passage": NEVER}]},
     "traffic": {"title": "T"},
 }
+PLANS = dict(list(PLANS.items())[:3] + [("worksheet", {"title": "T", "rows": [], "calcs": []})] + list(PLANS.items())[3:])
 
 
 @pytest.fixture

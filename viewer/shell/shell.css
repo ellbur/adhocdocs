@@ -436,6 +436,13 @@ body.adhoc-presentation { max-width: 52em; padding: 4px 0 24px; }
 :root[data-theme="dark"] body.adhoc-pane figure.adhoc-interp, :root[data-theme="dark"] body.adhoc-pane span.adhoc-interp { background: var(--warn-bg); border-color: var(--warn-line); }
 :root[data-theme="dark"] body.adhoc-pane figure.adhoc-interp figcaption { color: var(--warn-ink); }
 :root[data-theme="dark"] body.adhoc-pane figure.adhoc-interp td, :root[data-theme="dark"] body.adhoc-pane figure.adhoc-interp th, :root[data-theme="dark"] body.adhoc-pane figure.adhoc-cells td, :root[data-theme="dark"] body.adhoc-pane figure.adhoc-image img { border-color: var(--line); }
+:root[data-theme="dark"] body.adhoc-pane .adhoc-ws-calc, :root[data-theme="dark"] body.adhoc-pane .adhoc-ws-sheet { border-color: var(--line); }
+:root[data-theme="dark"] body.adhoc-pane :is(.adhoc-ws-said, .adhoc-ws-from, .adhoc-ws-fine) { color: var(--muted); }
+:root[data-theme="dark"] body.adhoc-pane .adhoc-ws-doc td { background: var(--bg); }
+:root[data-theme="dark"] body.adhoc-pane :is(.adhoc-ws-typed, .adhoc-ws-warn) { color: var(--warn-ink); }
+:root[data-theme="dark"] body.adhoc-pane .adhoc-ws-check { color: var(--ent); }
+:root[data-theme="dark"] body.adhoc-pane .adhoc-ws-bad { color: var(--bad); }
+:root[data-theme="dark"] body.adhoc-pane .adhoc-ws-numbers td > span[style] { filter: brightness(1.7); }
 .adhoc-status-broken { background: #c00; color: #fff; padding: 0 .3em; }
 .adhoc-status-reanchored { outline: 1px dashed var(--warn-line); }
 .adhoc-tagchip { font-size: 11px; border: 1px solid currentColor; border-radius: 8px; padding: 0 5px; margin-right: 3px; }
